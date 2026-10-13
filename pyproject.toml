@@ -3,7 +3,7 @@ name = "ac215-climate-data-rescue"
 version = "0.1.0"
 description = "Climate data rescue: digitizing and extracting data from historical climate records."
 readme = "README.md"
-requires-python = ">=3.12"
+requires-python = ">=3.14"
 license = "MIT"
 dependencies = [
     "numpy>=2.0",
