@@ -1,0 +1,63 @@
+# CLAUDE.md
+
+## Project
+
+AC215 Climate Data Rescue — digitizing historical climate records using frontier VLMs.
+Application repo (not a publishable Python package). Python 3.12+, managed with uv.
+
+## Commands
+
+- Install: `uv sync` (all groups) or `uv sync --group dev` (dev only)
+- Test: `uv run pytest`
+- Lint: `uv run ruff check .`
+- Format: `uv run ruff format .`
+- Format check: `uv run ruff format --check .`
+- Type check: `uv run mypy .`
+- Docker build: `docker build -t climate-data-rescue .`
+- K8s deploy: `kubectl apply -k k8s/`
+
+## Dependency groups
+
+- Default (`[project.dependencies]`): core runtime — numpy, pillow, scipy, onnxruntime
+- `dev`: ruff (pinned 0.11.13), pytest, mypy — local development only
+- `deploy`: gunicorn, uvicorn, fastapi — production serving, not installed locally
+- `frontier`: provider SDKs (anthropic, google-genai, openai) — benchmark experiments
+
+Add deps with `uv add <pkg>` (core) or `uv add --group <group> <pkg>`.
+
+## Project structure
+
+- `benchmarks/frontier/` — frontier model comparison experiments (PLAN.md, PREREG.md); has its own pinned venv (`benchmarks/frontier/.venv`) and `requirements.txt`, separate from the project root
+- `k8s/` — Kubernetes manifests for AWS EKS deployment (Kustomize base with deployment, service, ALB ingress, configmap)
+- `tests/` — pytest test suite
+- `milestone-guidelines/` — AC215 course requirements (read-only reference)
+
+## Conventions
+
+- Line length: 100
+- Ruff rules: E4, E7, E9, F (ignoring E741)
+- Quote style: double quotes
+- No comments unless the WHY is non-obvious
+- Tests go in `tests/`, filenames `test_*.py`
+
+## Environment variables
+
+Copy `.env.example` to `.env` (gitignored). Required API keys for frontier benchmarks:
+`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `XAI_API_KEY`.
+
+## Deployment
+
+- Docker multi-stage build: builder installs deps with uv, final image runs as non-root `app` user
+- Serves on port 8000 via gunicorn + uvicorn workers; health endpoint at `/health`
+- K8s manifests in `k8s/` target AWS EKS with ALB ingress (HTTPS/443, redirect)
+- Secrets go in K8s Secrets (not committed), non-sensitive config in `k8s/configmap.yaml`
+- Deploy deps are in the `deploy` group — never install `dev` in production images
+
+## Frontier benchmark
+
+The `benchmarks/frontier/` directory has its own isolated environment:
+```bash
+uv venv benchmarks/frontier/.venv --python 3.12
+uv pip sync --python benchmarks/frontier/.venv benchmarks/frontier/requirements.txt
+```
+It pins `pdf-strikethrough-detect==0.12.1` from PyPI. See `PLAN.md` for experimental design and `PREREG.md` for the pre-registration protocol. The benchmark is at stage B0 (draft, nothing has run yet).
