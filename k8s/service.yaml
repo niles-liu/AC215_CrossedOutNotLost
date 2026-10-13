@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: climate-data-rescue
+  labels:
+    app: climate-data-rescue
+spec:
+  type: ClusterIP
+  selector:
+    app: climate-data-rescue
+  ports:
+    - port: 80
+      targetPort: 8000
+      protocol: TCP

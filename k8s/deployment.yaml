@@ -1,0 +1,45 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: climate-data-rescue
+  labels:
+    app: climate-data-rescue
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: climate-data-rescue
+  template:
+    metadata:
+      labels:
+        app: climate-data-rescue
+    spec:
+      containers:
+        - name: climate-data-rescue
+          image: ACCOUNT_ID.dkr.ecr.REGION.amazonaws.com/climate-data-rescue:latest
+          ports:
+            - containerPort: 8000
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 15
+            periodSeconds: 30
+          envFrom:
+            - configMapRef:
+                name: climate-data-rescue-config
+            - secretRef:
+                name: climate-data-rescue-secrets

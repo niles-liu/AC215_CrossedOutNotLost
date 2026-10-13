@@ -1,0 +1,49 @@
+[project]
+name = "ac215-climate-data-rescue"
+version = "0.1.0"
+description = "Climate data rescue: digitizing and extracting data from historical climate records."
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+dependencies = [
+    "numpy>=2.0",
+    "pillow>=11.0",
+    "scipy>=1.14",
+    "onnxruntime>=1.19",
+]
+
+[dependency-groups]
+dev = [
+    "ruff==0.11.13",
+    "pytest>=8.0",
+    "mypy>=1.11",
+]
+deploy = [
+    "gunicorn>=22.0",
+    "uvicorn>=0.30",
+    "fastapi>=0.115",
+]
+frontier = [
+    "anthropic>=0.40",
+    "google-genai>=1.0",
+    "openai>=1.50",
+    "httpx>=0.27",
+]
+
+[tool.uv]
+cache-keys = [{ file = "pyproject.toml" }]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
+ignore = [
+    "E741",
+]
+
+[tool.ruff.format]
+quote-style = "double"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
