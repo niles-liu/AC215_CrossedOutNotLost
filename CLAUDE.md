@@ -3,7 +3,7 @@
 ## Project
 
 AC215 Climate Data Rescue — digitizing historical climate records using frontier VLMs.
-Application repo (not a publishable Python package). Python 3.12+, managed with uv.
+Application repo (not a publishable Python package). Python 3.14+, managed with uv. MIT licensed.
 
 ## Commands
 
@@ -57,7 +57,7 @@ Copy `.env.example` to `.env` (gitignored). Required API keys for frontier bench
 
 The `benchmarks/frontier/` directory has its own isolated environment:
 ```bash
-uv venv benchmarks/frontier/.venv --python 3.12
+uv venv benchmarks/frontier/.venv --python 3.14
 uv pip sync --python benchmarks/frontier/.venv benchmarks/frontier/requirements.txt
 ```
 It pins `pdf-strikethrough-detect==0.12.1` from PyPI. See `PLAN.md` for experimental design and `PREREG.md` for the pre-registration protocol. The benchmark is at stage B0 (draft, nothing has run yet).
