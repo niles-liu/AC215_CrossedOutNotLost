@@ -11,6 +11,8 @@
 > [!IMPORTANT]
 > Proposals without (a) data (Step 3) or (b) scope and preliminary design (Step 4) will not be accepted.
 
+These guidelines are meant to provide general direction for preparing your Milestone 1 proposal. Every project is unique, so if you believe your idea doesn't fully fit within these expectations, please discuss it with the teaching staff during TF office hours or on Ed. The goal is to ensure that your proposal aligns with the spirit of the assignment while still reflecting the specific goals and scope of your project.
+
 ## 1. Create Teams (Groups of 3–5 Students)
 
 - **Team registration:** Once you have finalized your team, please enter your team name and the names of all team members in [this shared spreadsheet](https://docs.google.com/spreadsheets/d/1nuIo1i_mpAnyGEJre4_Skaj4OdPwlQ0YNUtibINTpA8/edit?usp=sharing).
@@ -18,7 +20,7 @@
 ## 2. Submit Statement of Work (Project Proposal)
 
 - **Title and Authors:** An engaging, relevant, and informative title, plus names of all team members with their email addresses.
-- **Background and Motivation:** Brief background (2-4 paragraphs) on the topic you have chosen. Explain why you find it interesting or important, and mention any previous background, research interests, or readings that have influenced your choice.
+- **Background and Motivation:** Brief background (2-4 paragraphs) on the topic you have chosen. Explain why you find it interesting or important and who the stakeholders are (the people who would use the application or benefit from it), and mention any previous background, research interests, or readings that have influenced your choice.
 - **Problem Statement (short):** Clearly outline the problem or question your project aims to solve in one or two sentences. You will expand on scope and objectives in Step 4.
 
 ## 3. Discuss Data Sources
@@ -42,7 +44,7 @@ For a project to be considered comprehensive, it should ideally include at least
 
 Your Statement of Work must also include:
 
-- **Scope and objectives:** Expand on your Problem Statement by clearly outlining the boundaries of your project and listing the primary goals or outcomes.
+- **Scope and objectives:** Expand on your Problem Statement by clearly outlining the boundaries of your project and listing the primary goals or outcomes. Describe what meaningful impact or success looks like (e.g., a model metric you will track, or what your stakeholders can do with the application that they cannot do today).
 - **Learning emphasis:** Opt for models and methods that your team understands.
 - **Application mock design:** Preliminary design or sketch for the application (wireframes or a more detailed prototype).
 - **Research and development:** References to papers, blog posts, or other scholarly materials that support your project.

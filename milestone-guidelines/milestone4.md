@@ -1,6 +1,6 @@
 # Milestone 4: Design & Development
 
-- **Due:** Tue 12/1, 9:00 PM ET
+- **Due:** Tue 12/1, 10:00 PM ET
 - **Points:** 18 of 82
 - **Submit:** all deliverables on a `milestone4` branch; full commit hash on Canvas
 - **Graded by:** TF presentation ([format](README.md#grading-format))

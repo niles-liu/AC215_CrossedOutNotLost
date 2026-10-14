@@ -1,6 +1,6 @@
 # Milestone 5: Deployment & Final Project Delivery
 
-- **Due:** Fri 12/11, 9:00 PM ET. No late submissions.
+- **Due:** Fri 12/11, 10:00 PM ET. No late submissions.
 - **Showcase:** Thu 12/10
 - **Points:** 24 of 82
 - **Submit:** GitHub repository link (`main` branch), video file, blog post link, and self/peer review forms, via the course submission portal

@@ -1,6 +1,6 @@
 # Milestone 3: Integration and Deployment
 
-- **Due:** Thu 11/12, 9:00 PM ET
+- **Due:** Thu 11/12, 10:00 PM ET
 - **Points:** 18 of 82
 - **Submit:** all deliverables on a `milestone3` branch; full commit hash on Canvas
 - **Graded by:** TF presentation ([format](README.md#grading-format))
