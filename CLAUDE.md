@@ -2,12 +2,12 @@
 
 ## Project
 
-AC215 Climate Data Rescue — digitizing historical climate records using frontier VLMs.
+AC215 Climate Data Rescue — detecting struck-through entries in historical ship-logbook scans and linking each to its correction (see README.md).
 Application repo (not a publishable Python package). Python 3.14+, managed with uv. MIT licensed.
 
 ## Commands
 
-- Install: `uv sync` (all groups) or `uv sync --group dev` (dev only)
+- Install: `uv sync` (core + dev, uv's default) or `uv sync --all-groups` (everything)
 - Test: `uv run pytest`
 - Lint: `uv run ruff check .`
 - Format: `uv run ruff format .`
@@ -19,7 +19,7 @@ Application repo (not a publishable Python package). Python 3.14+, managed with 
 ## Dependency groups
 
 - Default (`[project.dependencies]`): core runtime — numpy, pillow, scipy, onnxruntime
-- `dev`: ruff (pinned 0.11.13), pytest, mypy — local development only
+- `dev`: ruff (pinned 0.16.10), pytest, mypy — local development only
 - `deploy`: gunicorn, uvicorn, fastapi — production serving, not installed locally
 - `frontier`: provider SDKs (anthropic, google-genai, openai) — benchmark experiments
 
@@ -43,7 +43,8 @@ Add deps with `uv add <pkg>` (core) or `uv add --group <group> <pkg>`.
 ## Environment variables
 
 Copy `.env.example` to `.env` (gitignored). Required API keys for frontier benchmarks:
-`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `XAI_API_KEY`.
+`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `XAI_API_KEY`, plus `GOVINFO_API_KEY` for G2.
+Credential files (e.g. a GCP service-account JSON) go in `../secrets/`, outside the repo.
 
 ## Deployment
 

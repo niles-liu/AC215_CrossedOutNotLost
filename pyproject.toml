@@ -1,7 +1,7 @@
 [project]
 name = "ac215-climate-data-rescue"
 version = "0.1.0"
-description = "Climate data rescue: digitizing and extracting data from historical climate records."
+description = "Deletion-aware transcription for historical climate data rescue."
 readme = "README.md"
 requires-python = ">=3.14"
 license = "MIT"
@@ -14,7 +14,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-    "ruff==0.11.13",
+    "ruff==0.16.10",
     "pytest>=8.0",
     "mypy>=1.11",
 ]
