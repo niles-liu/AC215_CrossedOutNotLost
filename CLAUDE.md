@@ -28,9 +28,10 @@ Add deps with `uv add <pkg>` (core) or `uv add --group <group> <pkg>`.
 ## Project structure
 
 - `benchmarks/frontier/` — frontier model comparison experiments (PLAN.md, PREREG.md); has its own pinned venv (`benchmarks/frontier/.venv`) and `requirements.txt`, separate from the project root
-- `k8s/` — Kubernetes manifests for AWS EKS deployment (Kustomize base with deployment, service, ALB ingress, configmap)
+- `k8s/` — Kubernetes manifests, an AWS EKS draft (Kustomize base with deployment, service, ALB ingress, configmap); the target is GKE
 - `tests/` — pytest test suite
 - `milestone-guidelines/` — AC215 course requirements (read-only reference)
+- `ROADMAP.md` — the plan for MS2 to MS5: platform (GCP), tracks, open work, decisions, risks
 
 ## Conventions
 
@@ -50,7 +51,7 @@ Credential files (e.g. a GCP service-account JSON) go in `../secrets/`, outside 
 
 - Docker multi-stage build: builder installs deps with uv, final image runs as non-root `app` user
 - Serves on port 8000 via gunicorn + uvicorn workers; health endpoint at `/health`
-- K8s manifests in `k8s/` target AWS EKS with ALB ingress (HTTPS/443, redirect)
+- K8s manifests in `k8s/` are an AWS EKS draft with ALB ingress (HTTPS/443, redirect); the target is GKE (see ROADMAP.md)
 - Secrets go in K8s Secrets (not committed), non-sensitive config in `k8s/configmap.yaml`
 - Deploy deps are in the `deploy` group — never install `dev` in production images
 

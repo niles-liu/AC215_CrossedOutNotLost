@@ -39,9 +39,10 @@ Kubernetes, secrets go in the `climate-data-rescue-secrets` Secret and other set
 ```
 ac215-climate-data-rescue/
   benchmarks/frontier/    # Frontier-model benchmark plan
-  k8s/                    # Kubernetes deployment manifests (AWS EKS)
+  k8s/                    # Kubernetes manifests (AWS EKS draft, moving to GKE)
   milestone-guidelines/   # AC215 course milestone requirements
   tests/                  # Test suite
+  ROADMAP.md              # Plan for MS2 to MS5
 ```
 
 ## Frontier Benchmark
@@ -66,9 +67,9 @@ docker build -t climate-data-rescue .
 docker run -p 8000:8000 climate-data-rescue
 ```
 
-The project deploys to AWS EKS (needs kubectl and the AWS CLI). `k8s/` is a Kustomize base: the
-deployment with resource limits and health probes, a ClusterIP service, an ALB ingress and the
-configmap.
+The target is GKE ([ROADMAP.md](ROADMAP.md)); `k8s/` is still an AWS EKS draft, deployed with
+kubectl and the AWS CLI. It is a Kustomize base: the deployment with resource limits and health
+probes, a ClusterIP service, an ALB ingress and the configmap.
 
 ```bash
 aws eks update-kubeconfig --name <cluster-name> --region <region>
