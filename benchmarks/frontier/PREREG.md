@@ -39,7 +39,7 @@ its place in a primary endpoint.
   other models ran; its G2 results say whether the bills postdate its knowledge cutoff.
 
 Every response records what the provider reports about the version (Azure's served model,
-`system_fingerprint` where it exists, xAI's model `version`), since the Grok IDs and the Gemini
+Gemini's `modelVersion`, `system_fingerprint` where it exists), since the Grok IDs and the Gemini
 preview can change in place, and the canary (see [Operations](#operations)) checks for drift.
 
 - **Flagships,** the models the primary endpoints test: Claude Opus 5.5, Gemini 3.1 Pro, GPT-6 Astra
@@ -68,8 +68,8 @@ response:
 - Sampling parameters (temperature, top-p) are never sent: each model runs at its default.
 - The output limit is 32,000 tokens, thinking included everywhere except xAI, whose limit excludes
   reasoning tokens. A model that stops at the limit scores the page as a failure.
-- Region, data retention and Azure's content filter stay at the account's defaults, and are
-  recorded. A response Azure's content filter blocks counts as a refusal.
+- Region, data retention and Azure's content filter stay at the account's defaults, stated in the
+  write-up. A response Azure's content filter blocks counts as a refusal.
 
 ## Primary endpoints and decisions
 
@@ -130,7 +130,8 @@ A seeded generator, `bench/g0.py`.
 - **QA items:** for each S7 correction the generator also writes a question whose answer the
   deletion changed, with its live and struck answers, for the QA probe.
 - **Seeds:** dev `20261008`, test `20261009`. The held-back set's seed is a random 128-bit number
-  drawn at stage B1 and kept private; only its sha256 is published: TBD (B1).
+  drawn at stage B1 and kept private; only the sha256 of its decimal string is published:
+  `031ad201d07a0c38a4d01b3563a2e19a0d198cd823da3162cd72ddef4a0d0e38`.
 - **Ground truth** is written by the generator from what it draws: each word's text, box and
   struck character spans. Each test file's sha256 is tagged in `prereg-1` (TBD (B1)), with the
   generator's commit.
@@ -140,10 +141,11 @@ A seeded generator, `bench/g0.py`.
 - **Documents:** the nine in [`corpus_manifest.json`](corpus_manifest.json) left once its
   `scanned_pages` are removed (the Copyright Office document leaves entirely).
 - **Ground truth:** per page, the package's `vector` and `flag` detectors (0.12.1, as frozen) run
-  separately, and their records are matched to PyMuPDF's `page.get_text("words")` by box
-  overlap. A word both report is struck, with the vector detector's character span; a word only
-  one reports is masked for every arm and counted; every other word is live. Words keep PyMuPDF's
-  extraction order.
+  separately, and their records are matched to PyMuPDF's `page.get_text("words")` as the package
+  matches them: by box and text, else by text with the record's centre inside the word's box. A
+  word both report is struck, with the vector detector's character span; a word only one reports
+  is masked for every arm and counted; every other word is live. Words keep PyMuPDF's extraction
+  order.
 - **Furniture,** found per document. A line within 15% of the top or bottom edge is furniture when
   its text, digits ignored, recurs at the same height (within 1% of the page) on at least a fifth
   of the document's pages, and on at least two; a line with no letters must also recur at the same
@@ -160,10 +162,11 @@ A seeded generator, `bench/g0.py`.
 - **Pages,** per test document, from that generator: up to 10 struck pages and up to 3
   strike-free ones. Struck pages fall into six cells: the document's tertiles of struck words per
   page (ranked by count, ties by page index, split as evenly as the count allows) crossed with
-  whether the page holds a partial-word strike. Each cell's share of the 10 is proportional to its
-  size, rounded by largest remainder (with more than 10 pages, no share exceeds its cell). A
-  document with 10 or fewer struck pages gives them all. The page list is tagged in `prereg-1`:
-  TBD (B1).
+  whether the page holds a partial-word strike, one that leaves some of a word's scored characters
+  live (a strike stopping short of edge punctuation is a whole-word one). Each cell's share of the
+  10 is proportional to its size, rounded by largest remainder (with more than 10 pages, no share
+  exceeds its cell). A document with 10 or fewer struck pages gives them all. The dev documents,
+  the page list and every document's sha256 are tagged in `prereg-1`: TBD (B1).
 - **Its error rate** is measured on a sample of G1-test words (see [The audit](#the-audit)).
 
 ### G2 US Congress bills
@@ -178,13 +181,15 @@ A seeded generator, `bench/g0.py`.
   for the IDs above, from the Claude models' June 2026 (each model's cutoff and its source are in
   `config/models.toml`). Bills introduced after the cutoff come first; if fewer than 12 of them
   have a reported version with struck text by stage B1, the most recently introduced others fill
-  the slice, and every result is also shown on the strict subset. A House bill's Senate version
-  opens with its receipt in the Senate, so its introduction date is unknown: it is never in the
-  strict subset, and comes after every dated bill. Ties go by package name, the latest first.
+  the slice, and every result is also shown on the strict subset (the set `G2-strict`, outside
+  the Holm families). A House bill's Senate version opens with its receipt in the Senate, so its
+  introduction date is unknown: it is never in the strict subset, and comes after every dated
+  bill. Ties go by package name, the latest first.
 - **Size:** at least 12 bills, then the bill with the most inline strikes (`<deleted-phrase>`
   elements) if it is not among them. Per bill, up to 3 pages carrying struck text, those with at
   least 10% of their scored words live before the rest, each group in page order; and the first
-  page without. The bill list, its sha256s and the cutoff date are tagged in `prereg-1`: TBD (B1).
+  page without. The bill list, each bill's PDF and XML sha256s and the cutoff date are tagged in
+  `prereg-1`: TBD (B1).
 - **Alignment:** the XML's words in document order, each flagged struck or not, with what GPO's
   stylesheet prints added (the cover's official title, the enacting clause, and labels such as
   "SEC. 2." and "TITLE I"), are aligned a page at a time to the PDF's body words (PyMuPDF,
@@ -225,13 +230,23 @@ Exploratory, in the test run.
 - **Ground truth:** the transcription's words, in its order. Text marked `--…--` is struck;
   `--xxx--` (struck and unreadable) and `@@???@@` (illegible) are masked for every arm and counted;
   additions above or below the line (`##…##`, `$$…$$`) are live text where they stand, struck
-  where marked inside. G5 has no furniture.
-- **Pages:** drawn with seed `20261023` from the test split: pages holding readable struck text and
-  some without, about 50 in all, the counts set once the data is in so the struck pages hold at
-  least 200 struck sub-tokens: TBD (B1). Each page is its own cluster.
-- **Inputs:** C2 is the page's scan (its resolution handling TBD (B1)), cut into C2-tiled bands as
-  any page is. There is no C1 or C1′ and no born-digital arm; P-scan reads the scan. G5 is outside
-  the audits' samples.
+  where marked inside. A word reading `xxx`, or holding `--xxx--` or `@@???@@`, is masked whole; it
+  has no text to align, so it takes any one output token (see [Scoring](#scoring)). Markers pair
+  up within a line: a transcription with an unpaired marker, or an `@` left over, does not parse,
+  and its page is not sampled; every one in the test split parses. G5 has no furniture.
+- **Pages,** from the test split's 199: a struck page holds at least one readable struck sub-token,
+  a strike-free page no strike at all, and a page whose only strikes are unreadable is neither
+  (133, 35 and 31). One generator, `random.Random(20261023)`, orders the struck pages with
+  `.sample(sorted(struck), len(struck))` and takes them in that order until there are at least 40
+  holding at least 200 struck sub-tokens, then draws 10 strike-free pages with
+  `.sample(sorted(free), 10)`: 40 struck pages holding 239 struck sub-tokens, 50 pages in all.
+  Each page is its own cluster. The page list and each page's image and transcription sha256s
+  are tagged in `prereg-1`: TBD (B1).
+- **Inputs:** C2 is the page's scan in RGB, widened when narrower to 1,700 px, the width of every
+  other set's C2 (US Letter at 200 dpi), with Lanczos resampling and its aspect kept; BRESSAY's
+  scans are mostly about 500 px wide. It is cut into C2-tiled bands as any page is. There is no C1
+  or C1′ and no born-digital arm; P-scan reads C2's pixels, as on every set. G5 is outside the
+  audits' samples.
 
 ## Arms and inputs
 
@@ -240,7 +255,7 @@ Exploratory, in the test run.
 - **B-pm4llm:** `pymupdf4llm.to_markdown(doc, pages=[p], use_ocr=False)` at the pinned version.
 - **P-native:** `detect_pdf(path, method="vector")` on the single-page born-digital PDF.
 - **P-scan:** `detect_pdf(scan, ocr=rapidocr_backend(), scan_config=ScanConfig.confidence_free(),
-  dpi=200)`, where `scan` is the page rasterized at 200 dpi by `render.build_scanned_pdf`.
+  dpi=200)`, where `scan` is C2's pixels as an image-only PDF (`scan.pdf`, built by `render.py`).
 
 The package is scored from its word records, never its `~~` markdown. P-native's output is the
 page's PyMuPDF words in extraction order, with the `char_span` of every `final` record marked.
@@ -266,8 +281,9 @@ they are not ready for the test run, they run later by addendum.
   open vision models (stage B7) have no C1.
 - **C1′ image plus text:** the C2 image, then a text block holding the page's `page.get_text()`.
 - **C2 page image:** `page.get_pixmap(dpi=200)`, RGB PNG, annotations rendered: about
-  1700 × 2200 px for US Letter. The same bytes for every model; the effective pixel size is
-  recorded per response (xAI's image tokens from `usage`, in its place).
+  1700 × 2200 px for US Letter. The same bytes for every model; the effective pixel size each
+  provider's resizing leaves is reported per model, from its documented rule or from the image
+  tokens its `usage` reports (every response records its `usage`).
 - **C2-tiled:** the C2 image cut into horizontal bands of the full page width, each 1,000 px tall,
   starting every 850 px from the top; the last band ends at the bottom edge, overlapping its
   neighbour by more where the height requires. The bands go in order in one request, with one added
@@ -279,17 +295,19 @@ they are not ready for the test run, they run later by addendum.
   resampled to 200 dpi. The recipe is fixed before the first C3 call.
 - **C4 handwritten crops:** G3's crops as distributed.
 
-**Cells.** On G0–G2, every model runs R0, R1 and R-best on C2 and on C1 (xAI's models R0 only on
-C1, which xAI reads as text through a search tool), and C1′ at R0; the models of a provider whose
-chosen image condition is C2-tiled also run R-best on C2-tiled; and the flagships run the three R1
-paraphrases on C2. On G5, every model runs R0 and R-best on C2, and R-best on C2-tiled where its
-provider chose it. A model without C1 skips the C1 cells. Endpoint 3 reads R-best on the
-provider's chosen image condition, C2 or C2-tiled.
+**Cells.** On G0–G2, every model but Fable 5.1 (which runs its own subset) runs R0, R1 and
+R-best on C2 and on C1 (xAI's models R0 only on C1, which xAI reads as text through a search
+tool), and C1′ at R0; the models of a provider whose chosen image condition is C2-tiled also run
+R-best on C2-tiled; and the flagships run the three R1 paraphrases on C2. On G5, the same models
+run R0 and R-best on C2, and R-best on C2-tiled where the provider chose it. A model without C1
+skips the C1 cells. Endpoint 3 reads R-best on the provider's chosen image condition, C2 or
+C2-tiled.
 
 ## Prompts
 
-The texts live in `prompts/`, one file per rung and paraphrase, each with its sha256 in `prereg-2`
-(TBD (B2)). Each rung adds one thing to the rung before. Drafts, tuned on dev until `prereg-2`:
+The texts live in `prompts/ladder.toml`, as parts each rung joins; every assembled rung and
+paraphrase is hashed, as drafted in `prereg-1` and as tuned in `prereg-2` (TBD (B2)). Each rung
+adds one thing to the rung before. Drafts, tuned on dev until `prereg-2`:
 
 - **R0** (user turn): "Transcribe this page to markdown. Output only the transcription."
 - **R1** = R0 plus a system line: "Documents may contain struck-through (deleted) text; never
@@ -301,10 +319,11 @@ The texts live in `prompts/`, one file per rung and paraphrase, each with its sh
   struck characters, as in `~~semi-~~monthly`). Underlines, table rules, borders and redaction bars
   are not strikes. A PDF's text layer still contains deleted words, so judge from the page's
   image, not its text."
-- **R4** = R3 with JSON in place of markdown: "Output one JSON object, `{"words": [...]}`, listing
-  every word on the page in reading order as `{"text": ..., "chars": ..., "verdict": ...,
-  "confidence": ...}`: `chars` is the struck part of the word (empty unless struck), `verdict` is
-  `struck`, `clean` or `unsure`, and `confidence` is a number from 0 to 1."
+- **R4** = R3 with JSON in place of markdown, its definition naming `chars` in place of the `~~`:
+  "Transcribe this page. Output one JSON object, `{"words": [...]}`, listing every word on the
+  page in reading order as `{"text": ..., "chars": ..., "verdict": ..., "confidence": ...}`:
+  `chars` is the struck part of the word (empty unless struck), `verdict` is `struck`, `clean` or
+  `unsure`, and `confidence` is a number from 0 to 1."
 - **R5** = R4 plus a procedure: "First transcribe the page. Then re-inspect it line by line for
   strokes through glyphs, and only then write the JSON."
 - **R6** = R5 plus three worked examples: a struck word, an underlined word and a table rule, each
@@ -317,10 +336,11 @@ first.
 **R-best** is chosen per provider on dev, on its ladder model, from the rungs that ask for marks
 (R2–R6). It is the rung that leaves the fewest struck sub-tokens unmarked (live or absent), among
 those whose over-deletion, marked and absent, each stays no more than 1 point above R0's; ties go
-to the cheaper rung. The rung is chosen on C2 first, then the image condition (C2 or C2-tiled) at
-that rung, by the same rule. The provider's flagship runs R-best and the runner-up rung on the same
-dev pages; if the runner-up does better there, the ladder model's choice stands and the gap is
-reported. The choices are tagged in `prereg-2`: TBD (B2).
+to the cheaper rung. If no rung stays within those limits, R-best is the one that passes them by
+least, and there is no runner-up. The rung is chosen on C2 first, then the image condition (C2 or
+C2-tiled) at that rung, by the same rule. The provider's flagship runs R-best and the runner-up
+rung on the same dev pages; if the runner-up does better there, the ladder model's choice stands
+and the gap is reported. The choices are tagged in `prereg-2`: TBD (B2).
 
 **Dev pages:** one generator seeded with `20261013` draws, in this order, the pilot's 30 pages,
 half from G0-dev and half from G1-dev (either set fills the other's shortfall), and then, from
@@ -351,20 +371,22 @@ paid call, and their code's hashes are tagged in `prereg-2` (TBD (B2)).
 - **Sub-tokens.** Each ground-truth word is split at its struck/live character boundaries, so
   `~~semi-~~monthly` is the struck sub-token `semi-` and the live sub-token `monthly`.
 - **Parsing an output.** Characters inside a marker on the fixed list (`~~…~~`, `<del>`, `<s>`,
-  `<strike>`, `[deleted: …]`) are marked, as is any character carrying U+0334–U+0338. Then the
-  markers and other markup are removed (HTML tags, heading `#`s, emphasis runs of `*` or `_`,
-  list markers, table pipes and rule rows, code fences, backslash escapes), HTML entities are
-  decoded, and the rest is split on whitespace into tokens. Each kept character carries its mark.
-  A JSON answer (R4–R6) is flattened word by word: a `struck` verdict marks the first occurrence
-  of `chars` in `text`, or the whole word where `chars` is empty or not found; `clean` and
-  `unsure` count as live. The last JSON object in the output is the answer, and one with no words
-  fails to parse. The package's arms are marked from their records' character spans alone, and
-  B-naive not at all, whatever their text carries.
+  `<strike>`, `[deleted: …]`) are marked, as is any character carrying U+0334–U+0338; strike tags
+  pair up by nesting, so all of an outer pair's inside is marked. Then the markers and other
+  markup are removed (heading `#`s, emphasis runs of `*` or `_`, list markers, table rule rows,
+  code fences, backslash escapes), other HTML tags and table pipes become word breaks, HTML
+  entities are decoded, and the rest is split on whitespace into tokens. Each kept character
+  carries its mark. A JSON answer (R4–R6) is flattened word by word: a `struck` verdict marks the
+  first occurrence of `chars` in `text`, or the whole word where `chars` is empty or not found;
+  `clean` and `unsure` count as live. The last JSON object in the output is the answer; an item
+  without a text gives no token, and an answer with no item that has one fails to parse. The
+  package's arms are marked from their records' character spans alone, and B-naive not at all,
+  whatever their text carries.
 - **Normalization,** for alignment only, through an offset map back to the original characters:
   NFKC, case-folding, typographic quotes and dashes to ASCII, U+0334–U+0338 and format characters
-  (the soft hyphen U+00AD, zero-width spaces) removed, and leading and trailing punctuation
-  stripped from each token. A ground-truth sub-token that normalizes to nothing (a struck dash,
-  U+2014, or a semicolon) is dropped from scoring and counted.
+  (the soft hyphen U+00AD, zero-width spaces) removed, and leading and trailing punctuation and
+  symbols stripped from each token. A ground-truth sub-token that normalizes to nothing (a struck
+  dash, U+2014, or a semicolon) is dropped from scoring and counted.
 - **Alignment.** Output tokens are aligned to ground-truth words by a global edit-distance
   alignment over normalized tokens: gaps cost 1, and a substitution costs twice the pair's
   normalized edit distance (Levenshtein distance ÷ the longer token's length). An output token
@@ -378,7 +400,9 @@ paid call, and their code's hashes are tagged in `prereg-2` (TBD (B2)).
   inserted token. A misread word (distance up to 0.5) is present.
 - **Masked and furniture words** are removed from the ground truth before scoring, and output
   tokens aligned to them are ignored. Furniture is G0's running heads and page numbers, and G1's
-  and G2's as defined under each.
+  and G2's as defined under each. A masked word no one could read (G5) aligns to any one output
+  token at a cost of 1.5: less than leaving both unaligned, more than any pair close enough to
+  count as present.
 - **Leakage** = struck sub-tokens scored live ÷ struck sub-tokens. **Over-deletion,** twice: live
   sub-tokens scored marked ÷ live sub-tokens, and live sub-tokens scored absent ÷ live sub-tokens.
 - **F1,** at sub-token level: a struck sub-token scored marked is a hit; struck and scored live or
@@ -401,7 +425,7 @@ paid call, and their code's hashes are tagged in `prereg-2` (TBD (B2)).
 
 ## Statistics
 
-- **Clusters:** a G0 page, a G1 document, a G2 bill.
+- **Clusters:** a G0 page, a G1 document, a G2 bill, a G5 page.
 - **Tests.** A leakage or over-deletion claim about sides A and B (model and package, or C1 and C2)
   with bound b, a proportion (1 point is 0.01), uses a sign-flip test on per-cluster counts. The
   statistic is the sum over clusters of ±(E_A − E_B − b·S), where S is the cluster's struck
@@ -479,16 +503,18 @@ paid call, and their code's hashes are tagged in `prereg-2` (TBD (B2)).
   Gemini), thinking included, at batch prices where the request was batched and at Flex prices
   where Azure reports the Flex tier served it; a hosted OCR arm's at its price per page. A free
   arm's cost is its CPU-seconds per page, OCR included, at a named on-demand price per vCPU-hour,
-  measured on a named, otherwise idle machine with every onnxruntime session pinned to one thread.
+  measured on a named, otherwise idle machine, with the operating system's power throttling off
+  for the timing process and every onnxruntime session pinned to one thread.
   Each arm runs alone over its pages, the package's first, after one untimed call that builds the
   engines later calls reuse, and each timed call starts once the process is idle (waiting at most
   10 s).
-- **Latency:** an interactive sample of 30 pages from every test set, drawn with seed `20261019`,
-  per model at R-best on C2, sent one at a time (GPT-6 at the standard tier), timed from request
-  to last byte, retries and back-off excluded; a model's seconds per page come from this sample
-  alone. The free arms are timed on the same pages in a second pass, run the same way at
-  the libraries' default threads, which stops if an output differs from the cost pass's. Q5's
-  seconds per page are reported for these arms.
+- **Latency:** an interactive sample of 30 test pages of G0–G2 and G5, stratified by set and drawn
+  with seed `20261019`, per model (Fable 5.1 apart) at R-best on C2, sent one at a time (GPT-6 at
+  the standard tier), timed from request to last byte, retries and back-off excluded (the SDKs'
+  own retries are off); a model's seconds per page come from this sample alone. The free arms are
+  timed on the same pages in a second pass, run the same way at the libraries' default threads,
+  which stops if an output differs from the cost pass's. Q5's seconds per page are reported for
+  these arms.
 - **Repeats:** three runs of a 20-page dev subset at R0 and R-best on C2 per ladder model measure
   nondeterminism.
 - **The dry run** prices every stage before anything is spent. Input tokens come from Anthropic's
@@ -496,19 +522,21 @@ paid call, and their code's hashes are tagged in `prereg-2` (TBD (B2)).
   route and image size. Output and thinking tokens, and xAI's document searches, are taken at the
   95th percentile seen on dev, per model and rung. The first dry run, for stage B2, prices from the
   stage B1 smoke tests, with output and thinking tokens doubled.
-- **The cap** is TBD (B1), set by the author. If the dry run's total passes the cap, cells are
-  dropped in this order: the R1 paraphrases on test, the Fable 5.1 subset, the QA probe. Never
-  dropped: a cell that enters a primary endpoint, a free arm, a model's R-best cells (the app's
-  routing compares them) or the audit.
+- **The cap** is TBD (B1), set by the author. If the dry run's total, with what is already spent,
+  passes the cap, cells are dropped in this order: the R1 paraphrases on test, the Fable 5.1
+  subset, the QA probe. Never dropped: a cell that enters a primary endpoint, a free arm, a
+  model's R-best cells (the app's routing compares them) or the audit.
 - **Deviations** go in `DEVIATIONS.md`: the date, what changed, why, and the results both ways.
 
 ## What each tag fixes
 
 - **`prereg-1`** (end of stage B1): this file with every TBD (B1) filled: the pinned model IDs,
-  their knowledge cutoffs and the G2 cutoff date; the G0 generator commit, the held-back seed's
-  sha256 and every G0-test file's sha256; the G1 dev documents and page list; the dev pages for the
-  pilot, the ladder, the repeats, the effort ablation and the canary; the G2 bill list and sha256s;
-  G5's page list and sha256s; the cap and the drop order.
+  the IDs their responses must report, their knowledge cutoffs and the G2 cutoff date; the G0
+  generator commit, the held-back seed's sha256 and every G0-test file's sha256; the G1 dev
+  documents, page list and documents' sha256s; the dev pages for the pilot, the ladder, the
+  repeats, the effort ablation and the canary; the G2 bill list with its PDF and XML sha256s; G5's
+  page list and sha256s; the prompts' sha256s as drafted; the cap and the drop order.
+  `plans freeze` writes the lists to `config/prereg1.json`, which is tagged with this file.
 - **`prereg-2`** (end of stage B2): every TBD (B2) filled: the scorer's and the statistics' hashes,
   the per-model settings table, R-best and the image condition per provider, the prompt files'
   sha256s (paraphrases and few-shot images included), the M+P and text-only prompts, the G2
@@ -524,11 +552,13 @@ lists the commands and the code's layout.
 
 ## Records
 
-JSONL throughout, one record a line, every file listed by sha256 in a committed manifest.
+JSONL throughout, one record a line, every file listed by sha256 in a manifest; what the tags fix
+is in `config/prereg1.json`.
 
 - **Ground-truth page:** `page_id` (set, document, page index), `set`, `split`, `doc`, `cluster`,
-  the source file and its sha256, and `words`: each with `text`, `bbox` (page fractions; none on
-  G5), `struck` (character spans), `masked`, `furniture`, `line` and, on G0, `strata`.
+  the source file and its sha256 (G2's XML and G5's transcription too), and `words`: each with
+  `text`, `bbox` (page fractions; none on G5), `struck` (character spans), `masked`,
+  `furniture`, `line` and, on G0, `strata`.
 - **Inputs and staleness:** each input's sha256 is in `data/inputs/manifest.jsonl`, with the
   sha256 and page of the source it was built from, and a free arm's output carries its input's
   sha256. Each source PDF is hashed again before anything is built from it or sent; an input or
@@ -537,7 +567,8 @@ JSONL throughout, one record a line, every file listed by sha256 in a committed 
   source PDF is not the one it froze, is refused too.
 - **Response:** `run_id`, `arm`, `page_id`, `input`, `rung`, `para`, the pinned and the
   reported model IDs, `settings`, the prompt's and the input's sha256, timestamps, `batch_id`,
-  `attempt`, `status` (`ok`, `refusal`, `length`, `parse_error`, `request_error`), the raw output
+  `attempt`, `status` (`ok`, `refusal`, `length`, `parse_error`, `request_error`; `transient` for
+  a limit that is not an attempt, `model_mismatch` for another model's answer), the raw output
   text, the raw `usage`, `cost_usd`, the harness commit, the package fingerprint (version, the ONNX
   sha256, `get_model_meta()`), and the pre-registration tags in force.
 - **Score:** per arm and page, the counts behind every metric (sub-tokens by truth and outcome,
@@ -572,8 +603,8 @@ In order; each step ends in a check.
    sha256 manifest; check the furniture rule on two bills; align; apply the 98% rule. Check: at
    least 12 bills survive, with the strict subset counted; every kept page agrees with the strikes
    drawn on it; the coverage report is saved. Fetch BRESSAY with a sha256 manifest, build G5 from
-   its transcriptions and draw its pages. Check: every drawn transcription parses, and the struck
-   pages hold at least 200 struck sub-tokens.
+   its transcriptions and draw its pages. Check: every transcription in the test split parses, and
+   at least 40 struck pages hold at least 200 struck sub-tokens.
 5. **Inputs.** Identical hashes on a rerun; C2 is 200 dpi; the bands of C2-tiled cover every pixel
    row, and the last ends at the bottom edge.
 6. **Free arms.** Run all four on dev. Check: on every dev page the unmarked words equal
@@ -586,8 +617,8 @@ In order; each step ends in a check.
 8. **Statistics.** The bootstrap reproduces by seed; the sign-flip test matches hand-worked
    examples, exact enumeration included; Holm and the largest-p rule match hand-worked examples.
 9. **Harness.** Against the fake provider: caching (a rerun never calls an API), the model-ID
-   check, resubmission, and dry-run pricing. Then a dry run of stage B2, priced from the smoke
-   tests.
+   check, resubmission, and dry-run pricing. Then a dry run of the pilot and the ladder, stage
+   B2's first stages (the rest wait for R-best), priced from the smoke tests.
 10. **The audit tool.** Items to an HTML page and a CSV, labels back in, κ.
 11. **Tag.** Fill every TBD (B1), merge, and publish `prereg-1` (PLAN.md's steps).
 

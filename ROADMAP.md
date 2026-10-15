@@ -49,9 +49,8 @@ MS2:
   the Dockerfile and the k8s probes already expect.
 - Add `pdf-strikethrough-detect` to `pyproject.toml`.
 - Baseline B0: the released package, zero-shot, on logbook cells; the first experiment log.
-- Frontier benchmark stage B1 (no API cost beyond a few cents of smoke tests): built and checked,
-  bar the smoke tests and a handwritten set (BRESSAY); then the first pre-registration tag
-  (`benchmarks/frontier/PLAN.md`). What is left before the first paid stage:
+- Frontier benchmark stage B1 (no API cost beyond a few cents of smoke tests), then the first
+  pre-registration tag (`benchmarks/frontier/PLAN.md`). What is left before the first paid stage:
   [Before kickoff](benchmarks/frontier/README.md#before-kickoff).
 
 MS3:
@@ -98,7 +97,7 @@ Unclaimed work, as raw material. Each item gives its first milestone and what it
   (show-through, overwritten digits, archivist marks). Double-label a slice for agreement. Starts
   at MS2 and runs throughout. About 50 pages, held out of all training, become the frontier
   benchmark's logbook set: chosen by a person rather than by the package's flags, with a quota of
-  pages holding struck cells, and labelled with no model's output in view.
+  pages holding struck cells, and labelled with no arm's output in view, the package's included.
 
 **Modeling**
 - **Baselines:** B0 is in the backend track. Still open: handwriting recognition with no deletion

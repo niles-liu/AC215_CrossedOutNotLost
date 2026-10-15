@@ -207,8 +207,9 @@ contested. Everything else is exploratory.
   2576 px on the long edge or about 4.8k image tokens, so a 200 dpi page arrives at about 99%, and
   OpenAI's `detail: high` (GPT-6 Sol's fallback; the run asks for `original`) shrinks one to about
   81%. Effective pixels are recorded.
-- **C3 Degradation:** a grid of degradation levels on G0-dev pages, up to the level where a person
-  can no longer read 95% of a page, reported per level; plus 20 G0-test pages printed and scanned.
+- **C3 Degradation:** a grid of degradation levels on G0-dev pages, up to the level where the
+  author can no longer read 95% of a 100-word sample, reported per level; plus 20 G0-test pages
+  printed and scanned.
 - **C4 Handwritten crops** (G3).
 
 ## Prompts: a ladder
@@ -284,8 +285,9 @@ its code is hashed into `prereg-2`. The rules are in `PREREG.md`; the design:
   mirrors the models: discounted prices for cost, one call at a time for latency. The cost
   frontier's accuracy axis is both errors: an arm dominates only if it is better on leakage and on
   marked over-deletion.
-- **Latency:** from a separate interactive sample, 30 pages per model at R-best, the prompt the app
-  would use, sequential, back-off excluded; batch turnaround and Flex's queueing are not latency.
+- **Latency:** from a separate interactive sample, 30 pages per model across the test sets, G5's
+  handwriting included, at R-best, the prompt the app would use, sequential, back-off excluded;
+  batch turnaround and Flex's queueing are not latency.
 - **The cascade:** each model's outcomes on the words P-scan is unsure of, from the same outputs,
   against P-scan's own: how much a model adds where the package would hand off.
 - **Properties, not contests:** determinism and native CER hold by construction.
@@ -297,13 +299,9 @@ its code is hashed into `prereg-2`. The rules are in `PREREG.md`; the design:
   negatives, the declared limitations apart and reported separately.
 - **G1's ground-truth error rate,** as above.
 - **The hand audit** runs after the pilot (dev) and again on the test run, stratified by error kind
-  (leak, missed strike, over-deletion, hallucinated token). Its unit is a
-  disagreement between an arm's output and the ground truth; an arm here is one system as scored (a
-  model at one prompt and input, or a free arm). Each item asks, in order and without showing the
-  arm: on the page crop alone, is the word struck through; shown the ground-truth label, is it
-  right; shown the output and the scorer's verdict, did the scorer read it correctly. A *no* on
-  the second is a ground-truth error, and on the third a scorer bug; each is fixed at its source
-  and every affected score recomputed. No number is overridden by hand.
+  (leak, missed strike, over-deletion, hallucinated token). Its three questions, asked without
+  showing the arm, tell an arm's error from a ground-truth error or a scorer bug; each bug is fixed
+  at its source and no number is overridden by hand (`PREREG.md`, The audit).
 - **Two annotators,** people who had no part in the package's development and named with their
   consent, do the labelling after 10 practice items with known answers. A quarter of the items are
   labelled by both, for Cohen's κ, and the author only adjudicates. Each gives about 2 to 3 hours
@@ -345,15 +343,9 @@ its code is hashed into `prereg-2`. The rules are in `PREREG.md`; the design:
 
 ## Harness and operations
 
-The code, its environment and its commands are in [README.md](README.md).
-- Raw responses are cached as JSONL with the request parameters, the model ID the provider reports,
-  timestamps and `usage`, so re-scoring never calls an API. The harness fails on a model-ID
-  mismatch, and provider fallbacks to another model are off.
-- Each model's test requests run within 7 days, a canary at each end; a model released meanwhile
-  is an extra arm, never a replacement. Request errors are resubmitted three times, then scored as
-  failures.
-- The dry run prices each stage before anything is spent, from Anthropic's token counting and the
-  `usage` seen so far: the smoke test's for stage B2, dev's after it (`PREREG.md`, Operations).
+The code, its environment and its commands are in [README.md](README.md), and the rules (the
+model-ID check, resubmission, the test window, the dry run) in `PREREG.md`, Operations.
+- Raw responses are cached with everything sent and `usage`, so re-scoring never calls an API.
 - Requests go to each provider's API (Azure OpenAI for GPT-6, Vertex AI for Gemini), batched where
   the provider allows: about 50% off at Anthropic and Google, 20% off Grok 4.3, and nothing for
   Grok 4.7, which has no batch API. Azure offers no batch for GPT-6; its Flex tier gives the same
@@ -372,10 +364,12 @@ The code, its environment and its commands are in [README.md](README.md).
 A pre-registration counts only if its date can be checked, and a commit's date is whatever its
 author sets. So `PREREG.md` is tagged and archived twice: `prereg-1` before the pilot (end of
 stage B1), and `prereg-2` before any arm touches a test page (end of stage B2). What each fixes is
-in `PREREG.md`. The tags go in the package's public repository, which gets `PREREG.md` at each
-tag; everything else stays in this private repository until it moves. Each tag:
+in `PREREG.md`. The tags go in the package's public repository, which gets `PREREG.md` (and, at
+`prereg-1`, the frozen lists) at each tag; everything else stays in this private repository until
+it moves. Each tag:
 
-1. Commit `PREREG.md` to the package repository's `main` through a PR, and merge it.
+1. Commit `PREREG.md`, and the lists `plans freeze` wrote to `config/prereg1.json`, to the
+   package repository's `main` through a PR, and merge it.
 2. Publish a GitHub Release on that commit:
    `gh release create prereg-1 --target <full commit sha> --title "Frontier benchmark pre-registration 1" --notes "PREREG.md sha256 <digest>" --latest=false`.
    With immutable releases on, the tag cannot move to another commit, and GitHub records when the
@@ -383,6 +377,9 @@ tag; everything else stays in this private repository until it moves. Each tag:
    jobs, and `--latest=false` keeps the package's release marked latest.
 3. Zenodo archives the release, with a DOI. Its GitHub integration archives every release of the
    repository once switched on, so it is switched on before `prereg-1` is published.
+4. Tag this repository's commit the same (`git tag prereg-1`, then push the tag). The harness
+   reads the tags in force from here, records them with every response, and opens the test pages
+   only once `prereg-2` exists.
 
 Every results file records both tags. A change after a tag is a logged deviation, with the results
 shown both ways.
@@ -390,9 +387,11 @@ shown both ways.
 ## Data and licences
 
 The responses dataset's card states each source's licence: the corpus documents (the federal
-documents are US government works, while the California documents and the municipal code carry their
-own terms), the HWG crops and BRESSAY's pages (CC BY 4.0, attributed), and the logbook pages (the
-project's). The G0 generator and its dev and test seeds are public; the held-back seed set is not.
+documents are US government works, while the California documents and the municipal code carry
+their own terms), the HWG crops and BRESSAY's pages (CC BY 4.0, attributed; BRESSAY's README also
+asks for non-commercial research or teaching use and a citation of its ICDAR 2024 paper), and the
+logbook pages (the project's). The G0 generator and its dev and test seeds are public; the
+held-back seed set is not.
 
 ## Budget
 
