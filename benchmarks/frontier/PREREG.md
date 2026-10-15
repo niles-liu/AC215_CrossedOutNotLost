@@ -27,10 +27,8 @@ its place in a primary endpoint.
   3.1 Pro `gemini-3.1-pro-preview` and Gemini 3.8 Flash `gemini-3.8-flash`. A stable Pro released
   before `prereg-1` replaces the preview.
 - **OpenAI** through Azure OpenAI (Responses API, Flex tier): GPT-6 Astra `gpt-6-astra` and
-  GPT-6.1 Sol `gpt-6.1-sol`, each pinned to the dated version its Azure deployment serves (Azure
-  lists `gpt-6-astra-2026-09-03` and `gpt-6.1-sol-2026-09-29`). If no GPT-6.1 Sol deployment
-  exists by the stage B1 smoke test, GPT-6 Sol `gpt-6-sol-2026-09-22` replaces it before
-  `prereg-1`.
+  GPT-6 Sol `gpt-6-sol`, each pinned to the dated version its Azure deployment serves (Azure lists
+  `gpt-6-astra-2026-09-03` and `gpt-6-sol-2026-09-22`).
 - **xAI** (Chat Completions for images, Responses for C1, Batch API for Grok 4.3 only): Grok 4.7
   `grok-4.7` and Grok 4.3 `grok-4.3`. If Grok 4.3 fails a stage B1 smoke test (images in a batch,
   or a PDF attachment), `grok-4.20-0309-reasoning` replaces it before `prereg-1`.
@@ -47,7 +45,7 @@ preview can change in place, and the canary (see [Operations](#operations)) chec
 - **Flagships,** the models the primary endpoints test: Claude Opus 5.5, Gemini 3.1 Pro, GPT-6 Astra
   and Grok 4.7. The other models are reported in the same tables, as exploratory results.
 - **Ladder models** choose R-best and the image condition for their provider (see
-  [Prompts](#prompts)): Claude Sonnet 5.5, Gemini 3.8 Flash, GPT-6.1 Sol and Grok 4.3.
+  [Prompts](#prompts)): Claude Sonnet 5.5, Gemini 3.8 Flash, GPT-6 Sol and Grok 4.3.
 - **Fable 5.1** runs on a ceiling subset of 50 test pages of G0–G2, stratified by set and drawn
   with seed `20261018`, at R0, R1 and Anthropic's R-best, on C2.
 
@@ -58,12 +56,12 @@ response:
 |---|---|---|---|
 | Opus, Sonnet and Haiku 5.5; Fable 5.1 | `effort: high` | as sent | Message Batches |
 | Gemini 3.1 Pro and 3.8 Flash | `thinking_level: high` | `ultra_high` (see below) | Vertex batch |
-| GPT-6 Astra and 6.1 Sol | `reasoning.effort: high` | `detail: original` | Azure's Flex tier |
+| GPT-6 Astra and Sol | `reasoning.effort: high` | `detail: original` | Azure's Flex tier |
 | Grok 4.7 | `reasoning_effort: high` | `detail: high` | none: sequential |
 | Grok 4.3 | `reasoning_effort: high` | `detail: high` | Batch API |
 
 - Images: Gemini's image parts take `media_resolution: ultra_high` (2,240 tokens an image) if
-  stage B1 shows Vertex batch prediction accepts it, else `high` (1,120). GPT-6.1 Sol takes
+  stage B1 shows Vertex batch prediction accepts it, else `high` (1,120). GPT-6 Sol takes
   `detail: high` if stage B1 shows it refuses `original`.
 - Effort is set explicitly at each model's documented `high` level, or its nearest equivalent. The
   effort ablation runs the low level on a 20-page dev subset.
@@ -183,9 +181,10 @@ A seeded generator, `bench/g0.py`.
   the slice, and every result is also shown on the strict subset. A House bill's Senate version
   opens with its receipt in the Senate, so its introduction date is unknown: it is never in the
   strict subset, and comes after every dated bill. Ties go by package name, the latest first.
-- **Size:** at least 12 bills; per bill, up to 3 pages carrying struck text and up to 1 without,
-  the first such pages in page order. The bill list, its sha256s and the cutoff date are tagged in
-  `prereg-1`: TBD (B1).
+- **Size:** at least 12 bills, then the bill with the most inline strikes (`<deleted-phrase>`
+  elements) if it is not among them. Per bill, up to 3 pages carrying struck text, those with at
+  least 10% of their scored words live before the rest, each group in page order; and the first
+  page without. The bill list, its sha256s and the cutoff date are tagged in `prereg-1`: TBD (B1).
 - **Alignment:** the XML's words in document order, each flagged struck or not, with what GPO's
   stylesheet prints added (the cover's official title, the enacting clause, and labels such as
   "SEC. 2." and "TITLE I"), are aligned a page at a time to the PDF's body words (PyMuPDF,
@@ -280,11 +279,12 @@ they are not ready for the test run, they run later by addendum.
   resampled to 200 dpi. The recipe is fixed before the first C3 call.
 - **C4 handwritten crops:** G3's crops as distributed.
 
-**Cells.** On G0–G2, every model runs R0, R1 and R-best on C1 and on C2, and C1′ at R0; the
-models of a provider whose chosen image condition is C2-tiled also run R-best on C2-tiled; and the
-flagships run the three R1 paraphrases on C2. On G5, every model runs R0 and R-best on C2, and
-R-best on C2-tiled where its provider chose it. A model without C1 skips the C1 cells. Endpoint 3
-reads R-best on the provider's chosen image condition, C2 or C2-tiled.
+**Cells.** On G0–G2, every model runs R0, R1 and R-best on C2 and on C1 (xAI's models R0 only on
+C1, which xAI reads as text through a search tool), and C1′ at R0; the models of a provider whose
+chosen image condition is C2-tiled also run R-best on C2-tiled; and the flagships run the three R1
+paraphrases on C2. On G5, every model runs R0 and R-best on C2, and R-best on C2-tiled where its
+provider chose it. A model without C1 skips the C1 cells. Endpoint 3 reads R-best on the
+provider's chosen image condition, C2 or C2-tiled.
 
 ## Prompts
 
@@ -484,9 +484,9 @@ paid call, and their code's hashes are tagged in `prereg-2` (TBD (B2)).
   engines later calls reuse, and each timed call starts once the process is idle (waiting at most
   10 s).
 - **Latency:** an interactive sample of 30 pages from every test set, drawn with seed `20261019`,
-  per model at R0 and at R-best on C2, sent one at a time (GPT-6 at the standard tier), timed from
-  request to last byte, retries and back-off excluded; a model's seconds per page come from this
-  sample alone. The free arms are timed on the same pages in a second pass, run the same way at
+  per model at R-best on C2, sent one at a time (GPT-6 at the standard tier), timed from request
+  to last byte, retries and back-off excluded; a model's seconds per page come from this sample
+  alone. The free arms are timed on the same pages in a second pass, run the same way at
   the libraries' default threads, which stops if an output differs from the cost pass's. Q5's
   seconds per page are reported for these arms.
 - **Repeats:** three runs of a 20-page dev subset at R0 and R-best on C2 per ladder model measure
@@ -553,7 +553,7 @@ In order; each step ends in a check.
 1. **Pin the models.** Read each provider's live model list, fill `config/models.toml` and the
    tables above, and record each model's knowledge cutoff. Smoke-test each model on one dev page:
    the response reports the pinned ID (GPT-6's in `x-ms-served-model`); every setting in its row
-   is accepted (`detail: original` on GPT-6.1 Sol, for one); for every batched model, one batch
+   is accepted (`detail: original` on GPT-6 Sol, for one); for every batched model, one batch
    holding an image request and a PDF request completes and reports the served model (Vertex's
    through a Cloud Storage bucket), and for GPT-6 the same two requests at Flex report the Flex
    tier; and xAI's document input gets an image-only PDF and GPT-6's a born-digital page, to learn
@@ -595,9 +595,9 @@ In order; each step ends in a check.
 
 1. **The pilot:** 30 dev pages, the four ladder models at R2 on C2, plus the free arms. Score,
    run the pilot audit, fix what it finds, rescore.
-2. **The ladder:** R0–R6 on about 20 dev pages, on C2 and C2-tiled, on each ladder model; the
-   paraphrases; the repeats; the effort ablation. Choose R-best and the image condition, and run
-   R-best and the runner-up on each flagship.
+2. **The ladder:** R0–R6 on about 20 dev pages, on C2, on each ladder model; choose R-best, run it
+   on C2-tiled, and choose the image condition. Then the paraphrases, the repeats, the effort
+   ablation, and R-best and the runner-up on each flagship.
 3. **Labels:** the G1 error-rate sample and the G2 span check; then fix the G2 alignment rule.
 4. **Stage B4's prompts:** write the M+P and text-only prompts and hash them.
 5. **Freeze:** the scorer's and the statistics' hashes, the prompts, the settings, then fill every

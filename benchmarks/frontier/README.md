@@ -15,50 +15,51 @@ Stage B1, the build. No paid call has been made.
 | **Models** | Pinned in `config/models.toml` with their stated cutoffs; the latest is June 2026 (Claude), so G2's cutoff is 2026-06-30. |
 | **G0** synthetic redlines | 21 dev and 53 test pages; every quota met, byte-identical on a rebuild; P-native finds every E1–E4 strike on G0-dev, the declared limitations apart. |
 | **G1** public redline corpus | 2 dev documents (477 pages) and 7 test documents (73 pages), furniture found per document; the confirmation check reproduces (55,171, 99.85%); the error-rate sample is drawn, for labelling at stage B2. |
-| **G2** US Congress bills | 12 bills (6 strict), 47 pages; coverage 99–100% on every kept page, and all 42,820 letters and digits agree with the strikes GPO drew; the 100-span check comes at stage B2. |
+| **G2** US Congress bills | 13 bills (6 strict), 51 pages: per bill, pages mixing struck and live text first, plus the bill with the most inline strikes; coverage 98–100% on every kept page, and all 45,270 letters and digits agree with the strikes GPO drew; the 100-span check comes at stage B2. |
 | **G5** BRESSAY | Planned, not built: about 50 handwritten pages in the test run. |
 | **G4** logbooks | Planned: about 50 held-out pages, by addendum once labelled. |
 | **Hosted OCR** | Planned: Datalab's D-track and D-plain, set up at stage B2. |
-| **Inputs** | C1, C1′, C2 and C2-tiled for all 671 pages, identical on a rebuild and tied to their sources' sha256; C3 comes at stage B5. |
+| **Inputs** | C1, C1′, C2 and C2-tiled for all 675 pages, identical on a rebuild and tied to their sources' sha256; C3 comes at stage B5. |
 | **Free arms** | Run on the pilot's 30 dev pages, both timing passes, outputs identical. |
 | **Prompts** | R0–R6 drafted with three paraphrases each, R6's examples from G0-dev; tuned on dev until `prereg-2`. |
-| **Code** | Every module in [Layout](#layout), with 169 tests. |
+| **Code** | Every module in [Layout](#layout), with 172 tests. |
 
 ## Before kickoff
 
-Kickoff is the stage B2 pilot, the first paid stage, after `prereg-1`. Open items only: delete each
-one when it is done.
+Kickoff starts the paid steps: the smoke tests, the `prereg-1` tag, then the stage B2 pilot. Open
+items only: delete each one when it is done.
 
-The author's decisions and accounts:
+Build work, at no API cost (any session):
 
-1. **Azure.** The account's owner deploys GPT-6.1 Sol as Global Standard, or `config/models.toml`
-   falls back to GPT-6 Sol (its comment says how); confirms the GPT-6 deployments are Global
-   Standard, which Flex needs; and ideally turns version upgrades off until the run ends. The Sol
-   deployment's name goes in `.env` as `AZURE_OPENAI_DEPLOYMENT_SOL`.
-2. **Money.** A spend limit on every provider account (Anthropic's shows only in its Console), the
-   run's cap in `config/budget.toml` with a final word on the drop order, and the vCPU-hour price
-   in `config/prices.toml`.
-3. **A public home** for the pre-registration, code, prompts and responses (this repo holds course
-   materials and stays private), with Zenodo's GitHub integration switched on.
-4. **A Cloud Storage bucket** for Vertex batches (`BENCH_GCS_BUCKET`).
-5. **G2's page mix.** Bills mostly strike whole sections and PREREG takes each bill's first struck
-   pages, so G2 is mostly wholly struck pages: keep that, or prefer partly struck ones.
-6. **The go-ahead for the smoke tests,** a few cents.
-7. **Step 6 overnight** on the timing machine, nothing else running: `python -m bench arms run`.
-
-Build work, at no API cost:
-
-8. **G5** (step 4): fetch BRESSAY with a sha256 manifest, build its ground truth, draw its pages
+1. **G5** (step 4): fetch BRESSAY with a sha256 manifest, build its ground truth, draw its pages
    (seed `20261023`), render its inputs, and add it to `plans` (its cells, and `plans freeze`).
-9. **Model prices** in `config/prices.toml`, each with its date and source, with the `batch` and
-   `flex` multipliers.
-10. **The held-back G0 seed:** `python -m bench g0 heldback`.
-11. **The smoke tests,** once allowed: `harness submit smoke` and `smoke-batch`. Then pin each
-    `expect`, settle what PREREG leaves to them (Gemini's `ultra_high` in a batch, Sol's
-    `detail: original`, Grok 4.3's batch and PDF input, GPT-6's C1, Flex), and clear the adapters'
-    `# B1 smoke test checks:`.
-12. **The tag:** `plans freeze`, the stage B2 dry run, every TBD (B1) filled, then `prereg-1`
-    (PLAN.md, Pre-registration).
+2. **Prices** in `config/prices.toml`, each with its date and source, with the `batch` and `flex`
+   multipliers; and a vCPU-hour price for the free arms (a named cloud on-demand rate) for the
+   author to approve.
+3. **The held-back G0 seed:** `python -m bench g0 heldback`.
+4. **Step 6:** `python -m bench arms run`, the free arms on every dev page (hours of CPU). Start it
+   only when the author says the machine is free overnight, with nothing else running.
+
+The author:
+
+5. **`.env`:** `AZURE_OPENAI_DEPLOYMENT_SOL` (GPT-6 Sol's deployment) and
+   `BENCH_GCS_BUCKET=strikethrough-benchmark-batches`.
+6. **Azure, ideally:** the account's owner confirms the GPT-6 deployments are Global Standard,
+   which Flex needs (the smoke test shows it otherwise), and turns version upgrades off until the
+   run ends.
+7. **Zenodo's GitHub integration** on the package's public repo, where the tags go.
+
+At kickoff, in order:
+
+8. **Lock the money:** the cap in `config/budget.toml` (drafted there) and a spend limit on every
+   provider account (Anthropic's shows only in its Console).
+9. **The smoke tests,** on the author's go: `harness submit smoke` and `smoke-batch`. Then pin each
+   `expect`, settle what PREREG leaves to them (Gemini's `ultra_high` in a batch, Sol's
+   `detail: original`, Grok 4.3's batch and PDF input, GPT-6's C1, Flex), and clear the adapters'
+   `# B1 smoke test checks:`.
+10. **`prereg-1`:** `plans freeze`, the stage B2 dry run against the cap, every TBD (B1) filled;
+    then `PREREG.md` released in the package's public repo (PLAN.md, Pre-registration). Then the
+    pilot.
 
 Needed later, with lead time: two annotators, named with their consent, by the pilot audit; a
 Datalab account (`DATALAB_API_KEY`) by stage B2; and G4's logbook pages, set aside before any of
@@ -123,8 +124,11 @@ python -m bench plans freeze            # config/prereg1.json, what prereg-1 tag
 python -m bench harness dry-run pilot ladder --smoke   # stage B2, priced from the smoke test
 python -m bench harness submit pilot    # batched where the model allows, GPT-6 at Flex
 python -m bench harness score pilot && python -m bench audit build pilot
-python -m bench harness submit ladder   # likewise paraphrases, flagship-check, repeats, ablation
-python -m bench report rbest ladder     # R-best and the image condition, for config/choices.toml
+python -m bench harness submit ladder   # R0–R6 on C2; score it, then:
+python -m bench report rbest ladder     # R-best and the runner-up, for config/choices.toml
+python -m bench harness submit ladder-tiled   # R-best on C2-tiled; score it, and `report rbest`
+                                              # again gives the image condition
+python -m bench harness submit paraphrases    # likewise flagship-check, repeats, ablation
 python -m bench audit g1 && python -m bench audit g2   # the G1 sample's and G2 spans' labels
 python -m bench arms run --stage test   # stage B3, after prereg-2: the free arms' cost pass
 python -m bench harness submit test     # likewise fable, qa, canary-1 to canary-4 and latency

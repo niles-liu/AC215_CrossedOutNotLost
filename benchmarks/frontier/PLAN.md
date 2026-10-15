@@ -113,10 +113,12 @@ contested. Everything else is exploratory.
   - G1's documents are public, so a model may have seen them, or their final text, in training. G0
     and G2 are the controls.
 - **G2 US Congress bills.** GPO's bill XML marks struck text (`<deleted-phrase>`,
-  `changed="deleted"`); aligned to the printed strike, that gives ground truth independent of
-  this package; only Senate reported versions are used, since House ones leave the struck original
-  out. New bills appear daily, so some postdate the latest training cutoff of every model in the
-  run. A slice of 12 or more such bills joins the main run (stage B3), and more at stage B6.
+  `changed="deleted"`); aligned to the printed strike, that gives ground truth independent of this
+  package; only Senate reported versions are used, since House ones leave the struck original out.
+  New bills appear daily, so some postdate the latest training cutoff of every model in the run. A
+  slice of 12 or more such bills joins the main run (stage B3), and more at stage B6. Most bills
+  strike whole sections, and a wholly struck page says little about where a strike ends, so pages
+  mixing struck and live text come first, and the bill with the most inline strikes joins.
 - **G3 Handwritten strike-outs:** the HWG dataset
   ([Zenodo 21560739](https://zenodo.org/records/21560739), CC-BY 4.0): its `written` and
   `synthetic` parts and the ASAP and GoBo crops of `collected` (its IAM samples and the `SOW` part
@@ -154,10 +156,9 @@ contested. Everything else is exploratory.
     ceiling; Anthropic's IDs are pinned snapshots.
   - Google, on Vertex AI: Gemini 3.1 Pro, a preview (Google has no stable 3.x Pro), and Gemini 3.8
     Flash.
-  - OpenAI, through Azure: GPT-6 Astra and GPT-6.1 Sol (GPT-6 Sol if 6.1 isn't deployed in time).
-    Sol, the middle tier that OpenAI calls near-Astra, rather than Luna, the smallest: the cheaper
-    model picks the prompt its flagship runs, so it should behave like the flagship, as Sonnet
-    does for Opus.
+  - OpenAI, through Azure: GPT-6 Astra and GPT-6 Sol. Sol, the middle tier, rather than Luna, the
+    smallest: the cheaper model picks the prompt its flagship runs, so it should behave like the
+    flagship, as Sonnet does for Opus.
   - xAI: Grok 4.7 and Grok 4.3, whose fallback, `grok-4.20-0309-reasoning`, has the same price,
     images and batch discount, with a dated ID.
 - **Hosted OCR:** Datalab's hosted Chandra, an OCR model its makers say now keeps strikethrough in
@@ -190,20 +191,21 @@ contested. Everything else is exploratory.
 
 ## Inputs
 
-- **C1 PDF upload,** each provider's native document input: the route a developer gets, whatever
-  it passes the model. By the providers' docs, Claude and GPT-6 receive page images plus the
-  extracted text (GPT-6's image at `detail: high`) and Gemini an image plus the embedded text (at
+- **C1 PDF upload,** each provider's native document input: the route a developer gets, whatever it
+  passes the model. By the providers' docs, Claude and GPT-6 receive page images plus the extracted
+  text (GPT-6's image at `detail: high`) and Gemini an image plus the embedded text (at
   `media_resolution: high`), both below their C2 settings, while xAI treats a PDF as a text format
-  and gives the model a search tool over it, not the page. A first Azure probe gave GPT-6 a
-  born-digital PDF as text only, with no page image; the stage B1 smoke test checks GPT-6's and
-  xAI's. The open vision models (stage B7) have no document input, so no C1.
+  and gives the model a search tool over it, not the page, so xAI's PDF route runs at R0 only. A
+  first Azure probe gave GPT-6 a born-digital PDF as text only, with no page image; the stage B1
+  smoke test checks GPT-6's and xAI's. The open vision models (stage B7) have no document input, so
+  no C1.
 - **C1′ Image plus text:** the C2 image with the page's extracted text as a text block, the same for
   every provider, at R0. It isolates the text layer for Q3.
 - **C2 Page image:** 200 dpi, identical bytes for every model.
 - **C2-tiled:** the same page as overlapping full-resolution bands, at R-best where the provider
   chose it. A thin strike can vanish when a provider downscales a page: Claude's models take up to
   2576 px on the long edge or about 4.8k image tokens, so a 200 dpi page arrives at about 99%, and
-  OpenAI's `detail: high` (GPT-6.1 Sol's fallback; the run asks for `original`) shrinks one to about
+  OpenAI's `detail: high` (GPT-6 Sol's fallback; the run asks for `original`) shrinks one to about
   81%. Effective pixels are recorded.
 - **C3 Degradation:** a grid of degradation levels on G0-dev pages, up to the level where a person
   can no longer read 95% of a page, reported per level; plus 20 G0-test pages printed and scanned.
@@ -236,9 +238,9 @@ adds one thing to the rung before, so a change is attributable to it (the texts 
 How the ladder is used:
 - It is designed on the dev split only, and one ladder serves every provider: provider settings
   are recorded inputs, not prompt edits.
-- **R-best** is chosen per provider on its ladder model (Sonnet 5.5, Gemini 3.8 Flash, GPT-6.1 Sol,
-  Grok 4.3) by the rule in `PREREG.md`, then the image condition at that rung; the provider's
-  flagship then runs R-best against the runner-up rung before `prereg-2`.
+- **R-best** is chosen per provider on its ladder model (Sonnet 5.5, Gemini 3.8 Flash, GPT-6 Sol,
+  Grok 4.3) by the rule in `PREREG.md`, then the image condition at that rung (C2-tiled runs at that
+  rung only); the provider's flagship then runs R-best against the runner-up rung before `prereg-2`.
 - The test run carries R0, R1 and R-best for every model, and they answer Q6; the per-rung curve
   is exploratory.
 - Three paraphrases each of R0, R1 and R-best give a paraphrase spread on dev, and the flagships'
@@ -282,8 +284,8 @@ its code is hashed into `prereg-2`. The rules are in `PREREG.md`; the design:
   mirrors the models: discounted prices for cost, one call at a time for latency. The cost
   frontier's accuracy axis is both errors: an arm dominates only if it is better on leakage and on
   marked over-deletion.
-- **Latency:** from a separate interactive sample, 30 pages per arm, sequential, back-off excluded;
-  batch turnaround and Flex's queueing are not latency.
+- **Latency:** from a separate interactive sample, 30 pages per model at R-best, the prompt the app
+  would use, sequential, back-off excluded; batch turnaround and Flex's queueing are not latency.
 - **The cascade:** each model's outcomes on the words P-scan is unsure of, from the same outputs,
   against P-scan's own: how much a model adds where the package would hand off.
 - **Properties, not contests:** determinism and native CER hold by construction.
@@ -370,14 +372,15 @@ The code, its environment and its commands are in [README.md](README.md).
 A pre-registration counts only if its date can be checked, and a commit's date is whatever its
 author sets. So `PREREG.md` is tagged and archived twice: `prereg-1` before the pilot (end of
 stage B1), and `prereg-2` before any arm touches a test page (end of stage B2). What each fixes is
-in `PREREG.md`. Each tag, in a public repository:
+in `PREREG.md`. The tags go in the package's public repository, which gets `PREREG.md` at each
+tag; everything else stays in this private repository until it moves. Each tag:
 
-1. Commit `PREREG.md` to `main` through a PR, and merge it.
+1. Commit `PREREG.md` to the package repository's `main` through a PR, and merge it.
 2. Publish a GitHub Release on that commit:
    `gh release create prereg-1 --target <full commit sha> --title "Frontier benchmark pre-registration 1" --notes "PREREG.md sha256 <digest>" --latest=false`.
    With immutable releases on, the tag cannot move to another commit, and GitHub records when the
-   release was published. In the package's repository, a tag that does not start with `v` runs no
-   publish job, and `--latest=false` keeps the package's release marked latest.
+   release was published. A tag that does not start with `v` runs none of the package's publish
+   jobs, and `--latest=false` keeps the package's release marked latest.
 3. Zenodo archives the release, with a DOI. Its GitHub integration archives every release of the
    repository once switched on, so it is switched on before `prereg-1` is published.
 
@@ -395,18 +398,19 @@ project's). The G0 generator and its dev and test seeds are public; the held-bac
 
 Rough; the dry run prices each stage before it runs.
 - The pilot: 30 dev pages × 4 models × R2, about $8.
-- The prompt ladder on dev: about 20 pages × 7 rungs × 4 ladder models, plus paraphrases and
-  C2-tiled, $30–40.
-- The main run: 173 test pages (53 G0, 73 G1, 47 G2) at roughly $0.17 per page for the seven
-  Anthropic, Google and OpenAI models together, with markdown-length answers. That is about $28 per
-  prompt × input cell, so R0, R1 and R-best on C1 and C2 come to about $170, or $85 at batch and
+- The prompt ladder on dev: about 20 pages × 7 rungs × 4 ladder models on C2, then R-best on
+  C2-tiled, plus paraphrases, $20–25.
+- The main run: 177 test pages (53 G0, 73 G1, 51 G2) at roughly $0.17 per page for the seven
+  Anthropic, Google and OpenAI models together, with markdown-length answers. That is about $29 per
+  prompt × input cell, so R0, R1 and R-best on C1 and C2 come to about $175, or $88 at batch and
   Flex prices. C1′ at R0, C2-tiled where chosen and the flagships' R1 paraphrases add about $45–60
-  at those prices. xAI's two models add about $45–65, nearly all unbatched.
+  at those prices. xAI's two models, their PDF route at R0 only, add about $35–50, nearly all
+  unbatched.
 - G5: about 50 pages at R0 and R-best, $15–25. The hosted OCR arms: about $10, inside Datalab's
   free tier.
-- The Fable 5.1 subset, the QA probe, the latency sample (unbatched) and C3: about $35–55. The
-  handwritten crops about $5; repeats and effort ablations $15–25.
-- All in for stages B2, B3 and B5: about $300–390, against the cap in `PREREG.md`; the trims to C1′,
+- The Fable 5.1 subset, the QA probe, the latency sample (unbatched, R-best only) and C3: about
+  $25–45. The handwritten crops about $5; repeats and effort ablations $15–25.
+- All in for stages B2, B3 and B5: about $270–340, against the cap in `PREREG.md`; the trims to C1′,
   C2-tiled and the paraphrases pay for G5. If R-best is a JSON rung (R4–R6), output tokens rise
   several-fold. Stages B4 and B7 are priced when they come.
 
@@ -416,9 +420,9 @@ Rough; the dry run prices each stage before it runs.
 - **B1** Pin the models and smoke-test each one. Build and check the ground truth (G5 included), the
   inputs, the free arms (on dev only), the scorer, the statistics, the harness with its dry run,
   and the audit tool. Freeze the data, and tag `prereg-1`.
-- **B2** The pilot on dev (about $8): hand-audit, fix the scorer. The prompt ladder and C2-tiled
-  on dev ($30–40): choose R-best and the image condition per provider, and check R-best on the
-  flagships. The G1 error-rate sample and the G2 span check. Set up the hosted OCR arms (an
+- **B2** The pilot on dev (about $8): hand-audit, fix the scorer. The prompt ladder on dev, then
+  R-best on C2-tiled ($20–25): choose R-best and the image condition per provider, and check R-best
+  on the flagships. The G1 error-rate sample and the G2 span check. Set up the hosted OCR arms (an
   account, the adapter, a smoke test). Tag `prereg-2`.
 - **B3** The test run, batched where the provider allows (GPT-6 at Flex), with the G2 slice and
   G5: every arm, the flagships' R1 paraphrases, the Fable 5.1 subset, the QA probe, the
