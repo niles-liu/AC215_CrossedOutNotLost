@@ -235,7 +235,7 @@ def _bressay(args) -> None:
 
 
 def register(sub) -> None:
-    p = sub.add_parser("fetch", help="download G1's corpus or G2's bills")
+    p = sub.add_parser("fetch", help="download G1's corpus, G2's bills or G5's BRESSAY")
     what = p.add_subparsers(required=True, metavar="what")
     what.add_parser("corpus", help="G1's PDFs").set_defaults(func=_corpus)
     b = what.add_parser("bills", help="G2's Senate reported bills from GovInfo")

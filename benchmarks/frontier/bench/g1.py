@@ -35,7 +35,7 @@ from bench.common import (
     GT, ROOT, load_pages, page_id, read_jsonl, rel, seed, sha256_file, write_jsonl,
 )  # fmt: skip
 from bench.corpus import iter_corpus
-from bench.score import parse, score_page
+from bench.score import normalize, parse, score_page
 from bench.stats import largest_remainder
 
 STRUCK_PAGES, FREE_PAGES = 10, 3
@@ -145,7 +145,14 @@ def _tertiles(pages: list[dict]) -> list[list[dict]]:
 
 
 def _partial(p: dict) -> bool:
-    return any(s > 0 or e < len(w["text"]) for w in _body(p["words"]) for s, e in w["struck"])
+    """A body word struck in part: some of the characters the scorer keeps are struck and some
+    not, so a strike stopping short of a word's edge punctuation (`Board.`) is a whole-word one."""
+    for w in _body(p["words"]):
+        struck = {i for s, e in w["struck"] for i in range(s, e)}
+        kept = set(normalize(w["text"])[1])
+        if kept & struck and kept - struck:
+            return True
+    return False
 
 
 def sample_struck(pages: list[dict], rng: random.Random) -> list[dict]:
@@ -217,6 +224,9 @@ def _correct(pages: list[dict]) -> None:
             raise ValueError(f"{CORRECTIONS.name}: word {c['word']} of {c['page_id']} is "
                              f"{w['text']!r}, not {c['text']!r}")  # fmt: skip
         k = w["text"].find(c["chars"]) if c["chars"] else -1
+        if c["label"] == "struck" and c["chars"] and k < 0:
+            raise ValueError(f"{CORRECTIONS.name}: {c['chars']!r} is not in word {c['word']} of "
+                             f"{c['page_id']}, {w['text']!r}")  # fmt: skip
         span = [k, k + len(c["chars"])] if k >= 0 else [0, len(w["text"])]
         w["struck"] = [span] if c["label"] == "struck" else []
         w["masked"] = c["label"] == "cannot tell"

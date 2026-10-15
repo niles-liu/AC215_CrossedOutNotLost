@@ -34,6 +34,17 @@ def test_unreadable_and_illegible_words_are_masked_as_unread():
         ("c", [], False), (UNREAD, [[0, 1]], True), (UNREAD, [], True),
         (UNREAD, [[0, 1]], True), ("proble", [[0, 6]], False),
     ]  # fmt: skip
+    glued = words("cinema--xxx--, d--xxx-- fé@@???@@")  # all unreadable, as in 1484-029
+    assert glued == [(UNREAD, [[0, 1]], True), (UNREAD, [[0, 1]], True), (UNREAD, [], True)]
+
+
+def test_the_draw_takes_struck_pages_until_both_floors_then_the_strike_free_ones():
+    free = [f"f{i}" for i in range(20)]
+    for per_page, want in ((10, 40), (4, 50), (2, 60)):  # 60 pages hold only 120: all of them
+        struck = {f"s{i:02d}": per_page for i in range(60)}
+        drawn = g5.draw(struck, free)
+        assert sum(p.startswith("s") for p in drawn) == want
+        assert sum(p.startswith("f") for p in drawn) == g5.N_FREE and drawn == sorted(drawn)
 
 
 def test_a_strike_split_by_a_line_break_and_the_line_index():

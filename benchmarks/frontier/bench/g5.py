@@ -6,24 +6,26 @@
 A transcription marks struck text `--…--`, and text added above or below the line `##…##` and
 `$$…$$`; the markers pair up within a line, and nest. Its words, split on whitespace once the
 markers are removed, are the page's words in order: the characters inside `--…--` struck, the
-additions live where they stand. A word reading `xxx` (struck and unreadable, `--xxx--`) or
-holding `@@???@@` (illegible) is masked, with the scorer's UNREAD as its text, so it absorbs one
-output token and is never scored. A transcription with an unpaired marker, or an `@` left over,
-does not parse, and its page is not sampled. G5 has no furniture and no boxes; a word's `line` is
-`[paragraph, line]`, paragraphs being separated by blank lines.
+additions live where they stand. A word reading `xxx`, or holding a struck `xxx` (`--xxx--`,
+struck and unreadable) or `@@???@@` (illegible), is masked whole, with the scorer's UNREAD as its
+text, so it absorbs one output token and is never scored. A transcription with an unpaired
+marker, or an `@` left over, does not parse, and its page is not sampled. G5 has no furniture
+and no boxes; a word's `line` is `[paragraph, line]`, paragraphs being separated by blank lines.
 
 Pages, from BRESSAY's test split: a struck page holds at least one readable struck sub-token, a
 strike-free page no strike at all; a page whose only strikes are unreadable is neither. One
-generator, random.Random(20261023), shuffles the struck pages and takes them in that order until
-there are at least 40 and they hold at least 200 struck sub-tokens (strikes are sparse: a median
-of 3 a page), then draws 10 strike-free pages.
+generator, random.Random(20261023), orders the struck pages with `.sample(sorted(struck),
+len(struck))` and takes them in that order until there are at least 40 holding at least 200
+struck sub-tokens (strikes are sparse: a median of 3 a page), then draws 10 strike-free pages
+with `.sample(sorted(free), 10)`.
 """
 
 import random
 import re
 import sys
+from pathlib import Path
 
-from bench.common import GT, ROOT, page_id, read_jsonl, rel, seed, sha256_file, write_jsonl
+from bench.common import GT, page_id, read_jsonl, rel, seed, sha256_file, write_jsonl
 from bench.fetch import BRESSAY
 from bench.score import UNREAD, normalize, score_page
 
@@ -70,9 +72,6 @@ def parse(text: str) -> list[dict]:
 
 
 def _word(text: str, struck: list[bool], line: list[int]) -> dict:
-    unread = UNREAD in text or normalize(text)[0] == "xxx"
-    if unread:
-        text, struck = UNREAD, [any(struck)]
     spans, start = [], None
     for i, s in enumerate([*struck, False]):
         if s and start is None:
@@ -80,6 +79,10 @@ def _word(text: str, struck: list[bool], line: list[int]) -> dict:
         elif not s and start is not None:
             spans.append([start, i])
             start = None
+    parts = [text, *(text[s:e] for s, e in spans)]  # the word, and each struck run in it
+    unread = UNREAD in text or "xxx" in {normalize(t)[0] for t in parts}
+    if unread:
+        text, spans = UNREAD, [[0, 1]] if spans else []
     return {"text": text, "bbox": None, "struck": spans, "masked": unread, "furniture": False,
             "line": line}  # fmt: skip
 
@@ -101,14 +104,17 @@ def build() -> tuple[list[dict], dict]:
     files = {r["file"]: r["sha256"] for r in read_jsonl(BRESSAY / "manifest.jsonl")}
     if not files:
         raise FileNotFoundError("no BRESSAY pages; run `python -m bench fetch bressay`")
-    names = sorted((BRESSAY / "test.txt").read_text(encoding="utf-8").split())
+
+    def checked(path: Path) -> Path:
+        if sha256_file(path) != files.get(path.relative_to(BRESSAY).as_posix()):
+            raise ValueError(f"{path.name} differs from data/bressay/manifest.jsonl")
+        return path
+
+    names = sorted(checked(BRESSAY / "test.txt").read_text(encoding="utf-8").split())
     pools: dict[str | None, list[str]] = {"struck": [], "free": [], None: []}
     pages, failed = {}, []
     for name in names:
-        png, txt = BRESSAY / "pages" / f"{name}.png", BRESSAY / "pages" / f"{name}.txt"
-        for path in (png, txt):
-            if sha256_file(path) != files.get(f"pages/{path.name}"):
-                raise ValueError(f"{path.name} differs from data/bressay/manifest.jsonl")
+        png, txt = (checked(BRESSAY / "pages" / f"{name}.{ext}") for ext in ("png", "txt"))
         try:
             words = parse(txt.read_text(encoding="utf-8"))
         except ParseError as e:
@@ -121,40 +127,45 @@ def build() -> tuple[list[dict], dict]:
             "transcription": rel(txt), "transcription_sha256": files[f"pages/{txt.name}"],
             "words": words,
         }  # fmt: skip
+    drawn = draw({name: n_struck(pages[name]["words"]) for name in pools["struck"]}, pools["free"])
+    counts = {"test pages": len(names), "unparsed": failed,
+              **{f"{k or 'neither'} pool": len(v) for k, v in pools.items()}}  # fmt: skip
+    return [pages[name] for name in drawn], counts
+
+
+def draw(struck: dict[str, int], free: list[str]) -> list[str]:
+    """The struck pages (each with its struck sub-tokens) in seeded order until there are at
+    least MIN_PAGES holding at least MIN_STRUCK, then N_FREE strike-free pages; sorted."""
     rng = random.Random(seed("g5_pages"))
     drawn, n = [], 0
-    for name in rng.sample(pools["struck"], len(pools["struck"])):
+    for name in rng.sample(sorted(struck), len(struck)):
         if len(drawn) >= MIN_PAGES and n >= MIN_STRUCK:
             break
         drawn.append(name)
-        n += n_struck(pages[name]["words"])
-    drawn += rng.sample(pools["free"], N_FREE)
-    counts = {"test pages": len(names), "unparsed": failed,
-              **{f"{k or 'neither'} pool": len(v) for k, v in pools.items()}}  # fmt: skip
-    return [pages[name] for name in sorted(drawn)], counts
+        n += struck[name]
+    return sorted(drawn + rng.sample(sorted(free), N_FREE))
 
 
 def check() -> bool:
-    """Stage B1 step 4: G5 rebuilds identically; every drawn transcription parses to its words;
-    the struck pages hold at least 200 struck sub-tokens."""
+    """Stage B1 step 4: G5 rebuilds identically, and every transcription in the test split
+    parses; at least 40 struck pages hold at least 200 struck sub-tokens, and the other 10 pages
+    are strike-free."""
     pages = read_jsonl(GT / "G5.jsonl")
-    ok = pages == build()[0]
-    print(f"{'ok  ' if ok else 'FAIL'} G5 rebuilds identically")
-    for p in pages:
-        try:
-            same = parse((ROOT / p["transcription"]).read_text(encoding="utf-8")) == p["words"]
-        except ParseError:
-            same = False
-        if not same:
-            ok = False
-            print(f"FAIL {p['page_id']}: its transcription no longer parses to its words")
-    struck = [p for p in pages if kind(p["words"]) == "struck"]
-    n = sum(n_struck(p["words"]) for p in struck)
-    ok &= n >= MIN_STRUCK
-    free = len(pages) - len(struck)
-    print(f"{'ok  ' if n >= MIN_STRUCK else 'FAIL'} {len(struck)} struck pages hold {n} struck "
-          f"sub-tokens (at least {MIN_STRUCK}); {free} strike-free")  # fmt: skip
-    return ok
+    fresh, counts = build()
+    kinds = [kind(p["words"]) for p in pages]
+    struck = [p for p, k in zip(pages, kinds) if k == "struck"]
+    n, free = sum(n_struck(p["words"]) for p in struck), kinds.count("free")
+    held = f"{len(struck)} struck pages (at least {MIN_PAGES}) hold {n} struck sub-tokens"
+    checks = [
+        ("G5 rebuilds identically", pages == fresh),
+        (f"all {counts['test pages']} test transcriptions parse", not counts["unparsed"]),
+        (f"{held} (at least {MIN_STRUCK})", len(struck) >= MIN_PAGES and n >= MIN_STRUCK),
+        (f"{free} strike-free pages ({N_FREE}), and no others",
+         free == N_FREE and len(struck) + free == len(pages)),
+    ]  # fmt: skip
+    for text, ok in checks:
+        print(f"{'ok  ' if ok else 'FAIL'} {text}")
+    return all(ok for _, ok in checks)
 
 
 def _summary(pages: list[dict], counts: dict) -> None:

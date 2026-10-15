@@ -52,6 +52,14 @@ def test_a_page_struck_only_in_its_furniture_is_strike_free():
     assert g1._kind(words) == "struck"
 
 
+def test_a_strike_short_of_a_words_edge_punctuation_is_not_partial():
+    def page(text, span):
+        return {"words": [word(text, 0.1, 0.5, [0, 0], struck=[span])]}
+
+    assert not g1._partial(page("Board.", [0, 5]))  # the scorer drops the period
+    assert g1._partial(page("semi-monthly", [0, 5])) and g1._partial(page("Board", [0, 3]))
+
+
 def test_g2_takes_partly_struck_pages_before_wholly_struck_ones():
     def page(n, struck, live, coverage=1.0):
         words = [word("gone", 0.1, 0.5, [0, 0], struck=[[0, 4]]) for _ in range(struck)]
@@ -138,4 +146,8 @@ def test_corrections_relabel_words_and_refuse_a_different_word(tmp_path, monkeyp
     fixes[0]["text"] = "Other"
     path.write_text("".join(json.dumps(f) + "\n" for f in fixes), encoding="utf-8")
     with pytest.raises(ValueError, match="not 'Other'"):
+        g1._correct(pages)
+    fixes[0] |= {"text": "Oother", "chars": "Q"}  # not in the word: never the whole word struck
+    path.write_text("".join(json.dumps(f) + "\n" for f in fixes), encoding="utf-8")
+    with pytest.raises(ValueError, match="'Q' is not in word 0"):
         g1._correct(pages)

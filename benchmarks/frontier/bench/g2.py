@@ -270,6 +270,8 @@ def _bill(r: dict) -> tuple[list[dict], list[dict]]:
             "cluster": r["bill"],
             "pdf": rel(pdf),
             "pdf_sha256": r["pdf_sha256"],
+            "xml": rel(xml),  # the ground truth's source, frozen with the PDF
+            "xml_sha256": r["xml_sha256"],
             "bill": r["bill"],
             "issued": r["issued"],
             "introduced": r["introduced"],

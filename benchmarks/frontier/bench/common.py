@@ -8,7 +8,8 @@ Records (PREREG.md, Records), all JSONL, one per line:
   root: a PDF, or on G5 the page's scan, a PNG) and `pdf_sha256`, and `words` in PyMuPDF's
   extraction order (G5: the transcription's), each `{text, bbox, struck, masked, furniture, line}`
   (+ `strata` on G0): `bbox` in page fractions (none on G5), `struck` a list of `[start, end)`
-  character spans, `line` the word's `[block, line]`.
+  character spans, `line` the word's `[block, line]` (G5: `[paragraph, line]`). G2's pages also
+  name their XML (`xml`, `xml_sha256`) and G5's their transcription, the ground truth's sources.
 - A response (one per attempt), in `runs/<run>/responses.jsonl`; see `harness.py`.
 - A score (one per arm and page), in `runs/<run>/scores.jsonl`; see `score.py`.
 """
