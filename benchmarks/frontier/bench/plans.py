@@ -4,9 +4,9 @@
     python -m bench plans show <stage>
     python -m bench plans freeze      # every TBD (B1) that is data -> config/prereg1.json
 
-Stages: smoke and smoke-batch (stage B1), pilot, ladder, paraphrases, flagship-check, repeats and
-ablation (B2), canary-1 to canary-4 (three at the start of a model's test window, one at its
-end), test, fable, qa and latency (B3), and b4.
+Stages: smoke and smoke-batch (stage B1), pilot, ladder, ladder-tiled, paraphrases, flagship-check,
+repeats and ablation (B2), canary-1 to canary-4 (three at the start of a model's test window, one
+at its end), test, fable, qa and latency (B3), and b4.
 """
 
 import functools
@@ -131,9 +131,10 @@ def items(stage: str) -> list[Item]:
                                        for i in ("C2", "C1")])  # fmt: skip
     elif stage == "pilot":
         add(dev_pages()["pilot"], [Cell(k, "R2", "C2") for k in ladder])
-    elif stage == "ladder":
-        add(dev_pages()["ladder"], [Cell(k, f"R{i}", inp) for k in ladder for i in range(7)
-                                    for inp in ("C2", "C2-tiled")])  # fmt: skip
+    elif stage == "ladder":  # R-best is chosen on C2, then tried on C2-tiled (ladder-tiled)
+        add(dev_pages()["ladder"], [Cell(k, f"R{i}", "C2") for k in ladder for i in range(7)])
+    elif stage == "ladder-tiled":
+        add(dev_pages()["ladder"], [Cell(k, best(k), "C2-tiled") for k in ladder])
     elif stage == "paraphrases":
         add(dev_pages()["ladder"], [Cell(k, r, "C2", para=p) for k in ladder
                                     for r in dict.fromkeys(("R0", "R1", best(k))) for p in (1, 2, 3)])  # fmt: skip
@@ -155,7 +156,8 @@ def items(stage: str) -> list[Item]:
             r = best(k)
             cells = [
                 Cell(k, x, inp) for x in dict.fromkeys(("R0", "R1", r)) for inp in ("C1", "C2")
-            ]
+                if inp == "C2" or x == "R0" or prov[k] != "xai"  # xAI's PDF route is a text search
+            ]  # fmt: skip
             cells.append(Cell(k, "R0", "C1p"))
             if choice(prov[k], "image") == "C2-tiled":  # only where the provider chose it
                 cells.append(Cell(k, r, "C2-tiled"))
@@ -178,7 +180,7 @@ def items(stage: str) -> list[Item]:
     elif stage == "latency":
         rng = random.Random(seed("latency"))
         pages = sorted(rng.sample(sorted(p["page_id"] for p in test_pages()), LATENCY_PAGES))
-        add(pages, [Cell(k, x, "C2") for k in runnable for x in dict.fromkeys(("R0", best(k)))])
+        add(pages, [Cell(k, best(k), "C2") for k in runnable])  # the prompt the app would use
     elif stage == "b4":
         pages = [p["page_id"] for p in test_pages()]
         add(pages, [c for k in flagships for c in (Cell(k, "M+P", "C2"), Cell(k, "P→M", "text"))])

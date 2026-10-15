@@ -2,7 +2,7 @@
 flagship check, the results tables and the canary's drift check.
 
     python -m bench report endpoints [test] [--without-failures]
-    python -m bench report rbest [ladder]            # R-best, runner-up and image, per provider
+    python -m bench report rbest [ladder]            # R-best, runner-up and image (ladder-tiled)
     python -m bench report flagship-check            # each flagship's R-best against its runner-up
     python -m bench report tables <stage>            # per arm and set, per G0 stratum -> CSV
     python -m bench report canary                    # drift between each model's canary runs
@@ -240,9 +240,12 @@ def rbest(stage: str = "ladder") -> dict[str, dict]:
     """PREREG, Prompts: per provider, on its ladder model, the rung among R2–R6 leaving the fewest
     struck sub-tokens unmarked, among those whose over-deletion, marked and absent, each stays no
     more than 1 point above R0's; ties to the cheaper rung. Then, at that rung, the image
-    condition (C2 or C2-tiled) by the same rule. Exact arithmetic, each choice on the pages its
-    cells all scored; `rbest` is None when no rung qualifies."""
+    condition (C2 or C2-tiled) by the same rule, once `<stage>-tiled` has run R-best on C2-tiled.
+    Exact arithmetic, each choice on the pages its cells all scored; `rbest` is None when no rung
+    qualifies."""
     rows = scores(stage)
+    if (RUNS / f"{stage}-tiled" / "scores.jsonl").exists():
+        rows += scores(f"{stage}-tiled")
     out = {}
     for k, m in config("models").items():
         if m["role"] != "ladder":
