@@ -77,20 +77,17 @@ deployment_env = "AZURE_OPENAI_DEPLOYMENT_GPT6_ASTRA"
 cutoff = "2026-04-30"
 cutoff_source = "developers.openai.com/api/docs/models/gpt-6-astra: Apr 30, 2026 knowledge cutoff"
 
-# If no GPT-6.1 Sol deployment exists by the stage B1 smoke test, GPT-6 Sol replaces it before
-# prereg-1 (key gpt-6-sol): id and expect "gpt-6-sol-2026-09-22", cutoff "2026-04-20" from
-# developers.openai.com/api/docs/models/gpt-6-sol, the same deployment variable.
-[gpt-6-1-sol]
+[gpt-6-sol]
 provider = "openai"
-id = "gpt-6.1-sol-2026-09-29"
-expect = "gpt-6.1-sol-2026-09-29"   # Azure's listed version; confirm at the smoke test
+id = "gpt-6-sol-2026-09-22"
+expect = "gpt-6-sol-2026-09-22"     # Azure's listed version; confirm at the smoke test
 role = "ladder"
 batch = false
 service_tier = "flex"
 image_detail = "original"            # "high" if Sol refuses original (stage B1)
 deployment_env = "AZURE_OPENAI_DEPLOYMENT_SOL"
-cutoff = "2026-04-30"
-cutoff_source = "developers.openai.com/api/docs/models/gpt-6.1-sol: Apr 30, 2026 knowledge cutoff"
+cutoff = "2026-04-20"
+cutoff_source = "developers.openai.com/api/docs/models/gpt-6-sol: Apr 20, 2026 knowledge cutoff"
 
 [grok-4-7]
 provider = "xai"

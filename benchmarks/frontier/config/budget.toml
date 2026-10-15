@@ -1,7 +1,10 @@
-# The spending cap and the drop order (PREREG.md, Operations), set by the author before prereg-1.
-# If the dry run's total passes the cap, cells are dropped in this order; never a cell that enters
-# a primary endpoint, a free arm, a model's R-best cells (the app's routing compares them) or the
-# audit.
+# The spending cap and the drop order (PREREG.md, Operations), locked by the author right before
+# kickoff. If the dry run's total passes the cap, cells are dropped in this order; never a cell
+# that enters a primary endpoint, a free arm, a model's R-best cells (the app's routing compares
+# them) or the audit.
+# Drafted 2026-10-15, to lock at kickoff: a cap of $340, the plan's upper estimate (PLAN.md,
+# Budget), and account spend limits of $150 (Anthropic), $150 (OpenAI on Azure), $75 (Google)
+# and $80 (xAI).
 cap_usd = "TBD (B1)"
 drop_order = [
     "test:R1 paraphrases",
