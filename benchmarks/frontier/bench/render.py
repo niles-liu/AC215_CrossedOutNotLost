@@ -1,0 +1,235 @@
+"""Page inputs (PREREG.md, Arms and inputs), built once per page into `data/inputs/<page_id>/`
+and hashed in `data/inputs/manifest.jsonl`:
+
+- `c1.pdf`, C1: the page as a single-page PDF, annotations kept. A tagged PDF's soft hyphens
+  (U+00AD, held in its structure tree) extract as the printed "-", which the scorer treats alike.
+- `c2.png`, C2: the page at 200 dpi, RGB, annotations rendered; `band-<k>.png`, C2-tiled.
+- `text.txt`, C1′'s text block: the page's `page.get_text()`.
+- `scan.pdf`, P-scan's input: C2's rendering in a PDF with no text layer.
+
+    python -m bench render build [--set G0 G1 G2]
+    python -m bench render check      # stage B1 step 5
+
+Each manifest row names the source PDF's sha256 and page, so inputs built from an earlier ground
+truth are refused (`require_current`) rather than sent, as are test pages that differ from what
+`plans freeze` froze for prereg-1.
+"""
+
+import functools
+import io
+import json
+import shutil
+import sys
+import tempfile
+from collections.abc import Iterable
+from pathlib import Path
+
+import pymupdf
+from PIL import Image
+
+from bench.common import (
+    INPUTS,
+    PREREG1,
+    ROOT,
+    load_pages,
+    read_jsonl,
+    sha256_bytes,
+    sha256_file,
+    write_jsonl,
+)
+
+DPI = 200  # C2's resolution, and the package detector's calibration point
+BAND, STEP = 1000, 850  # C2-tiled: bands 1,000 px tall, starting every 850 px
+MANIFEST = INPUTS / "manifest.jsonl"
+
+
+def build_scanned_pdf(orig_path: str | Path, page_indices: Iterable[int], dpi: int = DPI) -> bytes:
+    """Render `page_indices` of `orig_path` into a PDF with no text layer, so the package treats
+    every page as scanned. Byte-identical on a rerun, and page sizes are kept, so the original's
+    page-fraction boxes carry over unchanged."""
+    with pymupdf.open(str(orig_path)) as src:
+        pages = [(src[p].rect, src[p].get_pixmap(dpi=dpi).tobytes("png")) for p in page_indices]
+    return _scan_pdf(pages)
+
+
+def _scan_pdf(pages: list[tuple[pymupdf.Rect, bytes]]) -> bytes:
+    """Each (page size, PNG) as an image-only page."""
+    with pymupdf.open() as out:
+        for rect, png in pages:
+            scan = out.new_page(width=rect.width, height=rect.height)
+            scan.insert_image(scan.rect, stream=png)
+        # MuPDF otherwise writes a random /ID, so the same pages would hash differently.
+        return out.tobytes(no_new_id=True)
+
+
+def band_starts(height: int) -> list[int]:
+    """Top rows of C2-tiled's bands: every 850 px, the last ending at the bottom edge."""
+    if height <= BAND:
+        return [0]
+    starts = list(range(0, height - BAND, STEP))
+    return starts + [height - BAND]
+
+
+@functools.cache
+def source_sha256(pdf: str) -> str:
+    """A source PDF's sha256, read once per process."""
+    return sha256_file(ROOT / pdf)
+
+
+def check_sources(pages: list[dict]) -> None:
+    """Refuse pages whose source PDF is no longer the one their ground truth was built from."""
+    if changed := sorted({p["pdf"] for p in pages if source_sha256(p["pdf"]) != p["pdf_sha256"]}):
+        raise ValueError(f"{changed[0]} differs from its sha256 in the ground truth "
+                         f"({len(changed)} files); rebuild the ground truth")  # fmt: skip
+
+
+def page_inputs(page: dict) -> dict[str, bytes]:
+    check_sources([page])
+    with pymupdf.open(ROOT / page["pdf"]) as src:
+        p = src[page["page"]]
+        png = p.get_pixmap(dpi=DPI).tobytes("png")
+        text, rect = p.get_text(), p.rect
+        with pymupdf.open() as one:  # not select(): it keeps the whole structure tree, 18 MB
+            one.insert_pdf(src, from_page=page["page"], to_page=page["page"], annots=True)
+            c1 = one.tobytes(no_new_id=True, garbage=3, deflate=True)
+    files = {"c1.pdf": c1, "c2.png": png, "text.txt": text.encode("utf-8")}
+    image = Image.open(io.BytesIO(png))
+    for k, y in enumerate(band_starts(image.height)):
+        buf = io.BytesIO()
+        image.crop((0, y, image.width, min(y + BAND, image.height))).save(buf, "PNG")
+        files[f"band-{k}.png"] = buf.getvalue()
+    files["scan.pdf"] = _scan_pdf([(rect, png)])  # C2's pixels: build_scanned_pdf's output
+    return files
+
+
+def build(pages: list[dict], out: Path = INPUTS) -> list[dict]:
+    rows = []
+    for page in pages:
+        files = page_inputs(page)
+        folder = out / page["page_id"]
+        shutil.rmtree(folder, ignore_errors=True)
+        folder.mkdir(parents=True)
+        for name, data in files.items():
+            (folder / name).write_bytes(data)
+        with Image.open(io.BytesIO(files["c2.png"])) as image:
+            size = list(image.size)
+        rows.append(
+            {
+                "page_id": page["page_id"],
+                "pdf_sha256": page["pdf_sha256"],
+                "page": page["page"],
+                "files": {name: sha256_bytes(data) for name, data in files.items()},
+                "c2_px": size,
+                "bands": [[y, min(y + BAND, size[1])] for y in band_starts(size[1])],
+            }
+        )
+    return rows
+
+
+@functools.cache
+def manifest() -> dict[str, dict]:
+    return {r["page_id"]: r for r in read_jsonl(MANIFEST)}
+
+
+@functools.cache
+def path(page_id: str, name: str) -> Path:
+    """An input file, checked against its manifest hash before anything sends it (once per
+    process: a stage builds thousands of requests from the same files)."""
+    row = manifest().get(page_id)
+    if row is None or name not in row["files"]:
+        raise FileNotFoundError(
+            f"no input {name} for {page_id}; run `python -m bench render build`"
+        )
+    file = INPUTS / page_id / name
+    if sha256_file(file) != row["files"][name]:
+        raise ValueError(f"{file} differs from its hash in {MANIFEST.name}")
+    return file
+
+
+def check_frozen(pages: list[dict]) -> None:
+    """Once `plans freeze` has written what prereg-1 tags, refuse a test page it doesn't list, or
+    whose source PDF is not the one it froze (PREREG.md, What each tag fixes)."""
+    if not PREREG1.exists():
+        return
+    frozen = json.loads(PREREG1.read_text(encoding="utf-8"))
+
+    def ok(p: dict) -> bool:
+        if p["set"] == "G2":
+            return p["page_id"] in frozen["g2_pages"] and (
+                frozen["g2_bills"].get(p["doc"]) == p["pdf_sha256"]
+            )
+        if p["split"] != "test":
+            return True
+        if p["set"] == "G1":
+            return p["page_id"] in frozen["g1_test_pages"]
+        return frozen["g0_test"].get(p["pdf"]) == p["pdf_sha256"]
+
+    if bad := [p["page_id"] for p in pages if not ok(p)]:
+        raise ValueError(f"{len(bad)} test pages differ from {PREREG1.name} (first {bad[0]}): "
+                         "run `plans freeze` again before prereg-1, or log a deviation after it")  # fmt: skip
+
+
+def require_current(pages: list[dict]) -> None:
+    """Refuse pages whose source PDF has changed, that differ from what prereg-1 froze, or whose
+    inputs are missing or were built from another source PDF or page."""
+    check_sources(pages)
+    check_frozen(pages)
+    have = manifest()
+    stale = [p["page_id"] for p in pages
+             if (r := have.get(p["page_id"])) is None
+             or (r.get("pdf_sha256"), r.get("page")) != (p["pdf_sha256"], p["page"])]  # fmt: skip
+    if stale:
+        raise ValueError(f"{len(stale)} pages' inputs are missing or stale (first {stale[0]}); "
+                         f"run `python -m bench render build`")  # fmt: skip
+
+
+def check(pages: list[dict]) -> bool:
+    """Stage B1 step 5: identical hashes on a rebuild; C2 at 200 dpi; the bands cover every row
+    and the last ends at the bottom edge."""
+    have = manifest()
+    with tempfile.TemporaryDirectory() as tmp:
+        rows = build(pages, Path(tmp))
+    ok = True
+    for page, row in zip(pages, rows):
+        problems = []
+        if have.get(page["page_id"]) != row:
+            problems.append("differs from the manifest")
+        with pymupdf.open(ROOT / page["pdf"]) as src:
+            rect = src[page["page"]].rect
+        want = [round(rect.width * DPI / 72), round(rect.height * DPI / 72)]
+        if any(abs(a - b) > 1 for a, b in zip(row["c2_px"], want)):
+            problems.append(f"C2 is {row['c2_px']}, not {want} px")
+        covered = set()
+        for y0, y1 in row["bands"]:
+            covered |= set(range(y0, y1))
+        if covered != set(range(row["c2_px"][1])) or row["bands"][-1][1] != row["c2_px"][1]:
+            problems.append("bands miss rows")
+        if problems:
+            ok = False
+            print(f"FAIL {page['page_id']}: {'; '.join(problems)}")
+    print(f"{'ok  ' if ok else 'FAIL'} {len(pages)} pages' inputs rebuild identically")
+    return ok
+
+
+def _build(args) -> None:
+    pages = load_pages(*args.set)
+    rows = {**manifest(), **{r["page_id"]: r for r in build(pages)}}
+    current = {p["page_id"] for p in load_pages("G0", "G1", "G2")}
+    for gone in set(rows) - current:  # pages a ground-truth rebuild no longer holds
+        shutil.rmtree(INPUTS / gone, ignore_errors=True)
+        del rows[gone]
+    write_jsonl(MANIFEST, rows.values())
+    manifest.cache_clear()
+    path.cache_clear()
+    print(f"inputs for {len(pages)} pages -> {INPUTS}")
+
+
+def register(sub) -> None:
+    p = sub.add_parser("render", help="page inputs: C1, C1′'s text, C2, C2-tiled, P-scan's scan")
+    cmd = p.add_subparsers(required=True, metavar="action")
+    b = cmd.add_parser("build")
+    b.add_argument("--set", nargs="+", default=["G0", "G1", "G2"])
+    b.set_defaults(func=_build)
+    c = cmd.add_parser("check", help="stage B1 step 5")
+    c.add_argument("--set", nargs="+", default=["G0", "G1", "G2"])
+    c.set_defaults(func=lambda a: sys.exit(0 if check(load_pages(*a.set)) else 1))

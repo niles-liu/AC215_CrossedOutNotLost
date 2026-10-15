@@ -1,0 +1,24 @@
+# USD per million tokens at the price list in force on the run date (PREREG.md, Operations), each
+# with its date and source: Azure's for GPT-6, Vertex AI's for Gemini. `batch` is the multiplier
+# for batched requests, and `flex` for GPT-6's Flex tier (0.5 is half price); thinking tokens bill
+# as output. Filled before the first dry run (stage B1); the dry run refuses a model without a
+# price.
+#
+# [opus-5-5]
+# input = 0.0
+# output = 0.0
+# batch = 0.5
+# date = "YYYY-MM-DD"
+# source = "URL"
+#
+# xAI's document input also bills per search; add `per_search` for the Grok models.
+#
+# The free arms bill their measured CPU-seconds at an on-demand price per vCPU-hour, named with
+# the machine they were timed on; without the price their cost reads as unknown, never as zero.
+# The timed runs go overnight, with nothing else running.
+
+[cpu]
+machine = "13th Gen Intel Core i7-1365U, 10 cores (12 logical processors), Windows 11 Pro"
+# usd_per_vcpu_hour = 0.0  # TBD (B1)
+# date = "YYYY-MM-DD"
+# source = "URL"

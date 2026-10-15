@@ -1,0 +1,10 @@
+# The spending cap and the drop order (PREREG.md, Operations), set by the author before prereg-1.
+# If the dry run's total passes the cap, cells are dropped in this order; never a cell that enters
+# a primary endpoint, a free arm, a model's R-best cells (the app's routing compares them) or the
+# audit.
+cap_usd = "TBD (B1)"
+drop_order = [
+    "test:R1 paraphrases",
+    "fable",
+    "qa",
+]

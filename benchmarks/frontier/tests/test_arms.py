@@ -1,0 +1,145 @@
+"""Nothing built from an earlier ground truth is sent or scored: stale inputs are refused, test
+pages must be the ones prereg-1 froze, and a free arm's output made from an earlier input reads
+as missing. The arms run one at a time, the
+package's first, each after an untimed warm-up, and each times its own call: the cost pass with
+onnxruntime pinned to one thread, the latency pass at default threads and to the same output."""
+
+import json
+from pathlib import Path
+
+import onnxruntime as ort
+import pymupdf
+import pytest
+from pdf_strikethrough import cnn
+
+from bench import arms, render
+
+PAGE = {"page_id": "G1.doc.p3", "split": "dev", "page": 3, "pdf": "data/corpus/doc.pdf",
+        "pdf_sha256": "src-1"}  # fmt: skip
+ROW = {"pdf_sha256": "src-1", "page": 3, "files": {"c1.pdf": "c1-1", "scan.pdf": "scan-1"}}
+
+
+@pytest.fixture(autouse=True)
+def new_process(monkeypatch):
+    """Each test starts as a fresh process would: no timing pass chosen, onnxruntime unpinned."""
+    monkeypatch.setattr(arms, "_pass", None)
+    monkeypatch.setattr(ort.InferenceSession, "__init__", ort.InferenceSession.__init__)
+
+
+@pytest.fixture
+def manifest(monkeypatch, tmp_path):
+    rows = {PAGE["page_id"]: json.loads(json.dumps(ROW))}
+    sources = {PAGE["pdf"]: "src-1"}
+    monkeypatch.setattr(render, "manifest", lambda: rows)
+    monkeypatch.setattr(render, "source_sha256", sources.__getitem__)
+    monkeypatch.setattr(render, "PREREG1", tmp_path / "prereg1.json")  # nothing frozen yet
+    return rows, sources
+
+
+def test_inputs_from_another_source_or_page_are_refused(manifest):
+    rows, sources = manifest
+    render.require_current([PAGE])
+    for change in ({"pdf_sha256": "src-0"}, {"page": 4}):
+        rows[PAGE["page_id"]].update(change)
+        with pytest.raises(ValueError, match="stale"):
+            render.require_current([PAGE])
+        rows[PAGE["page_id"]].update(ROW)
+    with pytest.raises(ValueError, match="missing"):
+        render.require_current([{**PAGE, "page_id": "G1.doc.p9"}])
+    sources[PAGE["pdf"]] = "src-2"  # the PDF on disk is no longer the ground truth's
+    with pytest.raises(ValueError, match="rebuild the ground truth"):
+        render.require_current([PAGE])
+
+
+def test_once_frozen_a_test_page_must_be_what_prereg_1_tags(manifest):
+    _, sources = manifest
+    g1 = {**PAGE, "set": "G1", "split": "test", "doc": "doc"}
+    g0 = {**g1, "set": "G0", "pdf": "data/gt/G0/test.pdf"}
+    g2 = {**g1, "set": "G2", "pdf": "data/bills/b.pdf", "doc": "b"}
+    sources |= {g0["pdf"]: "src-1", g2["pdf"]: "src-1"}
+    pages = [g1, g0, g2, {**PAGE, "set": "G1"}]  # the dev page is never checked
+    render.require_current(pages)  # nothing frozen yet
+    frozen = {"g0_test": {g0["pdf"]: "src-1"}, "g1_test_pages": [g1["page_id"]],
+              "g2_bills": {"b": "src-1"}, "g2_pages": [g2["page_id"]]}  # fmt: skip
+    for change in ({}, {"g1_test_pages": []}, {"g0_test": {g0["pdf"]: "src-0"}},
+                   {"g2_bills": {"b": "src-0"}}, {"g2_pages": []}):  # fmt: skip
+        render.PREREG1.write_text(json.dumps(frozen | change), encoding="utf-8")
+        if not change:
+            render.require_current(pages)
+            continue
+        with pytest.raises(ValueError, match="plans freeze"):
+            render.require_current(pages)
+
+
+def test_a_cached_output_stands_only_while_its_input_is_current(manifest, tmp_path, monkeypatch):
+    rows, _ = manifest
+    cache = tmp_path / "responses.jsonl"
+    monkeypatch.setattr(arms, "CACHE", cache)
+    lines = [
+        {"arm": "P-native", "page_id": PAGE["page_id"], "input_sha256": "c1-0", "n": 1},
+        {"arm": "P-native", "page_id": PAGE["page_id"], "input_sha256": "c1-1", "n": 2},
+        {"arm": "B-naive", "page_id": PAGE["page_id"], "input_sha256": "src-1", "n": 3},
+        {"arm": "P-scan", "page_id": PAGE["page_id"], "n": 4},  # from before inputs were hashed
+    ]
+    cache.write_text("".join(json.dumps(r) + "\n" for r in lines), encoding="utf-8")
+    got = {k: r["n"] for k, r in arms.cached().items()}
+    assert got == {("P-native", PAGE["page_id"]): 2, ("B-naive", PAGE["page_id"]): 3}
+    rows[PAGE["page_id"]]["files"]["c1.pdf"] = "c1-2"  # C1 rebuilt from a new source
+    assert ("P-native", PAGE["page_id"]) not in arms.cached()
+
+
+def test_the_arms_run_one_at_a_time_package_first_each_after_a_warm_up(manifest, tmp_path,
+                                                                        monkeypatch):  # fmt: skip
+    calls = []
+    monkeypatch.setattr(arms, "CACHE", tmp_path / "responses.jsonl")
+    monkeypatch.setattr(arms, "fingerprint", lambda: {})
+    monkeypatch.setattr(arms, "harness_commit", lambda: "test")
+    monkeypatch.setattr(arms, "RUN", {a: (lambda p, a=a: calls.append((a, p["page"])) or {})
+                                      for a in arms.ARMS})  # fmt: skip
+    pages = [PAGE, {**PAGE, "page_id": "G1.doc.p4", "page": 4}]
+    rows, sources = manifest
+    rows["G1.doc.p4"] = {**ROW, "page": 4}
+    assert arms.run(pages) == 8
+    order = [a for a, _ in calls]
+    assert order == [a for a in arms.ORDER for _ in range(3)]  # warm-up, then both pages
+    assert [p for _, p in calls] == [3, 3, 4] * 4
+    assert arms.run(pages) == 0 and len(calls) == 12  # cached: nothing runs, not even a warm-up
+
+
+def test_the_baselines_time_their_own_calls(tmp_path, monkeypatch):
+    pdf = tmp_path / "doc.pdf"
+    with pymupdf.open() as doc:
+        doc.new_page().insert_text((72, 72), "Hello there")
+        doc.save(pdf)
+    monkeypatch.setattr(arms, "_quiet", lambda: None)
+    for arm in (arms.b_naive, arms.b_pm4llm):
+        out = arm({"pdf": str(pdf), "page": 0})  # an absolute path stands in for the corpus's
+        assert "Hello there" in out["text"] and out["cpu_s"] >= 0 and out["wall_s"] > 0
+
+
+def test_the_cost_pass_pins_onnxruntime_and_a_process_runs_one_pass():
+    arms._start("cost")
+    onnx = Path(cnn.__file__).with_name("strike_verdict_cnn.onnx")
+    sess = ort.InferenceSession(str(onnx), providers=["CPUExecutionProvider"])
+    assert sess.get_session_options().intra_op_num_threads == 1
+    with pytest.raises(RuntimeError, match="in a new one"):
+        arms._start("latency")  # this process's sessions are pinned
+
+
+def test_the_latency_pass_needs_the_cost_pass_and_its_output(manifest, tmp_path, monkeypatch):
+    for name, file in (("CACHE", "responses.jsonl"), ("LATENCY", "latency.jsonl")):
+        monkeypatch.setattr(arms, name, tmp_path / file)
+    monkeypatch.setattr(arms, "fingerprint", lambda: {})
+    monkeypatch.setattr(arms, "harness_commit", lambda: "test")
+    out = {"text": "live", "cpu_s": 1.0, "wall_s": 2.0}
+    monkeypatch.setattr(arms, "RUN", {"B-naive": lambda page: dict(out)})
+    with pytest.raises(RuntimeError, match="run the cost pass first"):
+        arms.run([PAGE], ["B-naive"], latency=True)
+    for latency in (False, True):  # each pass in a process of its own
+        monkeypatch.setattr(arms, "_pass", None)
+        assert arms.run([PAGE], ["B-naive"], latency=latency) == 1
+    (row,) = arms.cached(arms.LATENCY).values()
+    assert row["pass"] == "latency" and row["wall_s"] == 2.0 and "text" not in row
+    out["text"] = "changed"
+    with pytest.raises(RuntimeError, match="differs from the cost pass's"):
+        arms.run([PAGE], ["B-naive"], force=True, latency=True)

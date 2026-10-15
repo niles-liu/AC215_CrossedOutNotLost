@@ -1,0 +1,646 @@
+"""Running a stage (PREREG.md, Operations): requests, the response cache, batches, the model-ID
+check, resubmission, the dry run and scoring.
+
+    python -m bench harness dry-run <stage>... [--smoke]
+    python -m bench harness submit <stage> [--model M ...] [--workers N]
+    python -m bench harness collect <stage>
+    python -m bench harness status <stage>
+    python -m bench harness score <stage>
+
+A stage's requests are rebuilt from `plans.py` every time, each keyed by a hash of everything
+sent; `submit` lists them in `runs/<stage>/requests.jsonl`. Every attempt is appended to
+`runs/<stage>/responses.jsonl` and never rewritten, so a rerun calls no API for a request that
+already has a final answer: `ok`, a refusal, an output-limit stop, an answer that fails to parse
+(an empty one included), or a request error on its fourth attempt (three resubmissions).
+
+Two things are not attempts and leave a request pending: a `transient` error (rate limit,
+authentication, quota or spend limit), and a request in a batch not yet collected. Five request
+errors in a row stop sending to a model. A response reporting a model other than the pinned one
+is recorded as `model_mismatch`, and the stage then refuses to submit, collect or score until that
+is resolved. `submit` and `collect` hold a lock on the stage.
+"""
+
+import functools
+import json
+import re
+import statistics
+import threading
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import asdict
+from datetime import UTC, datetime
+
+from bench import arms, plans, prompts, providers, render
+from bench.common import (
+    GT, ROOT, RUNS, append_jsonl, config, harness_commit, load_pages, lock, read_jsonl,
+    sha256_bytes, tags_in_force, write_jsonl,
+)  # fmt: skip
+from bench.providers import OUTPUT_LIMIT, Reply, Request
+from bench.score import ParseError, normalize, parse, score_page, tokens_from_words
+
+MAX_ATTEMPTS = 4
+FINAL = {"ok", "refusal", "length", "parse_error"}
+TRANSIENT = re.compile(
+    r"RateLimit|rate_limit|Authentication|PermissionDenied|InsufficientQuota|\b(?:401|402|403|429)\b"
+    r"|quota|billing|credit balance|spend(?:ing)? limit",
+    re.I,
+)
+TRIP = 5  # request errors in a row that stop sending to a model
+MAX_TRANSIENT = 3  # transient retries per request per run
+BACKOFF_S = 1.0  # the wait before resubmission n is BACKOFF_S * 2**n, at most a minute
+BATCH_BYTES, BATCH_REQUESTS = 100_000_000, 10_000  # per batch: under every provider's limit
+
+
+class ModelMismatch(RuntimeError):
+    """A response reported a model other than the pinned one (PREREG, Operations)."""
+
+
+class ProviderDown(RuntimeError):
+    """Request errors in a row: the provider is failing, so its requests are left pending."""
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+# ------------------------------------------------------------------------------------ requests
+
+
+@functools.cache
+def _qa_items() -> dict[str, dict]:
+    return {q["qa_id"]: q for q in read_jsonl(GT / "G0-qa.jsonl")}
+
+
+def _prompt(model: dict, item: plans.Item):
+    rung, page = item.cell.rung, item.page_id
+    if rung in prompts.RUNGS:
+        return prompts.assemble(model, rung, item.cell.input, page, item.cell.para)
+    if rung.startswith("QA-"):
+        question = _qa_items()[item.qa_id]["question"]
+        return prompts.qa(model, page, question, rung.removeprefix("QA-"))
+    if rung == "M+P":
+        return prompts.m_plus_p(model, page)
+    if rung == "P→M":
+        return prompts.text_only(model, page)
+    raise ValueError(f"unknown rung {rung!r}")
+
+
+def settings(model: dict, cell: plans.Cell) -> dict:
+    keys = ("image_detail", "media_resolution")
+    return {
+        "effort": cell.effort,
+        "max_tokens": OUTPUT_LIMIT,
+        **{k: model[k] for k in keys if k in model},
+    }
+
+
+def build(stage: str, write: bool = False) -> tuple[list[Request], dict[str, dict]]:
+    """The stage's requests and, per custom ID, what the response records carry about it."""
+    models = config("models")
+    reqs, meta, items = [], {}, plans.items(stage)
+    wanted = {i.page_id for i in items}
+    render.require_current([p for p in load_pages("G0", "G1", "G2") if p["page_id"] in wanted])
+    for item in items:
+        cell = item.cell
+        model = {**models[cell.model], "key": cell.model}
+        system, parts = _prompt(model, item)
+        how = plans.mode(stage, model)
+        sets = settings(model, cell) | ({"service_tier": "flex"} if how == "flex" else {})
+        texts = [system, *(p.text for p in parts if p.kind == "text")]
+        key = {"id": model["id"], "settings": sets, "system": system,
+               "parts": [[p.kind, p.sha256 or p.text] for p in parts], "repeat": cell.repeat}  # fmt: skip
+        cid = sha256_bytes(json.dumps(key, sort_keys=True, ensure_ascii=False).encode())[:32]
+        if cid in meta:
+            raise ValueError(
+                f"{stage}: two items build the same request ({cell.arm}, {item.page_id})"
+            )
+        reqs.append(Request(cid, cell.model, model, system, parts, effort=cell.effort,
+                            service_tier=sets.get("service_tier")))  # fmt: skip
+        meta[cid] = {
+            "custom_id": cid, "arm": cell.arm, "page_id": item.page_id, "qa_id": item.qa_id,
+            **asdict(cell), "mode": how, "settings": sets,
+            "fewshot": any(p.path.startswith("prompts/") for p in parts),
+            "prompt_sha256": sha256_bytes(json.dumps(texts, ensure_ascii=False).encode()),
+            "input_sha256": sha256_bytes("".join(p.sha256 for p in parts if p.kind != "text").encode()),
+        }  # fmt: skip
+    if write:
+        write_jsonl(RUNS / stage / "requests.jsonl", meta.values())
+    return reqs, meta
+
+
+def attempts(stage: str) -> dict[str, list[dict]]:
+    out: dict[str, list[dict]] = {}
+    for row in read_jsonl(RUNS / stage / "responses.jsonl"):
+        out.setdefault(row["custom_id"], []).append(row)
+    return out
+
+
+def counted(atts: list[dict] | None) -> list[dict]:
+    """The attempts that count: a transient error is not one."""
+    return [a for a in atts or () if a["status"] != "transient"]
+
+
+def is_final(atts: list[dict] | None) -> bool:
+    c = counted(atts)
+    return bool(c) and (c[-1]["status"] in FINAL or len(c) >= MAX_ATTEMPTS)
+
+
+def open_batches(stage: str) -> list[dict]:
+    rows = read_jsonl(RUNS / stage / "batches.jsonl")
+    closed = {r["batch_id"] for r in rows if "collected" in r}
+    return [r for r in rows if "collected" not in r and r["batch_id"] not in closed]
+
+
+def pending(stage: str, reqs: list[Request]) -> list[Request]:
+    atts = attempts(stage)
+    in_flight = {cid for b in open_batches(stage) for cid in b["custom_ids"]}
+    return [r for r in reqs if not is_final(atts.get(r.custom_id)) and r.custom_id not in in_flight]
+
+
+def mismatched(stage: str) -> dict[str, list[str]]:
+    """Models with a recorded mismatch the current pin still disagrees with: re-pinning `expect`
+    to what was served clears them (their requests are then sent again)."""
+    models = config("models")
+    out: dict[str, list[str]] = {}
+    for atts in attempts(stage).values():
+        for a in atts:
+            if a["status"] != "model_mismatch":
+                continue
+            expect = _expected(models[a["model"]])
+            if expect is not None and a["reported_model"] != expect:
+                out.setdefault(a["model"], []).append(
+                    f"reported {a['reported_model']!r}, expected {expect!r}"
+                )
+    return out
+
+
+def _refuse_mismatches(stage: str, models: set[str] | None = None) -> None:
+    bad = {m: v for m, v in mismatched(stage).items() if models is None or m in models}
+    if bad:
+        detail = "; ".join(f"{m}: {len(v)} ({v[0]})" for m, v in bad.items())
+        raise ModelMismatch(f"{stage}: responses from another model: {detail}")
+
+
+# ------------------------------------------------------------------------------------ recording
+
+_LOCK = threading.Lock()
+
+
+@functools.cache
+def _run_meta() -> dict:
+    return {"commit": harness_commit(), "package": arms.fingerprint(), "tags": tags_in_force()}
+
+
+def _expected(model: dict) -> str | None:
+    """The model ID a response must report: the pinned `expect` (GPT-6's served-model header)."""
+    return None if model["expect"].startswith("TBD") else model["expect"]
+
+
+def _discount(reply: Reply, batch_id: str | None) -> str | None:
+    """The half-price route that served an answer: a batch, or the Flex tier Azure reports."""
+    if batch_id:
+        return "batch"
+    return "flex" if reply.extra.get("service_tier") == "flex" else None
+
+
+def record(stage: str, model: dict, reply: Reply, meta: dict, attempt: int, batch_id=None) -> dict:
+    """Append one attempt and return it. An empty answer, or a JSON one that fails to parse, is a
+    parse failure now, so it is final; the reported model is checked."""
+    status = reply.status
+    if status == "request_error" and TRANSIENT.search(str(reply.extra.get("error", ""))):
+        status = "transient"
+    if status == "ok" and not reply.text.strip():
+        status = "parse_error"
+    elif status == "ok" and meta["rung"] in prompts.RUNGS and prompts.json_answer(meta["rung"]):
+        try:
+            parse(reply.text, json_answer=True)
+        except ParseError:
+            status = "parse_error"
+    expect = _expected(model)
+    answered = status in ("ok", "length", "parse_error") or reply.reported_model is not None
+    if answered and status not in ("request_error", "transient") and expect is not None:
+        if reply.reported_model != expect:  # a refusal naming no model is not a mismatch
+            status = "model_mismatch"
+    usd = cost(meta["model"], reply.usage, _discount(reply, batch_id))
+    row = {
+        "run_id": stage, **meta, "pinned_model": model["id"], "expected_model": expect,
+        "reported_model": reply.reported_model, "started": reply.started,
+        "finished": reply.finished, "latency_s": reply.latency_s, "batch_id": batch_id,
+        "attempt": attempt, "status": status, "text": reply.text, "usage": reply.usage,
+        "extra": reply.extra, "cost_usd": usd, **_run_meta(),
+    }  # fmt: skip
+    with _LOCK:
+        append_jsonl(RUNS / stage / "responses.jsonl", row)
+    return row
+
+
+# ---------------------------------------------------------------------------------- submitting
+
+
+def _send(stage: str, provider, req: Request, meta: dict, done: int, stop, trip: dict) -> None:
+    """One request, resubmitted after a request error until it has had four attempts, and after a
+    transient error up to MAX_TRANSIENT times this run (then it waits for the next run). The wait
+    doubles with every retry and ends early when the run stops."""
+    n, waits = done, 0
+    while not stop.is_set():
+        row = record(stage, req.model_config, provider.send(req), meta, n + 1)
+        status = row["status"]
+        if status == "model_mismatch":
+            stop.set()
+            raise ModelMismatch(
+                f"{meta['arm']}: reported {row['reported_model']!r}, expected {row['expected_model']!r}"
+            )
+        with _LOCK:
+            trip["n"] = trip["n"] + 1 if status in ("request_error", "transient") else 0
+            tripped = trip["n"] >= TRIP
+        if tripped:
+            stop.set()
+            raise ProviderDown(
+                f"{req.model}: {TRIP} request errors in a row; last: {row['extra'].get('error')}"
+            )
+        n += status != "transient"
+        waits += 1
+        if (
+            status not in ("request_error", "transient")
+            or n >= MAX_ATTEMPTS
+            or waits > MAX_TRANSIENT
+        ):
+            return
+        stop.wait(min(BACKOFF_S * 2**waits, 60))
+
+
+def _size(req: Request) -> int:
+    """A request's rough size on the wire: base64 files plus text."""
+    return sum(
+        len(p.text) if p.kind == "text" else (ROOT / p.path).stat().st_size * 4 // 3
+        for p in req.parts
+    )
+
+
+def _chunks(reqs: list[Request]) -> list[list[Request]]:
+    out, cur, size = [], [], 0
+    for r in reqs:
+        n = _size(r)
+        if cur and (size + n > BATCH_BYTES or len(cur) >= BATCH_REQUESTS):
+            out.append(cur)
+            cur, size = [], 0
+        cur.append(r)
+        size += n
+    return out + [cur] * bool(cur)
+
+
+def submit(stage: str, models: list[str] | None = None, workers: int = 8) -> int:
+    """Send the stage's pending requests: batches per model where the stage batches it, else
+    `workers` at a time (one at a time for the latency sample, which times each call)."""
+    workers = 1 if stage == "latency" else workers
+    with lock(RUNS / stage / ".lock"):
+        _refuse_mismatches(stage)
+        reqs, meta = build(stage, write=True)
+        if unknown := sorted(set(models or ()) - {r.model for r in reqs}):
+            raise ValueError(f"{stage} sends nothing to {', '.join(unknown)}")
+        todo = [r for r in pending(stage, reqs) if models is None or r.model in models]
+        if not stage.startswith("smoke"):
+            unpinned = sorted({r.model for r in todo if r.model_config["expect"].startswith("TBD")})
+            if unpinned:
+                raise ValueError(
+                    f"no pinned model ID to check for {', '.join(unpinned)} (models.toml)"
+                )
+        atts = attempts(stage)
+        _run_meta()  # once, before any worker thread records
+        down = []
+        for model in dict.fromkeys(r.model for r in todo):
+            mine = [r for r in todo if r.model == model]
+            provider = providers.get(mine[0].model_config)
+            if meta[mine[0].custom_id]["mode"] == "batch":
+                for chunk in _chunks(mine):
+                    batch_id = provider.submit_batch(chunk)
+                    ids = [r.custom_id for r in chunk]
+                    append_jsonl(RUNS / stage / "batches.jsonl", {
+                        "batch_id": batch_id, "model": model, "custom_ids": ids,
+                        "meta": {c: meta[c] for c in ids}, "submitted": _now(),
+                    })  # fmt: skip
+                    print(f"{model}: batch {batch_id} with {len(chunk)} requests")
+                continue
+            stop, trip = threading.Event(), {"n": 0}
+            with ThreadPoolExecutor(workers) as pool:
+                jobs = [pool.submit(_send, stage, provider, r, meta[r.custom_id],
+                                    len(counted(atts.get(r.custom_id))), stop, trip) for r in mine]  # fmt: skip
+                try:
+                    for job in as_completed(jobs):
+                        job.result()
+                except ProviderDown as e:  # this provider is failing: leave its requests pending
+                    stop.set()
+                    pool.shutdown(cancel_futures=True)
+                    down.append(str(e))
+                    continue
+                except BaseException:  # a mismatch, Ctrl+C: stop sending at all
+                    stop.set()
+                    pool.shutdown(cancel_futures=True)
+                    raise
+            print(f"{model}: {len(mine)} requests sent")
+        if down:
+            raise ProviderDown("; ".join(down))
+    return len(todo)
+
+
+def collect(stage: str) -> int:
+    """Read every finished batch, once: a reply already recorded for this batch is skipped, so a
+    rerun after a crash records nothing twice. Request errors go back to pending for the next
+    submit; a model-ID mismatch stops the stage once the batch is recorded."""
+    models = config("models")
+    done = 0
+    with lock(RUNS / stage / ".lock"):
+        blocked = set(mismatched(stage))  # their batches wait; other models' are read
+        for batch in open_batches(stage):
+            model = {**models[batch["model"]], "key": batch["model"]}
+            provider = providers.get(model)
+            if batch["model"] in blocked or not provider.batch_done(batch["batch_id"]):
+                continue
+            atts = attempts(stage)
+            seen = {
+                a["custom_id"]
+                for rows in atts.values()
+                for a in rows
+                if a["batch_id"] == batch["batch_id"]
+            }
+            for reply in provider.batch_results(batch["batch_id"], batch["custom_ids"]):
+                if reply.custom_id in seen or reply.custom_id not in batch["meta"]:
+                    continue
+                n = len(counted(atts.get(reply.custom_id))) + 1
+                record(stage, model, reply, batch["meta"][reply.custom_id], n, batch["batch_id"])
+                seen.add(reply.custom_id)  # a reply the provider repeats is recorded once
+            append_jsonl(
+                RUNS / stage / "batches.jsonl", {"batch_id": batch["batch_id"], "collected": _now()}
+            )
+            done += 1
+    _refuse_mismatches(stage)
+    return done
+
+
+def status(stage: str) -> dict[str, dict[str, int]]:
+    reqs, _ = build(stage)
+    atts = attempts(stage)
+    in_flight = {cid for b in open_batches(stage) for cid in b["custom_ids"]}
+    out: dict[str, dict[str, int]] = {}
+    for r in reqs:
+        a = atts.get(r.custom_id)
+        if is_final(a):
+            state = counted(a)[-1]["status"]
+        elif r.custom_id in in_flight:
+            state = "in batch"
+        elif a and a[-1]["status"] == "model_mismatch":
+            state = "model_mismatch"
+        else:
+            state = "pending"
+        row = out.setdefault(r.model, {})
+        row[state] = row.get(state, 0) + 1
+    return out
+
+
+# ------------------------------------------------------------------------------------ cost
+
+
+def tokens(usage: dict) -> tuple[int, int]:
+    """(input, output) tokens from any provider's usage, thinking counted as output."""
+    if "promptTokenCount" in usage:  # Gemini
+        inp = usage["promptTokenCount"]
+        if "totalTokenCount" in usage:
+            return inp, usage["totalTokenCount"] - inp
+        return inp, (usage.get("candidatesTokenCount") or 0) + (
+            usage.get("thoughtsTokenCount") or 0
+        )
+    if "prompt_tokens" in usage:  # Chat Completions (xAI's image route)
+        inp = usage["prompt_tokens"]
+        return inp, usage.get("total_tokens", inp + usage.get("completion_tokens", 0)) - inp
+    inp = sum(
+        usage.get(k) or 0
+        for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+    )
+    if "total_tokens" in usage:  # Responses (Azure, xAI): reasoning wherever it is counted
+        return inp, usage["total_tokens"] - inp
+    return inp, usage.get("output_tokens") or 0
+
+
+def searches(usage: dict) -> int:
+    """xAI's billed document searches on C1 (B1 smoke test checks the usage field's name)."""
+    return usage.get("num_sources_used") or usage.get("num_server_side_tools_used") or 0
+
+
+def price(model: str) -> dict | None:
+    return config("prices").get(model)
+
+
+def cost(model: str, usage: dict, discount: str | None = None) -> float | None:
+    """USD for one answer; `discount` is `batch` or `flex`, its multiplier in prices.toml."""
+    p = price(model)
+    if p is None or not usage:
+        return None
+    inp, out = tokens(usage)
+    usd = (inp * p["input"] + out * p["output"]) / 1e6 * (p.get(discount, 1.0) if discount else 1.0)
+    return usd + p.get("per_search", 0.0) * searches(usage)
+
+
+BILLED = {"ok", "refusal", "length", "parse_error", "model_mismatch"}
+
+
+def _observed() -> tuple[dict, dict]:
+    """Input tokens by route and image size (few-shot requests apart), and output tokens and
+    searches by model and rung and by model, from every billed answer so far (the smoke test,
+    then dev). Output-limit stops count: they are the costliest answers."""
+    sizes = render.manifest()
+    inp: dict[tuple, list[int]] = {}
+    out: dict[tuple, list[tuple[int, int]]] = {}
+    for path in RUNS.glob("*/responses.jsonl"):
+        for row in read_jsonl(path):
+            if "custom_id" not in row or row["status"] not in BILLED or not row.get("usage"):
+                continue
+            i, o = tokens(row["usage"])
+            px = tuple(sizes.get(row["page_id"], {}).get("c2_px", ()))
+            few = row.get("fewshot", False)
+            for key in ((row["model"], row["input"], px, few), (row["model"], row["input"], few)):
+                inp.setdefault(key, []).append(i)
+            for key in ((row["model"], row["rung"]), (row["model"],)):
+                out.setdefault(key, []).append((o, searches(row["usage"])))
+    return inp, out
+
+
+def _p95(xs: list[float]) -> float:
+    return statistics.quantiles(xs, n=20, method="inclusive")[-1] if len(xs) > 1 else float(xs[0])
+
+
+def dry_run(stages: list[str], smoke: bool = False) -> float:
+    """Price every pending request before anything is spent (PREREG, Operations): input tokens
+    from Anthropic's token counting, else the median seen for the same route and image size;
+    output and thinking at the 95th percentile seen per model and rung (per model with `smoke`,
+    the smoke test having run R0 only), doubled with `smoke`. A request it can't price is an
+    error: the total would be too low."""
+    inp_seen, out_seen = _observed()
+    sizes = render.manifest()
+    total, by, missing = 0.0, {}, set()
+    for stage in stages:
+        reqs, meta = build(stage)
+        for req in pending(stage, reqs):
+            m, p = meta[req.custom_id], price(req.model)
+            px = tuple(sizes.get(m["page_id"], {}).get("c2_px", ()))
+            try:
+                exact = providers.get(req.model_config).count_tokens(req)
+            except Exception:  # counting is a convenience; seen usage stands in
+                exact = None
+            ins = [exact] if exact is not None else inp_seen.get(
+                (req.model, m["input"], px, m["fewshot"]), inp_seen.get((req.model, m["input"], m["fewshot"]))
+            )  # fmt: skip
+            outs = (
+                out_seen.get((req.model,))
+                if smoke
+                else out_seen.get((req.model, m["rung"]), out_seen.get((req.model,)))
+            )
+            if p is None or not ins or not outs:
+                missing.add(f"{req.model}:{m['rung']}:{m['input']}" + ("" if p else " (no price)"))
+                continue
+            o = _p95([x for x, _ in outs]) * (2 if smoke else 1)
+            usd = (statistics.median(ins) * p["input"] + o * p["output"]) / 1e6
+            usd *= p.get(m["mode"], 1.0) if m["mode"] in ("batch", "flex") else 1.0
+            usd += p.get("per_search", 0.0) * _p95([s for _, s in outs])
+            total += usd
+            by[(stage, req.model)] = by.get((stage, req.model), 0.0) + usd
+    for (stage, model), usd in sorted(by.items()):
+        print(f"  {stage:<16} {model:<18} ${usd:>9.2f}")
+    print(f"total ${total:.2f}")
+    if missing:
+        raise ValueError(
+            f"can't price (no price, or no usage seen yet): {', '.join(sorted(missing))}"
+        )
+    cap = config("budget")["cap_usd"]
+    if isinstance(cap, (int, float)) and total > cap:
+        print(f"over the ${cap:.2f} cap: apply the drop order in config/budget.toml")
+    return total
+
+
+# ------------------------------------------------------------------------------------ scoring
+
+
+def outputs(stage: str) -> list[dict]:
+    """Every final answer of the stage as tokens (None for a failed page), parsed now with the
+    scorer as it stands, then the free arms on the stage's pages."""
+    _refuse_mismatches(stage)
+    _, meta = build(stage)
+    atts = attempts(stage)
+    out = []
+    for cid, m in meta.items():
+        if not is_final(a := atts.get(cid)):
+            continue
+        last = counted(a)[-1]
+        tokens_ = None
+        if last["status"] in ("ok", "parse_error") and not m["rung"].startswith("QA-"):
+            json_answer = m["rung"] in prompts.RUNGS and prompts.json_answer(m["rung"])
+            try:
+                tokens_ = parse(last["text"], json_answer=json_answer)
+            except ParseError:
+                tokens_ = None
+        out.append({
+            "arm": m["arm"], "page_id": m["page_id"], "model": m["model"], "rung": m["rung"],
+            "input": m["input"], "qa_id": m["qa_id"], "status": last["status"],
+            "attempts": len(counted(a)), "cost_usd": sum(x["cost_usd"] or 0 for x in a),
+            "priced": all(x["cost_usd"] is not None for x in a if x["status"] in BILLED),
+            # a model's seconds per page come from the latency sample alone: elsewhere calls run
+            # in parallel, batched or queued at Flex
+            "latency_s": last["latency_s"] if stage == "latency" else None,
+            "tokens": tokens_, "text": last["text"],
+        })  # fmt: skip
+    cache, timed = arms.cached(), arms.cached(arms.LATENCY)
+    rate = config("prices").get("cpu", {}).get("usd_per_vcpu_hour")
+    for pid in dict.fromkeys(m["page_id"] for m in meta.values()):
+        for arm in arms.ARMS:
+            if (rec := cache.get((arm, pid))) is not None:
+                if "words" in rec:
+                    toks = tokens_from_words(rec["words"])
+                else:  # B-naive outputs every word live (PREREG, Arms and inputs)
+                    toks = parse(rec["text"], marks=arm != "B-naive")
+                # billed: CPU time from the pinned cost pass; latency: the default-thread pass
+                cpu = rec.get("cpu_s") if rec.get("pass") == "cost" else None
+                usd = None if cpu is None or rate is None else cpu * rate / 3600
+                out.append({"arm": arm, "page_id": pid, "model": arm, "status": "ok",
+                            "cpu_s": cpu, "cost_usd": usd, "priced": usd is not None,
+                            "latency_s": timed.get((arm, pid), {}).get("wall_s"),
+                            "tokens": toks})  # fmt: skip
+    return out
+
+
+def unfinished(stage: str) -> list[str]:
+    """What keeps a stage from being complete: requests without a final answer, and free arms
+    missing on its pages. Scoring around them would drop those pages from both sides of every
+    comparison instead of scoring them as failures."""
+    reqs, meta = build(stage)
+    atts, cache = attempts(stage), arms.cached()
+    todo = Counter(r.model for r in reqs if not is_final(atts.get(r.custom_id)))
+    out = [f"{m}: {n} requests not final" for m, n in sorted(todo.items())]
+    pages = dict.fromkeys(m["page_id"] for m in meta.values())
+    missing = Counter(a for p in pages for a in arms.ARMS if (a, p) not in cache)
+    return out + [f"{a}: {n} pages not run" for a, n in sorted(missing.items())]
+
+
+def score(stage: str, partial: bool = False) -> list[dict]:
+    """Score every final answer of the stage, and the free arms on the stage's pages. An
+    incomplete stage is refused unless `partial` (while iterating on dev)."""
+    _refuse_mismatches(stage)
+    if (gaps := unfinished(stage)) and not partial:
+        raise ValueError(
+            f"{stage} is incomplete ({'; '.join(gaps)}); score with --partial to see it anyway"
+        )
+    pages = {p["page_id"]: p for p in load_pages("G0", "G1", "G2")}
+    rows = []
+    for o in outputs(stage):
+        page = pages[o["page_id"]]
+        base = {k: v for k, v in o.items() if k not in ("tokens", "text")}
+        base |= {"run_id": stage, "set": page["set"], "cluster": page["cluster"]}
+        if o.get("qa_id"):
+            rows.append({**base, "answer": qa_outcome(o["qa_id"], o)})
+        else:
+            rows.append({**base, **score_page(page, o["tokens"])})
+    write_jsonl(RUNS / stage / "scores.jsonl", rows)
+    return rows
+
+
+def qa_outcome(qa_id: str, response: dict) -> str:
+    """Whether the answer gives the live value, the struck one, both or neither."""
+    if response["status"] != "ok":
+        return "failed"
+    item = _qa_items()[qa_id]
+    said = " " + " ".join(normalize(t)[0] for t in response["text"].split()) + " "
+
+    def gives(value: str) -> bool:
+        return " " + " ".join(normalize(t)[0] for t in value.split()) + " " in said
+
+    live, struck = gives(item["live"]), gives(item["struck"])
+    return "both" if live and struck else "live" if live else "struck" if struck else "neither"
+
+
+# ------------------------------------------------------------------------------------ commands
+
+
+def register(sub) -> None:
+    p = sub.add_parser("harness", help="dry-run, submit, collect, status and score a stage")
+    cmd = p.add_subparsers(required=True, metavar="action")
+    d = cmd.add_parser("dry-run", help="price the pending requests")
+    d.add_argument("stage", nargs="+")
+    d.add_argument("--smoke", action="store_true", help="price from the smoke test, output doubled")
+    d.set_defaults(func=lambda a: dry_run(a.stage, a.smoke))
+    s = cmd.add_parser("submit", help="send the pending requests")
+    s.add_argument("stage")
+    s.add_argument("--model", nargs="+")
+    s.add_argument("--workers", type=int, default=8, help="concurrent requests, unbatched models")
+    s.set_defaults(
+        func=lambda a: print(f"{submit(a.stage, a.model, a.workers)} requests submitted")
+    )
+    c = cmd.add_parser("collect", help="read finished batches")
+    c.add_argument("stage")
+    c.set_defaults(func=lambda a: print(f"{collect(a.stage)} batches collected"))
+    t = cmd.add_parser("status", help="final, pending and in-batch requests per model")
+    t.add_argument("stage")
+    t.set_defaults(func=lambda a: [print(f"{k:<18} {v}") for k, v in status(a.stage).items()])
+    r = cmd.add_parser("score", help="score the final answers and the free arms")
+    r.add_argument("stage")
+    r.add_argument("--partial", action="store_true", help="score an incomplete stage as it stands")
+    r.set_defaults(
+        func=lambda a: print(f"{len(score(a.stage, a.partial))} scores -> {RUNS / a.stage}")
+    )
