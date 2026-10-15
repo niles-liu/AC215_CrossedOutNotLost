@@ -420,6 +420,15 @@ def test_a_shared_answer_comes_only_from_the_model_now_pinned(run):
     assert "reused_from" not in row
 
 
+def test_a_promotional_price_stops_sending_once_past(run, monkeypatch):
+    run()
+    harness.config("prices")["fake"]["until"] = "2000-01-01"
+    for call in (lambda: harness.submit("pilot"), lambda: harness.dry_run(["pilot"])):
+        with pytest.raises(ValueError, match="expired for fake"):
+            call()
+    assert not fake.CALLS
+
+
 def test_a_requests_attempts_in_both_sharing_stages_count_toward_its_limit(run, monkeypatch):
     run(fail_times=99, fail_error="APIConnectionError: down")
     monkeypatch.setattr(harness, "TRIP", 3)  # the repeats stop after three errors in a row

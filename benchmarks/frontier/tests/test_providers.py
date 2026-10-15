@@ -199,14 +199,14 @@ def gemini_response(finish="STOP", block=None, candidates=True) -> dict:
     response = gtypes.GenerateContentResponse(
         candidates=[gtypes.Candidate(content=content, finish_reason=finish)] if candidates else [],
         prompt_feedback=gtypes.GenerateContentResponsePromptFeedback(block_reason=block),
-        model_version="gemini-3.1-pro-preview",
+        model_version="gemini-4-argon",
         usage_metadata=gtypes.GenerateContentResponseUsageMetadata(prompt_token_count=2300),
     )
     return response.model_dump(mode="json", by_alias=True, exclude_none=True)
 
 
 def test_vertex_body(root):
-    body = vertex.Vertex().body(req("gemini-3-1-pro", parts=(TEXT, IMAGE), effort="low"))
+    body = vertex.Vertex().body(req("gemini-4-argon", parts=(TEXT, IMAGE), effort="low"))
     text, image = body["contents"][0]["parts"]
     assert text == {"text": TEXT.text}
     assert image == {
@@ -241,7 +241,7 @@ def test_vertex_body_pdf_and_r0(root):
 )
 def test_vertex_parse(kw, status):
     reply = vertex.reply_from_response("c", gemini_response(**kw))
-    assert reply.status == status and reply.reported_model == "gemini-3.1-pro-preview"
+    assert reply.status == status and reply.reported_model == "gemini-4-argon"
     assert reply.usage == {"promptTokenCount": 2300}
     assert reply.text == ("" if "candidates" in kw else "# Page")
 
@@ -254,10 +254,10 @@ def test_vertex_send(root):
         return gtypes.GenerateContentResponse.model_validate(gemini_response())
 
     provider._clients = {2: ns(models=ns(generate_content=generate_content))}
-    reply = provider.send(req("gemini-3-1-pro", parts=(TEXT, IMAGE)))
+    reply = provider.send(req("gemini-4-argon", parts=(TEXT, IMAGE)))
     assert reply.status == "ok" and reply.text == "# Page" and reply.latency_s is not None
     call = calls[0]
-    assert call["model"] == "gemini-3.1-pro-preview"
+    assert call["model"] == "gemini-4-argon"
     image = call["contents"][0].parts[1]
     assert image.inline_data.data == (root / "page.png").read_bytes()
     assert image.media_resolution.level == "MEDIA_RESOLUTION_ULTRA_HIGH"
@@ -269,7 +269,7 @@ def test_vertex_send(root):
         raise genai_errors.ServerError(503, {"error": {"message": "overloaded"}})
 
     provider._clients = {2: ns(models=ns(generate_content=broken))}
-    reply = provider.send(req("gemini-3-1-pro", parts=(TEXT, IMAGE)))
+    reply = provider.send(req("gemini-4-argon", parts=(TEXT, IMAGE)))
     assert reply.status == "request_error" and reply.extra["error"].startswith("ServerError")
 
 
@@ -306,10 +306,10 @@ def test_vertex_batch_round_trip():
     provider._bucket = lambda: bucket
     batches = ns(create=lambda **kw: created.append(kw) or ns(name=job_name))
     provider._clients = {2: ns(batches=batches)}
-    reqs = [req("gemini-3-1-pro", parts=(TEXT, IMAGE), cid=c) for c in ("a", "b", "c")]
+    reqs = [req("gemini-4-argon", parts=(TEXT, IMAGE), cid=c) for c in ("a", "b", "c")]
     assert provider.submit_batch(reqs) == job_name
     name = created[0]["config"].display_name
-    assert created[0]["model"] == "gemini-3.1-pro-preview"
+    assert created[0]["model"] == "gemini-4-argon"
     assert created[0]["src"] == f"gs://bench-bucket/{name}/input.jsonl"
     assert created[0]["config"].dest == f"gs://bench-bucket/{name}/output"
     lines = [json.loads(line) for line in bucket.store[f"{name}/input.jsonl"].splitlines()]

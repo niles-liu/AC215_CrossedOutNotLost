@@ -36,6 +36,7 @@ import threading
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict
+from datetime import date
 from pathlib import Path
 
 from bench import arms, plans, prompts, providers, render
@@ -360,6 +361,7 @@ def submit(stage: str, models: list[str] | None = None, workers: int = 8) -> int
         if unknown := sorted(set(models or ()) - {r.model for r in reqs}):
             raise ValueError(f"{stage} sends nothing to {', '.join(unknown)}")
         todo = [r for r in pending(stage, reqs) if models is None or r.model in models]
+        _refuse_expired({r.model for r in todo})
         if not stage.startswith("smoke"):
             unpinned = sorted({r.model for r in todo if r.model_config["expect"].startswith("TBD")})
             if unpinned:
@@ -501,6 +503,17 @@ def price(model: str) -> dict | None:
     return config("prices").get(model)
 
 
+def _refuse_expired(models: set[str]) -> None:
+    """A promotional price (`until` in prices.toml, its last day) stops sending and dry runs
+    once it has passed, until prices.toml holds the price list then in force (PREREG,
+    Operations: Cost)."""
+    today = date.today().isoformat()
+    gone = sorted(f"{m} (until {p['until']})" for m in models
+                  if (p := price(m)) and "until" in p and p["until"] < today)  # fmt: skip
+    if gone:
+        raise ValueError(f"prices.toml's price has expired for {', '.join(gone)}: update it")
+
+
 def _usd(p: dict, inp: float, out: float, discount: str | None, n_searches: float) -> float:
     """USD at price table `p`: tokens at the `batch` or `flex` multiplier where one applies,
     xAI's document searches at their own price."""
@@ -567,6 +580,7 @@ def dry_run(stages: list[str], smoke: bool = False) -> float:
     shared: set[str] = set()  # SHARED stages send an identical request once: price it once
     for stage in stages:
         (reqs, meta), atts = build(stage), answers(stage)
+        _refuse_expired({r.model for r in reqs})
         for req in (r for r in reqs if not is_final(atts.get(r.custom_id))):
             if stage in plans.SHARED:
                 if req.custom_id in shared:

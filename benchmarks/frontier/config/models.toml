@@ -6,7 +6,7 @@
 #   batch      true when the run goes through the provider's batch API
 #   service_tier  "flex" for GPT-6: Azure's half-price tier, as Azure offers GPT-6 no batch
 #   cutoff     the stated training cutoff (or the release date where none is stated), with its
-#              source, as read on 2026-10-14
+#              source, as read on 2026-10-14 (Gemini 4 Argon's on 2026-10-15)
 # GPT-6's deployment names are account-specific: the env vars named here hold them (.env).
 
 [opus-5-5]
@@ -45,15 +45,15 @@ batch = true
 cutoff = "2026-06"
 cutoff_source = "platform.claude.com/docs/en/models/fable-5-1/overview: Training data cutoff Jun 2026"
 
-[gemini-3-1-pro]
+[gemini-4-argon]
 provider = "google"
-id = "gemini-3.1-pro-preview"
+id = "gemini-4-argon"
 expect = "TBD (B1)"
 role = "flagship"
 batch = true
-media_resolution = "ultra_high"   # "high" if Vertex batch rejects ultra_high (stage B1)
-cutoff = "2026-02-19"
-cutoff_source = "not stated; release date, docs.cloud.google.com/vertex-ai/generative-ai/docs/models/gemini/3-1-pro"
+media_resolution = "ultra_high"   # undocumented for Gemini 4: "high" if Vertex rejects it (stage B1)
+cutoff = "2026-03"
+cutoff_source = "deepmind.google/models/model-cards/gemini-4-argon: knowledge cutoff March 2026"
 
 [gemini-3-8-flash]
 provider = "google"
