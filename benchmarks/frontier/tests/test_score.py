@@ -197,6 +197,19 @@ def test_an_unreadable_word_never_takes_a_readable_words_token():
     assert outcomes(misread, "the ~~raxy~~") == [("the", "live"), ("rate", "marked")]  # 0.5 apart
 
 
+def test_adjacent_unreadable_words_each_take_one_token_in_either_direction():
+    unread = {"text": UNREAD, "masked": True}
+    assert score_page(page(unread, unread, "clause"), parse("one two clause"))["inserted"] == 0
+    for early in (False, True):
+        steps = align_words(["one", "two"], [UNREAD, UNREAD], wild=[0, 1], early=early)
+        assert steps == [((0,), (0,)), ((1,), (1,))]
+
+
+def test_only_a_masked_unreadable_word_is_a_wildcard():
+    counts = score_page(page("the", UNREAD, "clause"), parse("the guess clause"))  # a PDF's U+FFFD
+    assert counts["inserted"] == 1 and counts["live_absent"] == 1
+
+
 def test_hallucinated_tokens_counted_with_digits_separately():
     counts = score_page(STRUCK, parse("The ~~fifth~~ clause expires 2031 soon"))
     assert counts["inserted"] == 3 and counts["inserted_digit"] == 1
@@ -329,9 +342,23 @@ def test_only_a_lone_fence_line_is_a_fence():
     assert outcomes(page("x", "~~~", "y"), "x ~~~ y")[0] == ("x", "live")  # not a fence line
 
 
-def test_nested_marker_tags_leave_no_raw_tags():
+def test_nested_strike_tags_mark_everything_inside_the_outer_pair():
     pg = page(("a", [[0, 1]]), ("b", [[0, 1]]), ("c", [[0, 1]]))
-    assert score_page(pg, parse("<del>a <del>b</del> c</del>"))["inserted"] == 0
+    for text in ("<del>a <del>b</del> c</del>", "<del>a <s>b</s> c</del>"):
+        assert outcomes(pg, text) == [("a", "marked"), ("b", "marked"), ("c", "marked")]
+        assert score_page(pg, parse(text))["inserted"] == 0
+    assert outcomes(page("x", "y"), "x <del>y") == [("x", "live"), ("y", "live")]  # unpaired
+
+
+def test_a_json_item_without_text_is_left_out_and_confidence_kept():
+    pg = page("the", ("fifth", FULL), "clause")
+    text = answer({"text": "the", "verdict": "clean"}, {"text": None, "verdict": "unsure"},
+                  {"text": "fifth", "verdict": "struck", "confidence": 0.9},
+                  {"text": "clause", "verdict": "clean", "confidence": "high"})  # fmt: skip
+    assert outcomes(pg, text, json_answer=True) == [
+        ("the", "live"), ("fifth", "marked"), ("clause", "live"),
+    ]  # fmt: skip
+    assert [t.confidence for t in parse(text, json_answer=True)] == [None, 0.9, None]
 
 
 def test_early_ties_take_the_earliest_copy_and_keep_joins_and_splits():

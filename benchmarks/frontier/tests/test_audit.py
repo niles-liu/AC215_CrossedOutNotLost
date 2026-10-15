@@ -64,6 +64,16 @@ def test_g5_is_outside_the_audit(monkeypatch):
     assert [x["page_id"] for x in pool[("P-scan", "leak")]] == ["G0.d.p0"]
 
 
+def test_question_three_names_the_part_of_the_word_it_is_about(monkeypatch):
+    monkeypatch.setattr(audit, "_crop", lambda pid, boxes, colors: "x")
+    page = {"words": [w("semi-monthly", 0.1)]}
+    item = {"item_id": "i001", "page_id": "P", "words": [0], "span": [0, 5], "kind": "leak",
+            "outcome": "live", "output": "semi-monthly"}  # fmt: skip
+    assert "The scorer read “semi-” as <b>live</b>" in audit._item_html(item, {"P": page})
+    item["span"] = [0, 12]  # the whole word
+    assert "The scorer read this as <b>live</b>" in audit._item_html(item, {"P": page})
+
+
 def test_a_span_is_boxed_blue_and_its_neighbours_orange(monkeypatch):
     seen = []
     monkeypatch.setattr(audit, "_crop", lambda pid, boxes, colors: seen.append(colors) or "x")
@@ -139,3 +149,10 @@ def test_corrections_are_written_once_every_relabel_item_is_decided(folder):
         {"page_id": "P", "word": 2, "text": "semi-", "label": "struck", "chars": "semi"},
         {"page_id": "P", "word": 5, "text": "abcdef", "label": "struck", "chars": "cd"},
     ]  # fmt: skip
+
+
+def test_struck_characters_not_in_the_word_write_no_corrections(folder):
+    write_csv(folder / "adj.csv", "", {"i004": ("struck", "Semi")}, fields=FIELDS[:4])
+    out = audit.ingest(folder, [folder / "A.csv", folder / "B.csv"], folder / "adj.csv")
+    assert out["corrections"].startswith("not written: struck characters")
+    assert not g1.CORRECTIONS.exists()

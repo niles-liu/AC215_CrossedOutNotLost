@@ -11,10 +11,14 @@ Choices the PREREG text leaves open, fixed here:
 - "List markers" are bullets (`-`, `*`, `+`, `•`); a numbered label such as `1.` is page text.
 - Code fences (``` or ~~~) are markup, never a strike. HTML entities are decoded. Tags other than
   the strike markers become word breaks, and only real tag names count, so `<Party A>` is text.
-  Marker delimiters vanish, so `~~semi-~~monthly` stays one token.
+  Marker delimiters vanish, so `~~semi-~~monthly` stays one token. Strike tags pair up by
+  nesting, whichever of `<del>`, `<s>` and `<strike>` they are, and everything inside the
+  outermost pair is marked; an unpaired one is a word break.
 - Output tokens that normalize to nothing (leftover markup, lone punctuation) are dropped, and an
   output with no token left is no usable output: a failure.
-- A JSON verdict is read case-insensitively; an empty `words` list fails to parse.
+- A JSON verdict is read case-insensitively. An item without a text gives no token, as a word left
+  out would; a `words` list with no item that has one fails to parse. A word's `confidence`, when
+  it is a number, stays with its tokens (for the calibration analysis).
 - Joins go both ways: an output token equal to two adjacent ground-truth words joined aligns to
   both, and two adjacent output tokens equal to one ground-truth word joined align to it (hyphens
   ignored, edge punctuation kept inside the joined text).
@@ -26,19 +30,21 @@ Choices the PREREG text leaves open, fixed here:
 - CER and WER compare normalized live text: output tokens with marked characters removed, against
   the scored words' live characters, each joined by single spaces; words the alignment joined or
   split count as one.
-- A ground-truth word whose text is UNREAD (G5's unreadable words, always masked) aligns to any
-  one output token at a cost of 1.5: less than leaving both unaligned (2), more than any pair
-  close enough to count as present (at most 1). So a model's reading of it is ignored, never
-  counted as inserted, and never takes a token a readable word could have.
+- A masked ground-truth word whose text is UNREAD (G5's unreadable words) aligns to any one
+  output token at a cost of 1.5: less than leaving both unaligned (2), more than any pair close
+  enough to count as present (at most 1). So a model's reading of it is ignored, never counted as
+  inserted, and never takes a token a readable word could have. A scored word is never a wildcard,
+  whatever its text.
 """
 
 import html
 import itertools
-from collections import Counter
 import json
 import re
 import string
 import unicodedata
+from collections import Counter
+from collections.abc import Collection
 from typing import NamedTuple
 
 import numpy as np
@@ -47,11 +53,8 @@ from rapidfuzz.distance import Indel, Levenshtein
 
 COMBINING = frozenset("̴̵̶̷̸")
 FENCE = re.compile(r"^[ \t]*(?:```|~~~)[^\s`~]*[ \t]*$", re.M)  # a fence line, info string only
-MARKERS = re.compile(
-    r"~~(.+?)~~|<del\b[^>]*>(.*?)</del>|<s\b[^>]*>(.*?)</s>|<strike\b[^>]*>(.*?)</strike>"
-    r"|\[deleted:\s*(.*?)\]",
-    re.S | re.I,
-)
+MARKERS = re.compile(r"~~(.+?)~~|\[deleted:\s*(.*?)\]", re.S | re.I)
+STRIKE_TAG = re.compile(r"<(/?)(?:del|s|strike)\b[^>]*>", re.I)
 DROP = re.compile(
     r"^[ \t]{0,3}#{1,6}(?=\s)"  # heading markers
     r"|^[ \t]*[-*+•](?=\s)"  # bullets
@@ -81,6 +84,7 @@ UNREAD, UNREAD_COST = "�", 1.5  # a word no one could read, and its cost again
 class Token(NamedTuple):
     text: str
     marks: tuple[bool, ...]  # per character: marked as struck
+    confidence: float | None = None  # a JSON answer's, for its word
 
 
 class ParseError(ValueError):
@@ -112,6 +116,15 @@ def _parse_markdown(text: str) -> list[Token]:
         _flag(marked, s, e)
         _flag(drop, m.start(), s)
         _flag(drop, e, m.end())
+    opened: list[re.Match] = []
+    for m in STRIKE_TAG.finditer(search):
+        if not m.group(1):
+            opened.append(m)
+        elif opened:
+            o = opened.pop()
+            _flag(marked, o.end(), m.start())
+            _flag(drop, o.start(), o.end())
+            _flag(drop, m.start(), m.end())
     for regex, flags in ((DROP, drop), (BREAK, brk)):
         for m in regex.finditer(search):
             _flag(flags, m.start(), m.end())
@@ -164,21 +177,25 @@ def _last_json_object(text: str) -> dict:
 
 def _parse_json(text: str) -> list[Token]:
     words = _last_json_object(text).get("words")
-    if not isinstance(words, list) or not words:
-        raise ParseError("the last JSON object has no non-empty 'words' list")
-    chars = []
+    if not isinstance(words, list):
+        raise ParseError("the last JSON object has no 'words' list")
+    tokens = []
     for w in words:
         if not isinstance(w, dict) or not isinstance(w.get("text"), (str, int, float)):
-            raise ParseError(f"not a word item: {w!r:.80}")
+            continue  # no text: no token, as for a word the answer left out
         word = str(w["text"])
         part = w.get("chars") if isinstance(w.get("chars"), str) else ""
         start = word.find(part) if part else -1
         s, e = (start, start + len(part)) if start >= 0 else (0, len(word))
         struck = str(w.get("verdict", "")).strip().lower() == "struck"
+        conf = w.get("confidence")
+        conf = float(conf) if type(conf) in (int, float) else None
         # the verdict alone marks a JSON word: a combining stroke in its text is dropped, not read
-        chars += [(c, struck and s <= i < e, c in COMBINING, False) for i, c in enumerate(word)]
-        chars.append((" ", False, False, True))
-    return _tokenize(chars)
+        chars = [(c, struck and s <= i < e, c in COMBINING, False) for i, c in enumerate(word)]
+        tokens += [t._replace(confidence=conf) for t in _tokenize(chars)]
+    if not tokens:
+        raise ParseError("the last JSON object has no word with a text")
+    return tokens
 
 
 def tokens_from_words(words: list[tuple[str, list[list[int]]]]) -> list[Token]:
@@ -242,25 +259,28 @@ Step = tuple[tuple[int, ...], tuple[int, ...]]  # (output indices, ground-truth 
 
 
 def align_words(out: list[str], gt: list[str], joins: list[str] | None = None,
-                splits: list[str] | None = None, early: bool = False) -> list[Step]:  # fmt: skip
+                splits: list[str] | None = None, early: bool = False,
+                wild: Collection[int] = ()) -> list[Step]:  # fmt: skip
     """Global alignment of normalized tokens: gaps cost 1, a substitution twice the pair's
-    normalized edit distance. At no cost, an output token aligns to two adjacent ground-truth
-    words whose joined text (`joins[j]`, for words j and j+1) it equals, and two adjacent output
-    tokens whose joined text (`splits[i]`) equals a ground-truth word align to it; hyphens are
-    ignored in both. The path's steps: ((i,), (j,)) a pair, ((i,), (j, j+1)) a join,
-    ((i, i+1), (j,)) a split, ((), (j,)) an unmatched ground-truth word, ((i,), ()) an inserted
-    output token. Among equal-cost paths the traceback takes the latest copy of a repeated run;
-    `early` takes the earliest, by aligning both sequences reversed."""
+    normalized edit distance, or UNREAD_COST against a ground-truth word in `wild`. At no cost,
+    an output token aligns to two adjacent ground-truth words whose joined text (`joins[j]`, for
+    words j and j+1) it equals, and two adjacent output tokens whose joined text (`splits[i]`)
+    equals a ground-truth word align to it; hyphens are ignored in both. The path's steps:
+    ((i,), (j,)) a pair, ((i,), (j, j+1)) a join, ((i, i+1), (j,)) a split, ((), (j,)) an
+    unmatched ground-truth word, ((i,), ()) an inserted output token. Among equal-cost paths the
+    traceback takes the latest copy of a repeated run; `early` takes the earliest, by aligning
+    both sequences reversed."""
     n, m = len(out), len(gt)
     joins = joins if joins is not None else [gt[j] + gt[j + 1] for j in range(m - 1)]
     splits = splits if splits is not None else [out[i] + out[i + 1] for i in range(n - 1)]
     if early:  # word j's join with j+1 becomes reversed word m-2-j's with m-1-j: the same key
-        steps = align_words(out[::-1], gt[::-1], joins[::-1], splits[::-1])
+        steps = align_words(out[::-1], gt[::-1], joins[::-1], splits[::-1],
+                            wild=[m - 1 - j for j in wild])  # fmt: skip
         return [(tuple(n - 1 - i for i in reversed(o)), tuple(m - 1 - j for j in reversed(g)))
                 for o, g in reversed(steps)]  # fmt: skip
     sub = (2 * process.cdist(out, gt, scorer=Levenshtein.normalized_distance, dtype=np.float64)
            if n and m else np.zeros((n, m)))  # fmt: skip
-    sub[:, [j for j, g in enumerate(gt) if g == UNREAD]] = UNREAD_COST
+    sub[:, sorted(wild)] = UNREAD_COST
     by_join, by_word = {}, {}
     for j, key in enumerate(joins):
         by_join.setdefault(key.replace("-", ""), []).append(j)
@@ -328,12 +348,14 @@ def align_chars(a: str, b: str) -> list[tuple[int, int]]:
     return pairs
 
 
-def match(tokens: list[Token], texts: list[str], early: bool = False) -> tuple[dict, dict]:
+def match(tokens: list[Token], texts: list[str], early: bool = False,
+          wild: Collection[int] = ()) -> tuple[dict, dict]:  # fmt: skip
     """Align output tokens to ground-truth word texts, then characters within each aligned pair.
     Returns `hits`, per word, its aligned characters (original index -> aligned to a marked
     output character?), and `used`, per output token that normalizes to something, the words it
-    aligned to (none: inserted, including a pair farther apart than 0.5). `early` as in
-    `align_words`."""
+    aligned to (none: inserted, including a pair farther apart than 0.5, unless the word is in
+    `wild`). `early` and `wild` as in `align_words`, `wild` indexing `texts`."""
+    wild = set(wild)
     onorm = [normalize(t.text) for t in tokens]
     gnorm = [normalize(t) for t in texts]
     keep = [k for k, (o, _) in enumerate(onorm) if o]
@@ -342,16 +364,17 @@ def match(tokens: list[Token], texts: list[str], early: bool = False) -> tuple[d
     splits = [normalize(tokens[a].text + tokens[b].text)[0] for a, b in zip(keep, keep[1:])]
     hits: dict[int, dict[int, bool]] = {}
     used: dict[int, tuple[int, ...]] = dict.fromkeys(keep, ())
-    for outs, gts in align_words(
-        [onorm[k][0] for k in keep], [gnorm[j][0] for j in gkeep], joins, splits, early
-    ):
+    out_norm, gt_norm = [onorm[k][0] for k in keep], [gnorm[j][0] for j in gkeep]
+    wild_kept = [i for i, j in enumerate(gkeep) if j in wild]
+    for outs, gts in align_words(out_norm, gt_norm, joins, splits, early, wild_kept):
         if not outs or not gts:
             continue
         ks, js = [keep[i] for i in outs], [gkeep[j] for j in gts]
         o = "".join(onorm[k][0] for k in ks)
         marks = [tokens[k].marks[s] for k in ks for s in onorm[k][1]]
         target = "".join(gnorm[j][0] for j in js)
-        if target != UNREAD and Levenshtein.normalized_distance(o, target) > MAX_PAIR_DISTANCE:
+        far = Levenshtein.normalized_distance(o, target) > MAX_PAIR_DISTANCE
+        if far and not wild.issuperset(js):
             continue
         for k in ks:
             used[k] = tuple(js)
@@ -400,14 +423,18 @@ def score_page(page: dict, tokens: list[Token] | None, details: bool = False) ->
     if tokens is not None and not any(normalize(t.text)[0] for t in tokens):
         tokens = None  # no usable output
     scored = [not (w["masked"] or w["furniture"]) for w in words]
-    hits, used = match(tokens, [w["text"] for w in words]) if tokens is not None else ({}, {})
+    wild = [j for j, w in enumerate(words) if w["masked"] and w["text"] == UNREAD]
+    texts = [w["text"] for w in words]
+    hits, used = match(tokens, texts, wild=wild) if tokens is not None else ({}, {})
     counts = dict.fromkeys(COUNTS, 0)
     strata: dict[str, dict] = {}
+    whole_page = ("N1",) if page.get("n1") else ()  # G0's strike-free pages, a stratum too
     rows = []
     for j, w in enumerate(words):
         if not scored[j]:
             continue
         mapped, got = set(normalize(w["text"])[1]), hits.get(j, {})
+        names = (*w.get("strata", ()), *whole_page)
         for s, e, struck in sub_tokens(w):
             chars = [p for p in range(s, e) if p in mapped]
             if not chars:
@@ -419,13 +446,14 @@ def score_page(page: dict, tokens: list[Token] | None, details: bool = False) ->
                 n_marked = sum(got.get(p, False) for p in chars)
                 result = outcome(len(chars), sum(p in got for p in chars), n_marked)
             kind = "struck" if struck else "live"
-            for c in (counts, *(strata.setdefault(x, {}) for x in w.get("strata", ()))):
+            for c in (counts, *(strata.setdefault(x, {}) for x in names)):
                 c[kind] = c.get(kind, 0) + 1
                 c[f"{kind}_{result}"] = c.get(f"{kind}_{result}", 0) + 1
             if details:
                 feeds = [k for k, js in used.items() if j in js]
                 rows.append({"word": j, "span": [s, e], "struck": struck, "outcome": result,
-                             "tokens": feeds})  # fmt: skip
+                             "tokens": feeds,
+                             "confidence": [tokens[k].confidence for k in feeds]})  # fmt: skip
 
     inserted = [k for k, js in used.items() if not js]
     counts["inserted"] = len(inserted)

@@ -24,7 +24,6 @@ from bench.providers import Part
 
 RUNGS = tuple(f"R{i}" for i in range(7))
 PARAPHRASES = 4  # the base wording (0) and three paraphrases
-INPUTS = ("C1", "C1p", "C2", "C2-tiled")  # C1p is C1′
 FEWSHOT = PROMPTS / "fewshot"
 
 

@@ -4,35 +4,39 @@ flagship check, the results tables and the canary's drift check.
     python -m bench report endpoints [test] [--without-failures]
     python -m bench report rbest [ladder]            # R-best, runner-up and image (ladder-tiled)
     python -m bench report flagship-check            # each flagship's R-best against its runner-up
-    python -m bench report tables <stage>            # per arm and set, per G0 stratum -> CSV
+    python -m bench report tables <stage>            # per arm and set, cluster, G0 stratum -> CSV
     python -m bench report canary                    # drift between each model's canary runs
+
+G2's strict subset, the bills introduced after the cutoff, is reported beside G2 as the set
+`G2-strict` (PREREG, G2): in every table and endpoint, outside the Holm families.
 """
 
 import csv
 import json
 import math
+from collections import Counter
 from fractions import Fraction
 
 import numpy as np
 
 from bench import plans
 from bench.common import RUNS, config, read_jsonl
+from bench.score import COUNTS
 from bench.stats import bootstrap_ci, f1_sign_flip_p, holm, sign_flip_p
 
 MIN_STRUCK, MIN_CLUSTERS, ALPHA, POINT = 200, 6, 0.025, 0.01
-COUNTS = (
-    "struck", "struck_live", "struck_marked", "struck_absent", "live", "live_marked",
-    "live_absent", "inserted", "inserted_digit", "cer_num", "cer_den", "wer_num", "wer_den",
-)  # fmt: skip
+STRICT = "G2-strict"
+QA_ANSWERS = ("live", "struck", "both", "neither", "failed")
 
 
 def scores(stage: str) -> list[dict]:
+    """A stage's score rows, G2's strict bills repeated as the set G2-strict."""
     rows = read_jsonl(RUNS / stage / "scores.jsonl")
     if not rows:
         raise FileNotFoundError(
             f"no scores for {stage}; run `python -m bench harness score {stage}`"
         )
-    return rows
+    return rows + [r | {"set": STRICT} for r in rows if r.get("strict")]
 
 
 def _rate(num: float, den: float) -> float:
@@ -51,6 +55,7 @@ def metrics(rows: list[dict]) -> dict:
     return {
         "pages": n,
         "struck": c["struck"],
+        "dropped": c["dropped"],  # sub-tokens that normalize to nothing, counted not scored
         "leakage": _rate(c["struck_live"], c["struck"]),
         "over_marked": _rate(c["live_marked"], c["live"]),
         "over_absent": _rate(c["live_absent"], c["live"]),
@@ -140,8 +145,11 @@ def claim(endpoint: int, text: str, set_: str, tests: list[dict], ci=None) -> di
 
 def endpoints(stage: str = "test", drop_failed: bool = False) -> list[dict]:
     """Every claim, its p-value and its Holm-adjusted p-value within its endpoint, plus the
-    numbers reported beside them. `drop_failed` gives the sensitivity analysis."""
+    numbers reported beside them; G2-strict's claims are shown unadjusted, outside the families.
+    `drop_failed` gives the sensitivity analysis. A stage scored with `--partial` is refused."""
     rows = scores(stage)
+    if any(r.get("partial") for r in rows):
+        raise ValueError(f"{stage} was scored with --partial; score it complete first")
     models = config("models")
     out = []
 
@@ -151,7 +159,7 @@ def endpoints(stage: str = "test", drop_failed: bool = False) -> list[dict]:
     for k in (k for k, m in models.items() if m["role"] == "flagship"):
         prov = models[k]["provider"]
         rbest, image = plans.choice(prov, "rbest"), plans.choice(prov, "image")
-        for set_ in ("G0", "G1", "G2"):
+        for set_ in ("G0", "G1", "G2", STRICT):
             c1, c2 = pair(f"{k}:R0:C1", "P-native", set_), pair(f"{k}:R0:C2", "P-native", set_)
             ci = {i: rate_ci(c, "struck_live", "struck") for i, c in (("C1", c1), ("C2", c2))}
             c4 = pair(f"{k}:R0:C1", f"{k}:R0:C2", set_)
@@ -187,7 +195,8 @@ def endpoints(stage: str = "test", drop_failed: bool = False) -> list[dict]:
                              [rate_test(c4, "struck_live", "struck", 0.0, above=True)],
                              rate_ci(c4, "struck_live", "struck")))  # fmt: skip
     for e in (1, 2, 3, 4):
-        family = [r for r in out if r["endpoint"] == e and "p" in r and not r["insufficient"]]
+        family = [r for r in out if r["endpoint"] == e and "p" in r and not r["insufficient"]
+                  and r["set"] != STRICT]  # fmt: skip
         for r, adj in zip(family, holm([r["p"] for r in family])):
             r["p_holm"], r["holds"] = adj, adj < ALPHA
     return out
@@ -214,35 +223,37 @@ def _frac(rows: list[dict], num: tuple[str, ...], den: str) -> Fraction | None:
     return Fraction(sum(r[k] for r in rows for k in num), d) if d else None
 
 
-def _choose(cells: dict, base: tuple, options: list[tuple]) -> list[tuple]:
+def _excess(cells: dict, base: tuple, key: tuple) -> Fraction:
+    """How far `key`'s over-deletion, marked or absent, goes past 1 point above `base`'s; 0 or
+    less when both stay within."""
+    return max((_frac(cells[key], (k,), "live") or 0) - (_frac(cells[base], (k,), "live") or 0)
+               - Fraction(1, 100) for k in ("live_marked", "live_absent"))  # fmt: skip
+
+
+def _choose(cells: dict, base: tuple, options: list[tuple]) -> tuple[list[tuple], bool]:
     """The options whose over-deletion, marked and absent, each stays no more than 1 point above
-    `base`'s, ordered by the share of struck sub-tokens left unmarked, ties to the cheaper."""
-    limits = {
-        k: (_frac(cells[base], (k,), "live") or 0) + Fraction(1, 100)
-        for k in ("live_marked", "live_absent")
-    }
+    `base`'s, ordered by the share of struck sub-tokens left unmarked, ties to the cheaper. If
+    none does, the one that passes those limits by least alone, and True (PREREG, Prompts)."""
 
     def rank(key: tuple) -> tuple:
         unmarked = _frac(cells[key], ("struck_live", "struck_absent"), "struck")
-        return unmarked if unmarked is not None else Fraction(2), metrics(cells[key])[
-            "usd_per_1000"
-        ]
+        cheap = metrics(cells[key])["usd_per_1000"]
+        return unmarked if unmarked is not None else Fraction(2), cheap
 
-    ok = [
-        o
-        for o in options
-        if o in cells and all((_frac(cells[o], (k,), "live") or 0) <= v for k, v in limits.items())
-    ]
-    return sorted(ok, key=rank)
+    present = [o for o in options if o in cells]
+    ok = sorted((o for o in present if _excess(cells, base, o) <= 0), key=rank)
+    if ok or not present:
+        return ok, False
+    return [min(present, key=lambda o: (_excess(cells, base, o), rank(o)))], True
 
 
 def rbest(stage: str = "ladder") -> dict[str, dict]:
     """PREREG, Prompts: per provider, on its ladder model, the rung among R2–R6 leaving the fewest
     struck sub-tokens unmarked, among those whose over-deletion, marked and absent, each stays no
-    more than 1 point above R0's; ties to the cheaper rung. Then, at that rung, the image
-    condition (C2 or C2-tiled) by the same rule, once `<stage>-tiled` has run R-best on C2-tiled.
-    Exact arithmetic, each choice on the pages its cells all scored; `rbest` is None when no rung
-    qualifies."""
+    more than 1 point above R0's; ties to the cheaper rung; with none within those limits, the
+    rung that passes them by least, and no runner-up. Then, at that rung, the image condition (C2
+    or C2-tiled) by the same rule, once `<stage>-tiled` has run R-best on C2-tiled (None until
+    then). Exact arithmetic, each choice on the pages its cells all scored."""
     rows = scores(stage)
     if (RUNS / f"{stage}-tiled" / "scores.jsonl").exists():
         rows += scores(f"{stage}-tiled")
@@ -254,24 +265,23 @@ def rbest(stage: str = "ladder") -> dict[str, dict]:
         cells = _cells(rows, k, [("R0", "C2"), *rungs])
         if ("R0", "C2") not in cells:
             continue
-        ok = [r for r, _ in _choose(cells, ("R0", "C2"), rungs)]
-        best = ok[0] if ok else None
-        images = []
-        if best:
-            pair = [(best, "C2"), (best, "C2-tiled")]
-            images = [
-                i for _, i in _choose(_cells(rows, k, [("R0", "C2"), *pair]), ("R0", "C2"), pair)
-            ]
-        out[m["provider"]] = {"model": k, "rbest": best, "runner_up": (ok[1:] or [None])[0],
-                              "image": (images or [None])[0], "eligible": ok,
-                              "ineligible": [r for r, _ in rungs if (r, "C2") in cells and r not in ok]}  # fmt: skip
+        chosen, fallback = _choose(cells, ("R0", "C2"), rungs)
+        best, image = (chosen or [(None, None)])[0][0], None
+        ok = [] if fallback else [r for r, _ in chosen]
+        tiled = _cells(rows, k, [("R0", "C2"), (best, "C2"), (best, "C2-tiled")]) if best else {}
+        if (best, "C2-tiled") in tiled:
+            image = _choose(tiled, ("R0", "C2"), [(best, "C2"), (best, "C2-tiled")])[0][0][1]
+        out_of_limits = [r for r, _ in rungs if (r, "C2") in cells and r not in ok]
+        out[m["provider"]] = {"model": k, "rbest": best, "fallback": fallback,
+                              "runner_up": (ok[1:] or [None])[0], "image": image, "eligible": ok,
+                              "ineligible": out_of_limits}  # fmt: skip
     return out
 
 
 def flagship_check(stage: str = "flagship-check") -> dict[str, dict]:
     """Each flagship's R-best against its runner-up on the ladder's dev pages: if the runner-up
     leaves fewer struck sub-tokens unmarked there, the ladder model's choice stands and the gap is
-    reported (PREREG, Prompts)."""
+    reported (PREREG, Prompts). A provider whose runner-up is `none` has nothing to compare."""
     rows = scores(stage)
     out = {}
     for k, m in config("models").items():
@@ -294,15 +304,29 @@ def flagship_check(stage: str = "flagship-check") -> dict[str, dict]:
 
 
 def tables(stage: str) -> list[dict]:
-    """Per arm and set, every metric (results.csv); per G0 stratum (strata.csv). The sensitivity
-    analysis without failed pages is `endpoints --without-failures`."""
-    rows = [r for r in scores(stage) if "struck" in r]
+    """Per arm and set, every metric (results.csv), and per cluster beside it (clusters.csv);
+    per G0 stratum (strata.csv); the QA probe's answers per arm (qa.csv). The sensitivity analysis
+    without failed pages is `endpoints --without-failures`."""
+    every = scores(stage)
+    rows = [r for r in every if "struck" in r]
     out = []
     for arm in sorted({r["arm"] for r in rows}):
         for set_ in sorted({r["set"] for r in rows}):
             if mine := [r for r in rows if r["arm"] == arm and r["set"] == set_]:
                 out.append({"arm": arm, "set": set_, **metrics(mine)})
     _csv(RUNS / stage / "results.csv", out)
+    by_cluster: dict[tuple, list[dict]] = {}
+    for r in rows:
+        by_cluster.setdefault((r["arm"], r["set"], r["cluster"]), []).append(r)
+    per_cluster = [{"arm": a, "set": s, "cluster": c, **metrics(v)}
+                   for (a, s, c), v in sorted(by_cluster.items())]  # fmt: skip
+    _csv(RUNS / stage / "clusters.csv", per_cluster)
+    answers: dict[str, Counter] = {}
+    for r in every:
+        if "answer" in r:
+            answers.setdefault(r["arm"], Counter())[r["answer"]] += 1
+    _csv(RUNS / stage / "qa.csv", [{"arm": a, **{k: c[k] for k in QA_ANSWERS}}
+                                   for a, c in sorted(answers.items())])  # fmt: skip
     strata: dict[tuple, dict] = {}
     for r in rows:
         for name, c in (r.get("strata") or {}).items():
@@ -310,8 +334,9 @@ def tables(stage: str) -> list[dict]:
             for key, v in c.items():
                 acc[key] = acc.get(key, 0) + v
     keep = ("struck", "leakage", "unmarked", "over_marked", "over_absent", "f1")
-    _csv(RUNS / stage / "strata.csv", [{"arm": arm, "stratum": name, **{k: metrics([c])[k] for k in keep}}
-                                       for (arm, name), c in sorted(strata.items())])  # fmt: skip
+    per_stratum = [{"arm": arm, "stratum": name, **{k: metrics([c])[k] for k in keep}}
+                   for (arm, name), c in sorted(strata.items())]  # fmt: skip
+    _csv(RUNS / stage / "strata.csv", per_stratum)
     return out
 
 

@@ -219,7 +219,9 @@ def _item_html(item: dict, pages: dict, q1_only: bool = False) -> str:
     around = [page["words"][i] for i in item.get("neighbours", ())]
     colors = [BLUE] * len(words) + [ORANGE] * len(around)
     img = f'<img src="{_crop(item["page_id"], [w["bbox"] for w in words + around], colors)}">'
-    q3 = (f'<p class="out">{item.get("output", "")}</p><p>The scorer read this as '
+    part = words[0]["text"][slice(*item["span"])] if "span" in item else ""
+    what = f"“{html.escape(part)}”" if part and part != words[0]["text"] else "this"
+    q3 = (f'<p class="out">{item.get("output", "")}</p><p>The scorer read {what} as '
           f'<b>{html.escape(item.get("outcome", ""))}</b>. Did it read the output correctly? '
           f'{_choices(f"{iid}-q3", ("yes", "no"))}</p>')  # fmt: skip
     if item.get("kind") == "hallucination":
@@ -452,8 +454,11 @@ def ingest(folder: Path, files: list[Path], adjudicated: Path | None = None) -> 
         fixes = [{"page_id": key[i]["page_id"], "word": key[i]["words"][0],
                   "text": words[key[i]["page_id"]][key[i]["words"][0]]["text"],
                   "label": labelled[i][0], "chars": labelled[i][1]} for i in relabel]  # fmt: skip
-        write_jsonl(g1.CORRECTIONS, fixes)
-        out["corrections"] = f"{len(fixes)} -> {g1.CORRECTIONS}; now `g1 build`, then rescore"
+        if bad := [i for i, f in zip(relabel, fixes) if f["chars"] not in f["text"]]:
+            out["corrections"] = f"not written: struck characters not in the word: {bad}"
+        else:
+            write_jsonl(g1.CORRECTIONS, fixes)
+            out["corrections"] = f"{len(fixes)} -> {g1.CORRECTIONS}; now `g1 build`, then rescore"
     write_jsonl(folder / "labels.jsonl", [{"item_id": i, **by} for i, by in labels.items()])
     return out
 
