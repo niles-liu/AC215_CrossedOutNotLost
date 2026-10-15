@@ -1,5 +1,5 @@
-# The public seeds, as PREREG.md fixes them. G0's held-back seed is private; only its sha256 is
-# published (TBD (B1)).
+# The public seeds, as PREREG.md fixes them. G0's held-back seed is private, in
+# data/private/g0_heldback_seed.txt; only its sha256 is published (031ad201…, PREREG.md).
 g0_dev = 20261008
 g0_test = 20261009
 g1_dev = 20261010
