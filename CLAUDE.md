@@ -27,7 +27,7 @@ Add deps with `uv add <pkg>` (core) or `uv add --group <group> <pkg>`.
 
 ## Project structure
 
-- `benchmarks/frontier/` — frontier model comparison experiments (PLAN.md, PREREG.md); has its own pinned venv (`benchmarks/frontier/.venv`) and `requirements.txt`, separate from the project root
+- `benchmarks/frontier/` — the frontier model benchmark, built here (PLAN.md, PREREG.md; commands and status in its `README.md`, code in `bench/`); has its own pinned venv (`benchmarks/frontier/.venv`) and `requirements.txt`, separate from the project root. Downloads and generated data land in its git-ignored `data/` and `runs/`
 - `k8s/` — Kubernetes manifests, an AWS EKS draft (Kustomize base with deployment, service, ALB ingress, configmap); the target is GKE
 - `tests/` — pytest test suite
 - `milestone-guidelines/` — AC215 course requirements (read-only reference)
@@ -43,8 +43,10 @@ Add deps with `uv add <pkg>` (core) or `uv add --group <group> <pkg>`.
 
 ## Environment variables
 
-Copy `.env.example` to `.env` (gitignored). Required API keys for frontier benchmarks:
-`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `XAI_API_KEY`, plus `GOVINFO_API_KEY` for G2.
+Copy `.env.example` to `.env` (gitignored). Frontier benchmark credentials: `ANTHROPIC_API_KEY`;
+`AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_ENDPOINT` and the `AZURE_OPENAI_*DEPLOYMENT*` names (GPT-6 runs on Azure OpenAI); `GOOGLE_GENAI_USE_VERTEXAI`,
+`GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION` and `BENCH_GCS_BUCKET` with Application Default Credentials (Gemini runs on Vertex AI);
+`XAI_API_KEY`. G2 needs no key.
 Credential files (e.g. a GCP service-account JSON) go in `../secrets/`, outside the repo.
 
 ## Deployment
@@ -62,4 +64,4 @@ The `benchmarks/frontier/` directory has its own isolated environment:
 uv venv benchmarks/frontier/.venv --python 3.14
 uv pip sync --python benchmarks/frontier/.venv benchmarks/frontier/requirements.txt
 ```
-It pins `pdf-strikethrough-detect==0.12.1` from PyPI. See `PLAN.md` for experimental design and `PREREG.md` for the pre-registration protocol. The benchmark is at stage B0 (draft, nothing has run yet).
+It pins `pdf-strikethrough-detect==0.12.1` from PyPI. See `PLAN.md` for experimental design and `PREREG.md` for the pre-registration protocol. The code is the `bench` package, run from `benchmarks/frontier/` as `python -m bench <command>` with that venv's Python; its tests run there with `python -m pytest tests`. The benchmark is in stage B1 (no paid calls yet); `benchmarks/frontier/README.md` has the commands, and its "Before kickoff" list is what is left before the first paid stage.

@@ -1,6 +1,6 @@
 # Roadmap
 
-Working plan for MS2 to MS5, as of 2026-10-13. Two tracks are under way; everything under
+Working plan for MS2 to MS5, as of 2026-10-14. Two tracks are under way; everything under
 [Open to scope](#open-to-scope) is unclaimed. Every member must be able to explain every part at
 each TF meeting, so whoever builds a piece also walks the others through it.
 
@@ -24,6 +24,9 @@ each TF meeting, so whoever builds a piece also walks the others through it.
   service (the course template has an `mcp-service/` slot), and a VLM second look at flagged or
   uncertain cells that assists the reviewer and never makes the final call. Ruled out: RAG, an
   agent running the pipeline, LLM-written summaries.
+- **Routing, the working idea:** each submitted page goes to the system the frontier benchmark
+  finds best for its kind of page (some mix of accuracy, cost and speed, chosen once the results
+  are in), free by default with paid models opt-in. Revisited when the results land.
 
 ## Milestones
 
@@ -46,9 +49,10 @@ MS2:
   the Dockerfile and the k8s probes already expect.
 - Add `pdf-strikethrough-detect` to `pyproject.toml`.
 - Baseline B0: the released package, zero-shot, on logbook cells; the first experiment log.
-- Frontier benchmark stage B1, which costs nothing in API calls: the synthetic page generator, the
-  corpus sampler, the scorer, the harness, then the first pre-registration tag
-  (`benchmarks/frontier/PLAN.md`).
+- Frontier benchmark stage B1 (no API cost beyond a few cents of smoke tests): built and checked,
+  bar the smoke tests and a handwritten set (BRESSAY); then the first pre-registration tag
+  (`benchmarks/frontier/PLAN.md`). What is left before the first paid stage:
+  [Before kickoff](benchmarks/frontier/README.md#before-kickoff).
 
 MS3:
 - A documented, tested API: detection, review decisions, export.
@@ -81,7 +85,9 @@ Unclaimed work, as raw material. Each item gives its first milestone and what it
 - **Logbook ingest:** pages for one collection plus the matching Old Weather transcriptions, into
   GCS under DVC. MS2. See [Data access](#data-access) for which collection.
 - **Bill label factory:** GovInfo bill XML marks deleted text, and aligned to the rendered PDF that
-  gives exactly labeled printed strikes. MS2. The benchmark uses the same bills.
+  gives exactly labeled printed strikes. MS2. The benchmark already downloads and aligns them
+  (`python -m bench fetch bills` and `g2 build` in `benchmarks/frontier/`); only Senate reported
+  versions print their struck text.
 - **HWG ingest:** the handwritten strike-out dataset (Zenodo 21560739, CC-BY 4.0), shimmed to the
   package's crop convention. Its IAM and `SOW` parts ship labels only. MS2.
 - **Cell mapping (O5):** dry-bulb (and wet-bulb) cells per page, with printed ruling lines told
@@ -90,7 +96,9 @@ Unclaimed work, as raw material. Each item gives its first milestone and what it
 - **Labeling:** Label Studio over a few hundred hand-verified pages. Label flagged pages plus a
   random sample, so recall stays unbiased. Look-alike marks get their own categories
   (show-through, overwritten digits, archivist marks). Double-label a slice for agreement. Starts
-  at MS2 and runs throughout.
+  at MS2 and runs throughout. About 50 pages, held out of all training, become the frontier
+  benchmark's logbook set: chosen by a person rather than by the package's flags, with a quota of
+  pages holding struck cells, and labelled with no model's output in view.
 
 **Modeling**
 - **Baselines:** B0 is in the backend track. Still open: handwriting recognition with no deletion

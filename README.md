@@ -38,7 +38,7 @@ Kubernetes, secrets go in the `climate-data-rescue-secrets` Secret and other set
 
 ```
 ac215-climate-data-rescue/
-  benchmarks/frontier/    # Frontier-model benchmark plan
+  benchmarks/frontier/    # Frontier-model benchmark
   k8s/                    # Kubernetes manifests (AWS EKS draft, moving to GKE)
   milestone-guidelines/   # AC215 course milestone requirements
   tests/                  # Test suite
@@ -56,6 +56,9 @@ uv pip sync --python benchmarks/frontier/.venv benchmarks/frontier/requirements.
 
 [`PLAN.md`](benchmarks/frontier/PLAN.md) gives the design and
 [`PREREG.md`](benchmarks/frontier/PREREG.md) the pre-registered rules. API keys come from `.env`.
+Its code is the `bench` package, run from `benchmarks/frontier/` as `python -m bench <command>`;
+its [`README.md`](benchmarks/frontier/README.md) lists the commands and where the test material
+stands.
 
 ## Deployment
 
