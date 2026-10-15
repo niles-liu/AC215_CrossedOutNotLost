@@ -1,7 +1,7 @@
 # Chosen on dev at stage B2 and fixed in prereg-2 (PREREG.md, Prompts): per provider, R-best,
 # the runner-up rung, and the image condition (C2 or C2-tiled) at R-best. `python -m bench report
 # rbest` applies the rule to the ladder's scores: R-best first, then, once ladder-tiled has run
-# R-best on C2-tiled, the image condition.
+# R-best on C2-tiled, the image condition. A runner-up of "none" means no second rung qualified.
 
 [anthropic]
 rbest = "TBD (B2)"

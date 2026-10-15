@@ -54,17 +54,24 @@ def test_inputs_from_another_source_or_page_are_refused(manifest):
 
 
 def test_once_frozen_a_test_page_must_be_what_prereg_1_tags(manifest):
-    _, sources = manifest
+    rows, sources = manifest
     g1 = {**PAGE, "set": "G1", "split": "test", "doc": "doc"}
     g0 = {**g1, "set": "G0", "pdf": "data/gt/G0/test.pdf"}
-    g2 = {**g1, "set": "G2", "pdf": "data/bills/b.pdf", "doc": "b"}
-    sources |= {g0["pdf"]: "src-1", g2["pdf"]: "src-1"}
-    pages = [g1, g0, g2, {**PAGE, "set": "G1"}]  # the dev page is never checked
+    g2 = {**g1, "set": "G2", "pdf": "data/bills/b.pdf", "doc": "b", "xml_sha256": "xml-1"}
+    g5 = {**g1, "page_id": "G5.p.p3", "set": "G5", "pdf": "data/bressay/pages/p.png",
+          "transcription_sha256": "t-1"}  # fmt: skip
+    rows[g5["page_id"]] = dict(ROW)
+    sources |= {g0["pdf"]: "src-1", g2["pdf"]: "src-1", g5["pdf"]: "src-1"}
+    pages = [g1, g0, g2, g5, {**PAGE, "set": "G1"}]  # the dev page is never checked
     render.require_current(pages)  # nothing frozen yet
     frozen = {"g0_test": {g0["pdf"]: "src-1"}, "g1_test_pages": [g1["page_id"]],
-              "g2_bills": {"b": "src-1"}, "g2_pages": [g2["page_id"]]}  # fmt: skip
-    for change in ({}, {"g1_test_pages": []}, {"g0_test": {g0["pdf"]: "src-0"}},
-                   {"g2_bills": {"b": "src-0"}}, {"g2_pages": []}):  # fmt: skip
+              "g1_documents": {"doc": "src-1"}, "g2_bills": {"b": ["src-1", "xml-1"]},
+              "g2_pages": [g2["page_id"]],
+              "g5_pages": {g5["page_id"]: ["src-1", "t-1"]}}  # fmt: skip
+    for change in ({}, {"g1_test_pages": []}, {"g1_documents": {"doc": "src-0"}},
+                   {"g0_test": {g0["pdf"]: "src-0"}}, {"g2_bills": {"b": ["src-0", "xml-1"]}},
+                   {"g2_bills": {"b": ["src-1", "xml-0"]}}, {"g2_pages": []},
+                   {"g5_pages": {g5["page_id"]: ["src-1", "t-0"]}}):  # fmt: skip
         render.PREREG1.write_text(json.dumps(frozen | change), encoding="utf-8")
         if not change:
             render.require_current(pages)
@@ -73,16 +80,21 @@ def test_once_frozen_a_test_page_must_be_what_prereg_1_tags(manifest):
             render.require_current(pages)
 
 
-def test_a_cached_output_stands_only_while_its_input_is_current(manifest, tmp_path, monkeypatch):
+def test_a_cached_output_stands_only_while_its_input_and_environment_are_current(
+    manifest, tmp_path, monkeypatch
+):
     rows, _ = manifest
     cache = tmp_path / "responses.jsonl"
     monkeypatch.setattr(arms, "CACHE", cache)
+    env = {"requirements_sha256": arms.requirements_sha256()}
     lines = [
-        {"arm": "P-native", "page_id": PAGE["page_id"], "input_sha256": "c1-0", "n": 1},
-        {"arm": "P-native", "page_id": PAGE["page_id"], "input_sha256": "c1-1", "n": 2},
-        {"arm": "B-naive", "page_id": PAGE["page_id"], "input_sha256": "src-1", "n": 3},
-        {"arm": "P-scan", "page_id": PAGE["page_id"], "n": 4},  # from before inputs were hashed
-    ]
+        {"arm": "P-native", "page_id": PAGE["page_id"], "input_sha256": "c1-0", "n": 1, **env},
+        {"arm": "P-native", "page_id": PAGE["page_id"], "input_sha256": "c1-1", "n": 2, **env},
+        {"arm": "B-naive", "page_id": PAGE["page_id"], "input_sha256": "src-1", "n": 3, **env},
+        {"arm": "P-scan", "page_id": PAGE["page_id"], "n": 4, **env},  # inputs not yet hashed
+        {"arm": "B-pm4llm", "page_id": PAGE["page_id"], "input_sha256": "src-1", "n": 5,
+         "requirements_sha256": "another lock"},
+    ]  # fmt: skip
     cache.write_text("".join(json.dumps(r) + "\n" for r in lines), encoding="utf-8")
     got = {k: r["n"] for k, r in arms.cached().items()}
     assert got == {("P-native", PAGE["page_id"]): 2, ("B-naive", PAGE["page_id"]): 3}
@@ -106,6 +118,19 @@ def test_the_arms_run_one_at_a_time_package_first_each_after_a_warm_up(manifest,
     assert order == [a for a in arms.ORDER for _ in range(3)]  # warm-up, then both pages
     assert [p for _, p in calls] == [3, 3, 4] * 4
     assert arms.run(pages) == 0 and len(calls) == 12  # cached: nothing runs, not even a warm-up
+
+
+def test_two_runs_never_overlap(tmp_path, monkeypatch):
+    monkeypatch.setattr(arms, "CACHE", tmp_path / "responses.jsonl")
+    (tmp_path / ".lock").write_text("1234")  # a run still going
+    with pytest.raises(RuntimeError, match="another run holds"):
+        arms.run([PAGE])
+
+
+def test_the_clean_text_check_stops_a_run_on_a_mismatch():
+    arms._check_clean([("kept", []), ("gone", [[0, 4]])], "kept", "P")
+    with pytest.raises(RuntimeError, match="differ from clean_text"):
+        arms._check_clean([("kept", []), ("gone", [[0, 2]])], "kept", "P")
 
 
 def test_the_baselines_time_their_own_calls(tmp_path, monkeypatch):

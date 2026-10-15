@@ -23,7 +23,9 @@ def arms(monkeypatch):
         "b": {"rbest": "R2", "image": "C2"},
         "xai": {"rbest": "R3", "image": "C2"},
     }
-    monkeypatch.setattr(plans, "config", {"models": models, "choices": choices}.__getitem__)
+    budget = {"drop_order": ["test:R1 paraphrases", "fable", "qa"], "dropped": []}
+    config = {"models": models, "choices": choices, "budget": budget}
+    monkeypatch.setattr(plans, "config", config.__getitem__)
     monkeypatch.setattr(plans, "test_pages", lambda: [{"page_id": TEST, "set": "G0"}])
     monkeypatch.setattr(plans, "g5_pages", lambda: [{"page_id": SCAN, "set": "G5"}])
     monkeypatch.setattr(plans, "dev_pages", lambda: {"ladder": [DEV]})
@@ -60,6 +62,21 @@ def test_g5_runs_r0_and_r_best_on_c2_and_r_best_tiled_where_chosen(arms):
         "small-a:R0:C2", "small-a:R4:C2", "small-a:R4:C2-tiled",
         "flag-b:R0:C2", "flag-b:R2:C2", "grok:R0:C2", "grok:R3:C2",
     }  # fmt: skip
+
+
+def test_cells_dropped_for_the_cap_leave_the_plan_in_drop_orders_order(arms):
+    budget = plans.config("budget")
+    budget["dropped"] = ["test:R1 paraphrases", "fable"]
+    assert not any(":p" in a for a in arms("test")) and arms("fable") == set()
+    budget["dropped"] = ["fable"]  # skips the first item
+    with pytest.raises(ValueError, match="must start drop_order"):
+        arms("test")
+
+
+def test_freeze_names_every_value_still_tbd():
+    frozen = {"models": {"m": {"expect": "TBD (B1)", "id": "m-1"}}, "budget": {"cap_usd": "TBD"},
+              "dev_pages": {"pilot": ["a", "TBD"]}}  # fmt: skip
+    assert list(plans._tbd(frozen)) == ["models.m.expect", "budget.cap_usd", "dev_pages.pilot[1]"]
 
 
 def test_xais_pdf_route_runs_at_r0_only(arms):

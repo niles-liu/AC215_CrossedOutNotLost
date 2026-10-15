@@ -6,7 +6,7 @@ import math
 import pytest
 
 from bench import harness, plans, report
-from bench.providers import Part, fake
+from bench.providers import Part, PartialBatch, Reply, fake
 
 PAGE = "G0.dev-000.p0"
 
@@ -99,6 +99,68 @@ def test_errors_in_a_row_stop_only_the_failing_model(run, monkeypatch):
     assert all(not harness.is_final(a) for a in responses().values())
 
 
+def test_a_failing_model_leaves_the_others_sending(run, monkeypatch):
+    cells = [plans.Cell(m, f"R{i}", "C2") for m in ("fake", "good") for i in range(3)]
+    run(cells=cells, fail_times=99, fail_error="APIConnectionError: down")
+    harness.config("models")["good"] = {"provider": "fake", "id": "good-1", "expect": "good-1",
+                                        "role": "ladder", "batch": False}  # fmt: skip
+    monkeypatch.setattr(harness, "TRIP", 2)
+    with pytest.raises(harness.ProviderDown, match="fake"):
+        harness.submit("pilot", workers=1)
+    done = [a[-1]["status"] for a in responses().values() if a[-1]["model"] == "good"]
+    assert done == ["ok"] * 3
+
+
+@pytest.mark.parametrize("error", [
+    "BadRequestError: Error code: 400 - {'error': {'type': 'invalid_request_error', 'message': "
+    "'You have reached your specified API usage limits. You will regain access on 2026-11-01'}}",
+    "RateLimitError: Error code: 429 - {'error': {'code': 'insufficient_quota'}}",
+    "ClientError: 429 RESOURCE_EXHAUSTED. {'error': {'status': 'RESOURCE_EXHAUSTED'}}",
+    "PermissionDeniedError: Error code: 403 - your team has no credits left",
+    "AuthenticationError: Error code: 401 - invalid api key",
+])  # fmt: skip
+def test_provider_limits_and_keys_leave_a_request_pending(error):
+    assert harness.TRANSIENT.search(error)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        "APIConnectionError: Connection error.",
+        "BadRequestError: Error code: 400 - the image is too large",
+    ],
+)
+def test_other_errors_count_as_attempts(error):
+    assert not harness.TRANSIENT.search(error)
+
+
+def test_a_blocked_prompt_reporting_no_usage_costs_nothing(run):
+    model, meta = run(), {"custom_id": "c", "model": "fake", "rung": "R0"}
+    assert harness.record("pilot", model, Reply("c", "refusal"), meta, 1)["cost_usd"] == 0.0
+    assert harness.record("pilot", model, Reply("c", "request_error"), meta, 1)["cost_usd"] is None
+
+
+def test_a_batch_failing_part_way_is_collected_not_sent_again(run):
+    run(cells=[plans.Cell("fake", f"R{i}", "C2") for i in range(3)], batch=True,
+        fail_batch_after=1)  # fmt: skip
+    with pytest.raises(PartialBatch):
+        harness.submit("pilot")
+    (batch,) = harness.open_batches("pilot")
+    assert len(batch["custom_ids"]) == 1
+    run(fail_batch_after=99)
+    assert harness.submit("pilot") == 2  # the two the first batch never took
+    assert harness.collect("pilot") == 2 and len(fake.CALLS) == 3
+
+
+def test_the_status_reported_is_what_the_scorer_reads_now(run):
+    run(fake_text="** --- **")  # markup alone: recorded as an answer, read as nothing
+    harness.submit("pilot")
+    (atts,) = responses().values()
+    assert atts[-1]["status"] == "ok"
+    (row,) = harness.score("pilot", partial=True)
+    assert row["status"] == "parse_error" and row["failed"]
+
+
 def test_a_model_id_mismatch_stops_the_stage_until_resolved(run):
     run(reported_model="fake-2")
     with pytest.raises(harness.ModelMismatch):
@@ -109,9 +171,11 @@ def test_a_model_id_mismatch_stops_the_stage_until_resolved(run):
         with pytest.raises(harness.ModelMismatch):
             again()
     assert len(fake.CALLS) == 1
-    run(expect="fake-2")  # re-pinned to what was served: cleared, and the request goes again
-    assert harness.submit("pilot") == 1
+    run(expect="fake-2")  # re-pinned to what was served: the billed answer counts, unsent again
+    assert harness.submit("pilot") == 0 and len(fake.CALLS) == 1
     assert responses()[atts[0]["custom_id"]][-1]["status"] == "ok"
+    (row,) = harness.score("pilot", partial=True)
+    assert row["status"] == "ok" and not row["failed"]
 
 
 def test_a_refusal_naming_no_model_is_not_a_mismatch(run):
@@ -133,6 +197,16 @@ def test_a_json_answer_that_fails_to_parse_is_final(run):
     harness.submit("pilot")
     (atts,) = responses().values()
     assert atts[-1]["status"] == "parse_error" and len(fake.CALLS) == 1
+    (row,) = harness.score("pilot", partial=True)
+    assert row["failed"] and row["live_absent"] == 1  # worst case
+
+
+@pytest.mark.parametrize("status", ["length", "refusal"])
+def test_an_output_limit_stop_or_a_refusal_scores_worst_case(run, status):
+    run(status=status)
+    harness.submit("pilot")
+    (row,) = harness.score("pilot", partial=True)
+    assert row["failed"] and row["status"] == status and row["live_absent"] == 1
 
 
 def test_an_empty_answer_is_a_final_failure(run):
@@ -232,6 +306,30 @@ def test_dry_run_refuses_an_unpriced_model(run, monkeypatch):
     harness.submit("smoke")
     monkeypatch.setattr(harness, "price", lambda model: None)
     with pytest.raises(ValueError, match="can't price"):
+        harness.dry_run(["pilot"])
+
+
+def test_dry_run_charges_searches_to_pdf_requests_alone(run, monkeypatch):
+    run(cells=[plans.Cell("fake", "R0", "C1"), plans.Cell("fake", "R0", "C2")])
+    harness.config("prices")["fake"]["per_search"] = 0.005
+    monkeypatch.setattr(harness, "searches", lambda usage: 4)  # as xAI's PDF route reports
+
+    def prompt(model, item):
+        part = Part("pdf", path="p.pdf", sha256="x") if item.cell.input == "C1" else Part("text")
+        return None, (part,)
+
+    monkeypatch.setattr(harness, "_prompt", prompt)
+    harness.submit("smoke")
+    seen = [harness.tokens(a[0]["usage"]) for a in responses("smoke").values()]
+    tokens_usd = sum((i * 2.0 + o * 10.0) / 1e6 for i, o in seen)
+    assert harness.dry_run(["pilot"]) == pytest.approx(tokens_usd + 4 * 0.005)  # C1's searches
+
+
+def test_dry_run_counts_what_is_spent_against_the_cap(run):
+    run()
+    harness.submit("smoke")
+    harness.config("budget")["cap_usd"] = harness.spent()  # nothing more fits
+    with pytest.raises(ValueError, match="passes the"):
         harness.dry_run(["pilot"])
 
 

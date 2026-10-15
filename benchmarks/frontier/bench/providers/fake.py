@@ -9,6 +9,7 @@ Behaviour comes from the model's table in the config (`provider = "fake"`):
 - `reported_model`: the model ID to report in place of `expect`, to trip the model-ID check.
 - `counts_tokens`: answer `count_tokens()` as Anthropic does, rather than with None.
 - `batch = false`: `submit_batch()` raises NotImplementedError, as for Grok 4.7.
+- `fail_batch_after`: a batch takes this many requests, then fails (PartialBatch).
 - A request's `service_tier` comes back in `extra`, as Azure reports the tier that served it.
 
 `CALLS` lists the custom ID of every request any `Fake` has sent, batched or not, so a test can
@@ -18,9 +19,8 @@ collect what another submitted; `reset()` clears both. Each instance also keeps 
 """
 
 import uuid
-from datetime import UTC, datetime
 
-from bench.providers import Reply, Request
+from bench.providers import PartialBatch, Reply, Request, now
 
 CALLS: list[str] = []
 BATCHES: dict[str, list[Reply]] = {}
@@ -29,10 +29,6 @@ BATCHES: dict[str, list[Reply]] = {}
 def reset() -> None:
     CALLS.clear()
     BATCHES.clear()
-
-
-def _now() -> str:
-    return datetime.now(UTC).isoformat()
 
 
 def _input_tokens(req: Request) -> int:
@@ -61,10 +57,10 @@ class Fake:
         config = req.model_config
         CALLS.append(req.custom_id)
         self.calls.append(req.custom_id)
-        now = _now()
+        at = now()
         if CALLS.count(req.custom_id) <= config.get("fail_times", 0):
             error = {"error": config.get("fail_error", "FakeError: told to fail")}
-            return Reply(req.custom_id, "request_error", extra=error, started=now, finished=now)
+            return Reply(req.custom_id, "request_error", extra=error, started=at, finished=at)
         text = config.get("fake_text", f"Transcription of {req.custom_id}.")
         return Reply(
             req.custom_id,
@@ -73,8 +69,8 @@ class Fake:
             usage={"input_tokens": _input_tokens(req), "output_tokens": len(text.split())},
             reported_model=config.get("reported_model", config["expect"]),
             extra={"finish_reason": "stop", "service_tier": req.service_tier},
-            started=now,
-            finished=now,
+            started=at,
+            finished=at,
         )
 
     def send(self, req: Request) -> Reply:
@@ -86,7 +82,11 @@ class Fake:
         if not reqs[0].model_config.get("batch", True):
             raise NotImplementedError(f"{reqs[0].model} has no batch API")
         batch_id = f"fake-batch-{uuid.uuid4().hex[:8]}"
-        BATCHES[batch_id] = [self._reply(r) for r in reqs]
+        n = reqs[0].model_config.get("fail_batch_after", len(reqs))
+        BATCHES[batch_id] = [self._reply(r) for r in reqs[:n]]
+        if n < len(reqs):
+            error = RuntimeError("FakeError: the batch failed")
+            raise PartialBatch(batch_id, [r.custom_id for r in reqs[:n]]) from error
         return batch_id
 
     def batch_done(self, batch_id: str) -> bool:

@@ -16,8 +16,10 @@ already has a final answer: `ok`, a refusal, an output-limit stop, an answer tha
 Two things are not attempts and leave a request pending: a `transient` error (rate limit,
 authentication, quota or spend limit), and a request in a batch not yet collected. Five request
 errors in a row stop sending to a model. A response reporting a model other than the pinned one
-is recorded as `model_mismatch`, and the stage then refuses to submit, collect or score until that
-is resolved. `submit` and `collect` hold a lock on the stage.
+is recorded as `model_mismatch`, and the stage then refuses to submit, collect or score until
+`expect` is re-pinned to the model that served (its answers then count, unsent again). `submit`
+and `collect` hold a lock on the stage. The latency sample turns the SDKs' own retries off, so
+each timed call is one attempt.
 """
 
 import functools
@@ -28,21 +30,20 @@ import threading
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict
-from datetime import UTC, datetime
 
 from bench import arms, plans, prompts, providers, render
 from bench.common import (
     GT, ROOT, RUNS, SETS, append_jsonl, config, harness_commit, load_pages, lock, read_jsonl,
     sha256_bytes, tags_in_force, write_jsonl,
 )  # fmt: skip
-from bench.providers import OUTPUT_LIMIT, Reply, Request
+from bench.providers import OUTPUT_LIMIT, Reply, Request, now
 from bench.score import ParseError, normalize, parse, score_page, tokens_from_words
 
 MAX_ATTEMPTS = 4
 FINAL = {"ok", "refusal", "length", "parse_error"}
 TRANSIENT = re.compile(
     r"RateLimit|rate_limit|Authentication|PermissionDenied|InsufficientQuota|\b(?:401|402|403|429)\b"
-    r"|quota|billing|credit balance|spend(?:ing)? limit",
+    r"|quota|billing|credit balance|spend(?:ing)? limit|usage limit",
     re.I,
 )
 TRIP = 5  # request errors in a row that stop sending to a model
@@ -57,10 +58,6 @@ class ModelMismatch(RuntimeError):
 
 class ProviderDown(RuntimeError):
     """Request errors in a row: the provider is failing, so its requests are left pending."""
-
-
-def _now() -> str:
-    return datetime.now(UTC).isoformat()
 
 
 # ------------------------------------------------------------------------------------ requests
@@ -114,8 +111,10 @@ def build(stage: str, write: bool = False) -> tuple[list[Request], dict[str, dic
             raise ValueError(
                 f"{stage}: two items build the same request ({cell.arm}, {item.page_id})"
             )
+        # the latency sample times one call each: no SDK retry, and no back-off, inside it
+        retries = 0 if stage == "latency" else 2
         reqs.append(Request(cid, cell.model, model, system, parts, effort=cell.effort,
-                            service_tier=sets.get("service_tier")))  # fmt: skip
+                            service_tier=sets.get("service_tier"), retries=retries))  # fmt: skip
         meta[cid] = {
             "custom_id": cid, "arm": cell.arm, "page_id": item.page_id, "qa_id": item.qa_id,
             **asdict(cell), "mode": how, "settings": sets,
@@ -129,8 +128,14 @@ def build(stage: str, write: bool = False) -> tuple[list[Request], dict[str, dic
 
 
 def attempts(stage: str) -> dict[str, list[dict]]:
+    """Every attempt, per request. An answer recorded as another model's counts as what it was
+    once `expect` is re-pinned to the model that served it: it is billed, and not sent again."""
+    models = config("models")
     out: dict[str, list[dict]] = {}
     for row in read_jsonl(RUNS / stage / "responses.jsonl"):
+        if row["status"] == "model_mismatch" and row.get("answer_status"):
+            if row["reported_model"] == _expected(models.get(row["model"], {"expect": "TBD"})):
+                row = row | {"status": row["answer_status"]}
         out.setdefault(row["custom_id"], []).append(row)
     return out
 
@@ -151,10 +156,14 @@ def open_batches(stage: str) -> list[dict]:
     return [r for r in rows if "collected" not in r and r["batch_id"] not in closed]
 
 
+def in_flight(stage: str) -> set[str]:
+    """The requests in a batch not yet collected."""
+    return {cid for b in open_batches(stage) for cid in b["custom_ids"]}
+
+
 def pending(stage: str, reqs: list[Request]) -> list[Request]:
-    atts = attempts(stage)
-    in_flight = {cid for b in open_batches(stage) for cid in b["custom_ids"]}
-    return [r for r in reqs if not is_final(atts.get(r.custom_id)) and r.custom_id not in in_flight]
+    atts, flying = attempts(stage), in_flight(stage)
+    return [r for r in reqs if not is_final(atts.get(r.custom_id)) and r.custom_id not in flying]
 
 
 def mismatched(stage: str) -> dict[str, list[str]]:
@@ -218,16 +227,19 @@ def record(stage: str, model: dict, reply: Reply, meta: dict, attempt: int, batc
             status = "parse_error"
     expect = _expected(model)
     answered = status in ("ok", "length", "parse_error") or reply.reported_model is not None
+    answer = None  # what a mismatched response was, kept for a re-pin to the model that served
     if answered and status not in ("request_error", "transient") and expect is not None:
         if reply.reported_model != expect:  # a refusal naming no model is not a mismatch
-            status = "model_mismatch"
+            answer, status = status, "model_mismatch"
     usd = cost(meta["model"], reply.usage, _discount(reply, batch_id))
+    if usd is None and status == "refusal" and not reply.usage and price(meta["model"]):
+        usd = 0.0  # a prompt a content filter blocked: no tokens reported, none billed
     row = {
         "run_id": stage, **meta, "pinned_model": model["id"], "expected_model": expect,
         "reported_model": reply.reported_model, "started": reply.started,
         "finished": reply.finished, "latency_s": reply.latency_s, "batch_id": batch_id,
-        "attempt": attempt, "status": status, "text": reply.text, "usage": reply.usage,
-        "extra": reply.extra, "cost_usd": usd, **_run_meta(),
+        "attempt": attempt, "status": status, "answer_status": answer, "text": reply.text,
+        "usage": reply.usage, "extra": reply.extra, "cost_usd": usd, **_run_meta(),
     }  # fmt: skip
     with _LOCK:
         append_jsonl(RUNS / stage / "responses.jsonl", row)
@@ -313,13 +325,18 @@ def submit(stage: str, models: list[str] | None = None, workers: int = 8) -> int
             provider = providers.get(mine[0].model_config)
             if meta[mine[0].custom_id]["mode"] == "batch":
                 for chunk in _chunks(mine):
-                    batch_id = provider.submit_batch(chunk)
-                    ids = [r.custom_id for r in chunk]
+                    try:
+                        batch_id, ids, error = provider.submit_batch(chunk), None, None
+                    except providers.PartialBatch as e:  # recorded, so never sent again
+                        batch_id, ids, error = e.batch_id, e.custom_ids, e
+                    ids = [r.custom_id for r in chunk] if ids is None else ids
                     append_jsonl(RUNS / stage / "batches.jsonl", {
                         "batch_id": batch_id, "model": model, "custom_ids": ids,
-                        "meta": {c: meta[c] for c in ids}, "submitted": _now(),
+                        "meta": {c: meta[c] for c in ids}, "submitted": now(),
                     })  # fmt: skip
-                    print(f"{model}: batch {batch_id} with {len(chunk)} requests")
+                    print(f"{model}: batch {batch_id} with {len(ids)} requests")
+                    if error:
+                        raise error
                 continue
             stop, trip = threading.Event(), {"n": 0}
             with ThreadPoolExecutor(workers) as pool:
@@ -370,7 +387,7 @@ def collect(stage: str) -> int:
                 record(stage, model, reply, batch["meta"][reply.custom_id], n, batch["batch_id"])
                 seen.add(reply.custom_id)  # a reply the provider repeats is recorded once
             append_jsonl(
-                RUNS / stage / "batches.jsonl", {"batch_id": batch["batch_id"], "collected": _now()}
+                RUNS / stage / "batches.jsonl", {"batch_id": batch["batch_id"], "collected": now()}
             )
             done += 1
     _refuse_mismatches(stage)
@@ -379,14 +396,13 @@ def collect(stage: str) -> int:
 
 def status(stage: str) -> dict[str, dict[str, int]]:
     reqs, _ = build(stage)
-    atts = attempts(stage)
-    in_flight = {cid for b in open_batches(stage) for cid in b["custom_ids"]}
+    atts, flying = attempts(stage), in_flight(stage)
     out: dict[str, dict[str, int]] = {}
     for r in reqs:
         a = atts.get(r.custom_id)
         if is_final(a):
             state = counted(a)[-1]["status"]
-        elif r.custom_id in in_flight:
+        elif r.custom_id in flying:
             state = "in batch"
         elif a and a[-1]["status"] == "model_mismatch":
             state = "model_mismatch"
@@ -430,26 +446,39 @@ def price(model: str) -> dict | None:
     return config("prices").get(model)
 
 
+def _usd(p: dict, inp: float, out: float, discount: str | None, n_searches: float) -> float:
+    """USD at price table `p`: tokens at the `batch` or `flex` multiplier where one applies,
+    xAI's document searches at their own price."""
+    rate = p.get(discount, 1.0) if discount else 1.0
+    tokens_usd = (inp * p["input"] + out * p["output"]) / 1e6 * rate
+    return tokens_usd + p.get("per_search", 0.0) * n_searches
+
+
 def cost(model: str, usage: dict, discount: str | None = None) -> float | None:
     """USD for one answer; `discount` is `batch` or `flex`, its multiplier in prices.toml."""
     p = price(model)
     if p is None or not usage:
         return None
-    inp, out = tokens(usage)
-    usd = (inp * p["input"] + out * p["output"]) / 1e6 * (p.get(discount, 1.0) if discount else 1.0)
-    return usd + p.get("per_search", 0.0) * searches(usage)
+    return _usd(p, *tokens(usage), discount, searches(usage))
 
 
 BILLED = {"ok", "refusal", "length", "parse_error", "model_mismatch"}
 
 
-def _observed() -> tuple[dict, dict]:
-    """Input tokens by route and image size (few-shot requests apart), and output tokens and
-    searches by model and rung and by model, from every billed answer so far (the smoke test,
-    then dev). Output-limit stops count: they are the costliest answers."""
+def spent() -> float:
+    """USD recorded so far, over every stage."""
+    return sum(r["cost_usd"] or 0.0 for path in RUNS.glob("*/responses.jsonl")
+               for r in read_jsonl(path) if "custom_id" in r)  # fmt: skip
+
+
+def _observed() -> tuple[dict, dict, dict]:
+    """From every billed answer so far (the smoke test, then dev): input tokens by route and
+    image size (few-shot requests apart), output tokens by model and rung and by model, and xAI's
+    searches by model and input. Output-limit stops count: they are the costliest answers."""
     sizes = render.manifest()
     inp: dict[tuple, list[int]] = {}
-    out: dict[tuple, list[tuple[int, int]]] = {}
+    out: dict[tuple, list[int]] = {}
+    found: dict[tuple, list[int]] = {}
     for path in RUNS.glob("*/responses.jsonl"):
         for row in read_jsonl(path):
             if "custom_id" not in row or row["status"] not in BILLED or not row.get("usage"):
@@ -460,8 +489,9 @@ def _observed() -> tuple[dict, dict]:
             for key in ((row["model"], row["input"], px, few), (row["model"], row["input"], few)):
                 inp.setdefault(key, []).append(i)
             for key in ((row["model"], row["rung"]), (row["model"],)):
-                out.setdefault(key, []).append((o, searches(row["usage"])))
-    return inp, out
+                out.setdefault(key, []).append(o)
+            found.setdefault((row["model"], row["input"]), []).append(searches(row["usage"]))
+    return inp, out, found
 
 
 def _p95(xs: list[float]) -> float:
@@ -469,17 +499,19 @@ def _p95(xs: list[float]) -> float:
 
 
 def dry_run(stages: list[str], smoke: bool = False) -> float:
-    """Price every pending request before anything is spent (PREREG, Operations): input tokens
-    from Anthropic's token counting, else the median seen for the same route and image size;
-    output and thinking at the 95th percentile seen per model and rung (per model with `smoke`,
-    the smoke test having run R0 only), doubled with `smoke`. A request it can't price is an
-    error: the total would be too low."""
-    inp_seen, out_seen = _observed()
+    """Price every request of the stages without a final answer, pending or in a batch, before
+    more is spent (PREREG, Operations): input tokens from Anthropic's token counting, else the
+    median seen for the same route and image size; output and thinking at the 95th percentile
+    seen per model and rung (per model with `smoke`, the smoke test having run few rungs),
+    doubled with `smoke`; a PDF's searches at the 95th percentile seen on its input. A request it
+    can't price is an error, as the total would be too low, and so is a total that passes the
+    cap with what is already spent."""
+    inp_seen, out_seen, searches_seen = _observed()
     sizes = render.manifest()
     total, by, missing = 0.0, {}, set()
     for stage in stages:
-        reqs, meta = build(stage)
-        for req in pending(stage, reqs):
+        (reqs, meta), atts = build(stage), attempts(stage)
+        for req in (r for r in reqs if not is_final(atts.get(r.custom_id))):
             m, p = meta[req.custom_id], price(req.model)
             px = tuple(sizes.get(m["page_id"], {}).get("c2_px", ()))
             try:
@@ -494,25 +526,28 @@ def dry_run(stages: list[str], smoke: bool = False) -> float:
                 if smoke
                 else out_seen.get((req.model, m["rung"]), out_seen.get((req.model,)))
             )
-            if p is None or not ins or not outs:
+            pdf = any(part.kind == "pdf" for part in req.parts) and p and p.get("per_search")
+            found = searches_seen.get((req.model, m["input"])) if pdf else [0]
+            if p is None or not ins or not outs or not found:
                 missing.add(f"{req.model}:{m['rung']}:{m['input']}" + ("" if p else " (no price)"))
                 continue
-            o = _p95([x for x, _ in outs]) * (2 if smoke else 1)
-            usd = (statistics.median(ins) * p["input"] + o * p["output"]) / 1e6
-            usd *= p.get(m["mode"], 1.0) if m["mode"] in ("batch", "flex") else 1.0
-            usd += p.get("per_search", 0.0) * _p95([s for _, s in outs])
+            discount = m["mode"] if m["mode"] in ("batch", "flex") else None
+            o = _p95(outs) * (2 if smoke else 1)
+            usd = _usd(p, statistics.median(ins), o, discount, _p95(found))
             total += usd
             by[(stage, req.model)] = by.get((stage, req.model), 0.0) + usd
     for (stage, model), usd in sorted(by.items()):
         print(f"  {stage:<16} {model:<18} ${usd:>9.2f}")
-    print(f"total ${total:.2f}")
+    so_far = spent()
+    print(f"total ${total:.2f}, with ${so_far:.2f} already spent")
     if missing:
         raise ValueError(
             f"can't price (no price, or no usage seen yet): {', '.join(sorted(missing))}"
         )
     cap = config("budget")["cap_usd"]
-    if isinstance(cap, (int, float)) and total > cap:
-        print(f"over the ${cap:.2f} cap: apply the drop order in config/budget.toml")
+    if isinstance(cap, (int, float)) and so_far + total > cap:
+        raise ValueError(f"${so_far + total:.2f} in all passes the ${cap:.2f} cap: add "
+                         "drop_order's next item to `dropped` in config/budget.toml")  # fmt: skip
     return total
 
 
@@ -521,7 +556,8 @@ def dry_run(stages: list[str], smoke: bool = False) -> float:
 
 def outputs(stage: str) -> list[dict]:
     """Every final answer of the stage as tokens (None for a failed page), parsed now with the
-    scorer as it stands, then the free arms on the stage's pages."""
+    scorer as it stands, and its status as that parse reads it (an answer the scorer now reads
+    is `ok`, one it can't is a `parse_error`); then the free arms on the stage's pages."""
     _refuse_mismatches(stage)
     _, meta = build(stage)
     atts = attempts(stage)
@@ -530,16 +566,18 @@ def outputs(stage: str) -> list[dict]:
         if not is_final(a := atts.get(cid)):
             continue
         last = counted(a)[-1]
-        tokens_ = None
-        if last["status"] in ("ok", "parse_error") and not m["rung"].startswith("QA-"):
+        tokens_, status = None, last["status"]
+        if status in ("ok", "parse_error") and not m["rung"].startswith("QA-"):
             json_answer = m["rung"] in prompts.RUNGS and prompts.json_answer(m["rung"])
             try:
                 tokens_ = parse(last["text"], json_answer=json_answer)
             except ParseError:
                 tokens_ = None
+            usable = tokens_ is not None and any(normalize(t.text)[0] for t in tokens_)
+            status = "ok" if usable else "parse_error"
         out.append({
             "arm": m["arm"], "page_id": m["page_id"], "model": m["model"], "rung": m["rung"],
-            "input": m["input"], "qa_id": m["qa_id"], "status": last["status"],
+            "input": m["input"], "qa_id": m["qa_id"], "status": status,
             "attempts": len(counted(a)), "cost_usd": sum(x["cost_usd"] or 0 for x in a),
             "priced": all(x["cost_usd"] is not None for x in a if x["status"] in BILLED),
             # a model's seconds per page come from the latency sample alone: elsewhere calls run
@@ -594,6 +632,9 @@ def score(stage: str, partial: bool = False) -> list[dict]:
         page = pages[o["page_id"]]
         base = {k: v for k, v in o.items() if k not in ("tokens", "text")}
         base |= {"run_id": stage, "set": page["set"], "cluster": page["cluster"]}
+        base["partial"] = partial  # the endpoints refuse a stage scored with --partial
+        if "strict" in page:  # G2's bills introduced after the cutoff
+            base["strict"] = page["strict"]
         if o.get("qa_id"):
             rows.append({**base, "answer": qa_outcome(o["qa_id"], o)})
         else:

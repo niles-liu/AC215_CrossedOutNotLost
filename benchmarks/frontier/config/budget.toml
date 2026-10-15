@@ -1,7 +1,6 @@
 # The spending cap and the drop order (PREREG.md, Operations), locked by the author right before
-# kickoff. If the dry run's total passes the cap, cells are dropped in this order; never a cell
-# that enters a primary endpoint, a free arm, a model's R-best cells (the app's routing compares
-# them) or the audit.
+# kickoff. When a dry run's total (with what is already spent) passes the cap, `dropped` takes
+# drop_order's items, first to last, until it fits; `plans` leaves the dropped cells out.
 # Drafted 2026-10-15, to lock at kickoff: a cap of $340, the plan's upper estimate (PLAN.md,
 # Budget), and account spend limits of $150 (Anthropic), $150 (OpenAI on Azure), $75 (Google)
 # and $80 (xAI).
@@ -11,3 +10,4 @@ drop_order = [
     "fable",
     "qa",
 ]
+dropped = []

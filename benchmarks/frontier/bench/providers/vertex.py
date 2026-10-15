@@ -14,7 +14,6 @@ import os
 import secrets
 import time
 from collections.abc import Iterator
-from datetime import UTC, datetime
 
 import httpx
 import pydantic
@@ -22,7 +21,7 @@ from google import genai
 from google.cloud import storage
 from google.genai import errors, types
 
-from bench.providers import Part, Reply, Request
+from bench.providers import Part, Reply, Request, failed, now
 
 ERRORS = (errors.APIError, httpx.HTTPError)
 REFUSALS = {
@@ -40,10 +39,6 @@ LABEL = "bench_line"
 CONTENTS = pydantic.TypeAdapter(list[types.Content])
 
 
-def _now() -> str:
-    return datetime.now(UTC).isoformat()
-
-
 def _inline(part: Part, mime_type: str) -> dict:
     return {"inlineData": {"mimeType": mime_type, "data": base64.b64encode(part.data()).decode()}}
 
@@ -58,13 +53,6 @@ def _part(part: Part, config: dict) -> dict:
         case "pdf":
             return _inline(part, "application/pdf")
     raise ValueError(f"unknown part kind {part.kind!r}")
-
-
-def _failed(custom_id: str, error: Exception, started: str) -> Reply:
-    error_text = f"{type(error).__name__}: {error}"
-    return Reply(
-        custom_id, "request_error", extra={"error": error_text}, started=started, finished=_now()
-    )
 
 
 def reply_from_response(custom_id: str, resp: dict) -> Reply:
@@ -116,19 +104,21 @@ class Vertex:
     name = "google"
 
     def __init__(self) -> None:
-        self._client: genai.Client | None = None
+        self._clients: dict[int, genai.Client] = {}
         self._storage: storage.Client | None = None
 
-    def _genai(self) -> genai.Client:
-        if self._client is None:
-            self._client = genai.Client(
+    def _genai(self, retries: int = 2) -> genai.Client:
+        if retries not in self._clients:
+            self._clients[retries] = genai.Client(
                 vertexai=True,
                 project=os.environ["GOOGLE_CLOUD_PROJECT"],
                 location=os.environ["GOOGLE_CLOUD_LOCATION"],
-                # attempts count the first call: two retries, as for the other SDKs
-                http_options=types.HttpOptions(retry_options=types.HttpRetryOptions(attempts=3)),
+                # attempts count the first call
+                http_options=types.HttpOptions(
+                    retry_options=types.HttpRetryOptions(attempts=retries + 1)
+                ),
             )
-        return self._client
+        return self._clients[retries]
 
     def _bucket(self) -> storage.Bucket:
         if self._storage is None:
@@ -148,19 +138,19 @@ class Vertex:
 
     def send(self, req: Request) -> Reply:
         body = self.body(req)
-        client = self._genai()
+        client = self._genai(req.retries)
         # JSON-mode validation decodes the base64 `data`; Python mode would send the base64 text.
         contents = CONTENTS.validate_json(json.dumps(body["contents"]))
         config = {**body["generationConfig"], "systemInstruction": body.get("systemInstruction")}
         config = types.GenerateContentConfig.model_validate_json(json.dumps(config))
-        started, t0 = _now(), time.perf_counter()
+        started, t0 = now(), time.perf_counter()
         try:
             resp = client.models.generate_content(
                 model=req.model_config["id"], contents=contents, config=config
             )
         except ERRORS as e:
-            return _failed(req.custom_id, e, started)
-        latency, finished = time.perf_counter() - t0, _now()
+            return failed(req.custom_id, e, started)
+        latency, finished = time.perf_counter() - t0, now()
         rest = resp.model_dump(mode="json", by_alias=True, exclude_none=True)
         reply = reply_from_response(req.custom_id, rest)
         reply.started, reply.finished, reply.latency_s = started, finished, latency

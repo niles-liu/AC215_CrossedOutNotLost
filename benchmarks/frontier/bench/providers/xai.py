@@ -2,9 +2,9 @@
 API for Grok 4.3 (PREREG.md, Models), with the OpenAI SDK at api.x.ai.
 
 A PDF goes up through the Files API and is referenced by ID; xAI gives the model a search tool over
-it, not the page. The file is deleted once the answer is in: after a sequential call, or for a
-batch when its results are read by the same `XAI` instance (files of a batch collected elsewhere
-stay behind). The Batch API is xAI's own (create a batch, add requests, page through results),
+it, not the page. The file is deleted once the answer is in: after a sequential call, or, for a
+batch, when its results are read, whichever process reads them (a batch's files carry its ID in
+their names). The Batch API is xAI's own (create a batch, add requests, page through results),
 called through the SDK's low-level `get` and `post`.
 """
 
@@ -13,12 +13,11 @@ import json
 import os
 import time
 from collections.abc import Iterator
-from datetime import UTC, datetime
 
 import httpx2
 import openai
 
-from bench.providers import Part, Reply, Request
+from bench.providers import PartialBatch, Part, Reply, Request, failed, now
 from bench.providers.azure import responses_outcome
 
 ERRORS = (openai.APIError, httpx2.HTTPError)
@@ -26,10 +25,6 @@ BASE_URL = "https://api.x.ai/v1"
 # A 32,000-token answer after long reasoning can outlast the SDK's 10-minute default.
 TIMEOUT_S = 1800
 ADD_LIMIT_BYTES = 20_000_000  # per add-requests call; xAI caps a payload at 25 MB
-
-
-def _now() -> str:
-    return datetime.now(UTC).isoformat()
 
 
 def _data_url(part: Part) -> str:
@@ -56,13 +51,6 @@ def _responses_item(part: Part, config: dict) -> dict:
         case "pdf":
             return {"type": "input_file", "file_id": None}  # filled in after the upload
     raise ValueError(f"unknown part kind {part.kind!r}")
-
-
-def _failed(custom_id: str, error: Exception, started: str) -> Reply:
-    error_text = f"{type(error).__name__}: {error}"
-    return Reply(
-        custom_id, "request_error", extra={"error": error_text}, started=started, finished=_now()
-    )
 
 
 def reply_from_chat(custom_id: str, completion: dict) -> Reply:
@@ -144,7 +132,6 @@ class XAI:
 
     def __init__(self) -> None:
         self._client: openai.OpenAI | None = None
-        self._batch_files: dict[str, list[str]] = {}
 
     def _api(self) -> openai.OpenAI:
         if self._client is None:
@@ -175,14 +162,15 @@ class XAI:
             "reasoning_effort": req.effort,
         }
 
-    def _upload(self, req: Request, body: dict, file_ids: list[str]) -> None:
-        """Upload the request's PDFs, appending each ID to `file_ids` and setting it in `body`."""
+    def _upload(self, req: Request, body: dict, file_ids: list[str], name: str = "page") -> None:
+        """Upload the request's PDFs as `<name>.pdf`, appending each ID to `file_ids` and setting
+        it in `body`."""
         if "input" not in body:
             return
         items = [i for i in body["input"][0]["content"] if i["type"] == "input_file"]
         pdfs = [p for p in req.parts if p.kind == "pdf"]
         for item, part in zip(items, pdfs, strict=True):
-            upload = ("page.pdf", part.data(), "application/pdf")
+            upload = (f"{name}.pdf", part.data(), "application/pdf")
             file = self._api().files.create(file=upload, purpose="assistants")
             file_ids.append(file.id)
             item["file_id"] = file.id
@@ -199,20 +187,20 @@ class XAI:
 
     def send(self, req: Request) -> Reply:
         body = self.body(req)
-        client = self._api()
+        client = self._api().with_options(max_retries=req.retries)
         file_ids: list[str] = []
-        started = _now()
+        started = now()
         try:
             self._upload(req, body, file_ids)
-            started, t0 = _now(), time.perf_counter()
+            started, t0 = now(), time.perf_counter()
             if "messages" in body:
                 raw = client.chat.completions.with_raw_response.create(**body)
             else:
                 raw = client.responses.with_raw_response.create(**body)
             payload = raw.parse().model_dump(mode="json")
-            latency, finished = time.perf_counter() - t0, _now()
+            latency, finished = time.perf_counter() - t0, now()
         except ERRORS as e:
-            reply = _failed(req.custom_id, e, started)
+            reply = failed(req.custom_id, e, started)
         else:
             parse = reply_from_chat if "messages" in body else reply_from_responses
             reply = parse(req.custom_id, payload)
@@ -229,18 +217,25 @@ class XAI:
         stamp = time.strftime("%Y%m%dt%H%M%S", time.gmtime())
         name = f"bench-{reqs[0].model}-{stamp}"
         batch_id = client.post("/batches", body={"name": name}, cast_to=dict)["batch_id"]
-        file_ids = self._batch_files.setdefault(batch_id, [])
-        items = []
-        for r in reqs:
-            body = self.body(r)
-            self._upload(r, body, file_ids)
-            # B1 smoke test checks: a batch takes a Responses request under `responses`.
-            endpoint = "chat_get_completion" if "messages" in body else "responses"
-            items.append({"batch_request_id": r.custom_id, "batch_request": {endpoint: body}})
-        for chunk in _chunks(items):
-            client.post(
-                f"/batches/{batch_id}/requests", body={"batch_requests": chunk}, cast_to=dict
-            )
+        file_ids, added = [], []
+        try:
+            items = []
+            for r in reqs:
+                body = self.body(r)
+                self._upload(r, body, file_ids, name=batch_id)
+                # B1 smoke test checks: a batch takes a Responses request under `responses`.
+                endpoint = "chat_get_completion" if "messages" in body else "responses"
+                items.append({"batch_request_id": r.custom_id, "batch_request": {endpoint: body}})
+            for chunk in _chunks(items):
+                client.post(
+                    f"/batches/{batch_id}/requests", body={"batch_requests": chunk}, cast_to=dict
+                )
+                added += [i["batch_request_id"] for i in chunk]
+        except ERRORS as e:
+            if added:  # those run and are billed: the harness must collect them, not resend
+                raise PartialBatch(batch_id, added) from e
+            self._delete(file_ids)  # the batch holds nothing
+            raise
         return batch_id
 
     def _pages(self, path: str, key: str) -> Iterator[dict]:
@@ -271,7 +266,18 @@ class XAI:
                 meta.get("finish_time") or "",
             )
             out.append(reply)
-        self._delete(self._batch_files.pop(batch_id, []))
+        listed = {r.custom_id for r in out}
+        unlisted = {"error": "no result; the batch does not list the request"}
+        out += [Reply(c, "request_error", extra=unlisted) for c in custom_ids if c not in listed]
+        # B1 smoke test checks: the Files API lists the batch's uploads with their names.
+        try:
+            uploads = self._api().files.list()
+            left = self._delete([f.id for f in uploads if str(f.filename).startswith(batch_id)])
+        except ERRORS as e:
+            left = [f"listing the files failed: {e}"]
+        if left:
+            for reply in out:
+                reply.extra["undeleted_files"] = left
         return out
 
     def count_tokens(self, req: Request) -> int | None:

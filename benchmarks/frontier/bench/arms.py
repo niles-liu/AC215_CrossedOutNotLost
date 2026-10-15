@@ -13,18 +13,21 @@ pass-through wrapper) in the package's own reading order, each with the `char_sp
 `final` record marked. On every page the unmarked words must equal the call's own `clean_text` as
 a multiset of tokens, or the run stops.
 
-Timing (cost and latency, PREREG.md, Operations): each arm times its own call, from opening its
-file to the result, and none of the harness's checks. The cost pass keeps the outputs and their
-CPU time with every onnxruntime session pinned to one thread, so the CPU-seconds are the work and
-not idle threads spinning. The latency pass, in a new process after the cost pass, times the same
-calls at the libraries' default threads into `runs/free/latency.jsonl`, and stops if an output
-differs from the cost pass's. In each, the arms run one after another over all their pages, the
-package's first, each after one untimed call that builds the engines later calls reuse, and each
-timed call waits until the process is idle. Either pass first turns Windows' power throttling off
-for its process: a run with no window counts as background work, which Windows may move to slow
-cores, and stage B1 saw P-scan take ten times the CPU-seconds that way. Run on an otherwise idle
-machine. A cached output or timing stands only while its input's sha256 is the one in
-`data/inputs/manifest.jsonl`.
+Timing (cost and latency, PREREG.md, Operations): each arm times its own call and none of the
+harness's checks: the package's arms from opening their one-page input to the result, the
+baselines from loading the page of their already open source document (opening a whole document
+is not one page's cost). The cost pass keeps the outputs and their CPU time with every onnxruntime
+session pinned to one thread, so the CPU-seconds are the work and not idle threads spinning. The
+latency pass, in a new process after the cost pass, times the same calls at the libraries'
+default threads into `runs/free/latency.jsonl`, and stops if an output differs from the cost
+pass's. In each, the arms run one after another over all their pages, the package's first, each
+after one untimed call that builds the engines later calls reuse, and each timed call waits until
+the process is idle. Either pass first turns Windows' power throttling off for its process: a run
+with no window counts as background work, which Windows may move to slow cores, and stage B1 saw
+P-scan take ten times the CPU-seconds that way. Run on an otherwise idle machine; `arms run`
+holds a lock, so two never overlap. A cached output or timing stands only while its input's
+sha256 is the one in `data/inputs/manifest.jsonl` and `requirements.txt` is the one it ran under
+(a lock change is a new snapshot).
 
     python -m bench arms run --stage pilot           # the pages a stage sends
     python -m bench arms run --set G0 G1 --split dev # every dev page
@@ -39,6 +42,7 @@ import os
 import sys
 import time
 from collections import Counter
+from datetime import UTC, datetime
 from pathlib import Path
 
 import onnxruntime as ort
@@ -51,8 +55,8 @@ from pdf_strikethrough.scanned import ScanConfig
 
 from bench import render
 from bench.common import (
-    ROOT, RUNS, SETS, append_jsonl, guard_test_pages, harness_commit, load_pages, read_jsonl,
-    sha256_file, tags_in_force,
+    ROOT, RUNS, SETS, append_jsonl, guard_test_pages, harness_commit, load_pages, lock,
+    read_jsonl, sha256_file, tags_in_force,
 )  # fmt: skip
 
 ARMS = ("B-naive", "B-pm4llm", "P-native", "P-scan")
@@ -62,6 +66,12 @@ CACHE = RUNS / "free" / "responses.jsonl"
 LATENCY = RUNS / "free" / "latency.jsonl"  # the latency pass's timings
 ONNX_SHA256_PREFIX = "fac2c51b"
 _pass: str | None = None  # this process's timing pass: a session keeps the threads it was made with
+
+
+@functools.cache
+def requirements_sha256() -> str:
+    """The pinned environment the arms run in, as the lock file's sha256."""
+    return sha256_file(ROOT / "requirements.txt")
 
 
 def fingerprint() -> dict:
@@ -201,7 +211,7 @@ def p_scan(page: dict) -> dict:
 
 def b_naive(page: dict) -> dict:
     out = {}
-    with _timed(out), pymupdf.open(ROOT / page["pdf"]) as doc:
+    with pymupdf.open(ROOT / page["pdf"]) as doc, _timed(out):
         out["text"] = doc[page["page"]].get_text()
     return out
 
@@ -210,7 +220,7 @@ def b_pm4llm(page: dict) -> dict:
     import pymupdf4llm  # imported by _start, once the threads are set
 
     out = {}
-    with _timed(out), pymupdf.open(ROOT / page["pdf"]) as doc:
+    with pymupdf.open(ROOT / page["pdf"]) as doc, _timed(out):
         out["text"] = pymupdf4llm.to_markdown(doc, pages=[page["page"]], use_ocr=False,
                                               show_progress=False)  # fmt: skip
     return out
@@ -232,9 +242,11 @@ def input_sha256(arm: str, page_id: str) -> str | None:
 
 def cached(path: Path | None = None) -> dict[tuple[str, str], dict]:
     """The latest record per arm and page in `path` (the cost pass's outputs by default, or
-    LATENCY's timings), if it was made from the page's current input."""
+    LATENCY's timings), if it was made from the page's current input in the current environment."""
+    env = requirements_sha256()
     return {(r["arm"], r["page_id"]): r for r in read_jsonl(path or CACHE)
-            if r.get("input_sha256") == input_sha256(r["arm"], r["page_id"])}  # fmt: skip
+            if r.get("input_sha256") == input_sha256(r["arm"], r["page_id"])
+            and r.get("requirements_sha256") == env}  # fmt: skip
 
 
 def _output(rec: dict | None):
@@ -244,12 +256,19 @@ def _output(rec: dict | None):
 
 def run(pages: list[dict], arms=ARMS, force: bool = False, latency: bool = False) -> int:
     """The cost pass, or with `latency` the latency pass (see the module's docstring)."""
+    with lock(CACHE.parent / ".lock"):
+        return _run_pass(pages, arms, force, latency)
+
+
+def _run_pass(pages: list[dict], arms, force: bool, latency: bool) -> int:
     _start("latency" if latency else "cost")
     guard_test_pages(pages)
     render.require_current(pages)
     path, outputs = (LATENCY, cached()) if latency else (CACHE, None)
     have = cached(path)
-    meta = {"package": fingerprint(), "commit": harness_commit(), "tags": tags_in_force()}
+    meta = {"package": fingerprint(), "requirements_sha256": requirements_sha256(),
+            "commit": harness_commit(), "tags": tags_in_force(),
+            "run_started": datetime.now(UTC).isoformat(timespec="seconds")}  # fmt: skip
     done = 0
     for arm in (a for a in ORDER if a in arms):
         todo = [p for p in pages if (force or (arm, p["page_id"]) not in have)

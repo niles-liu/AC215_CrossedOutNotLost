@@ -8,19 +8,14 @@ is a base64 `image` block, or a base64 `document` block for a PDF (C1).
 import base64
 import os
 import time
-from datetime import UTC, datetime
 
 import anthropic
 import httpx2
 
-from bench.providers import Part, Reply, Request
+from bench.providers import Part, Reply, Request, failed, now
 
 ERRORS = (anthropic.APIError, httpx2.HTTPError)
 LENGTH = {"max_tokens", "model_context_window_exceeded"}
-
-
-def _now() -> str:
-    return datetime.now(UTC).isoformat()
 
 
 def _source(part: Part, media_type: str) -> dict:
@@ -37,13 +32,6 @@ def _block(part: Part) -> dict:
         case "pdf":
             return {"type": "document", "source": _source(part, "application/pdf")}
     raise ValueError(f"unknown part kind {part.kind!r}")
-
-
-def _failed(custom_id: str, error: Exception, started: str) -> Reply:
-    error_text = f"{type(error).__name__}: {error}"
-    return Reply(
-        custom_id, "request_error", extra={"error": error_text}, started=started, finished=_now()
-    )
 
 
 def reply_from_message(custom_id: str, message: dict) -> Reply:
@@ -86,17 +74,17 @@ class Anthropic:
 
     def send(self, req: Request) -> Reply:
         body = self.body(req)
-        client = self._api()
-        started, t0 = _now(), time.perf_counter()
+        client = self._api().with_options(max_retries=req.retries)
+        started, t0 = now(), time.perf_counter()
         try:
             # Streamed: the SDK refuses a plain call whose max_tokens could outlast its timeout.
             with client.messages.stream(**body) as stream:
                 message = stream.get_final_message()
         except ERRORS as e:
-            return _failed(req.custom_id, e, started)
-        latency, finished = time.perf_counter() - t0, _now()
+            return failed(req.custom_id, e, started)
+        latency, finished = time.perf_counter() - t0, now()
         reply = reply_from_message(req.custom_id, message.model_dump(mode="json"))
-        # The SDK's own retries happen inside the timed call; the count lets latency drop them.
+        # The SDK's own retries happen inside the timed call (none in the latency sample).
         reply.extra["retries"] = int(
             stream.response.request.headers.get("x-stainless-retry-count", 0)
         )

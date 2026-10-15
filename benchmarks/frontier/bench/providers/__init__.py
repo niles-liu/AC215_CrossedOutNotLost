@@ -2,11 +2,13 @@
 
 The harness builds a `Request` (prompts.py decides the parts and their order); an adapter turns it
 into the provider's own call, sequential or batched, and its answer back into a `Reply`. Adapters
-never retry a failed request themselves beyond the SDK's transport retries: the harness counts
-attempts (PREREG.md, Operations).
+never retry a failed request themselves beyond the SDK's transport retries (`Request.retries`,
+none in the latency sample, where each call is timed alone): the harness counts attempts
+(PREREG.md, Operations).
 """
 
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Literal, Protocol
 
 from bench.common import ROOT
@@ -38,6 +40,7 @@ class Request:
     effort: str = "high"
     max_tokens: int = OUTPUT_LIMIT
     service_tier: str | None = None  # Azure's `flex` (half price); None is the standard tier
+    retries: int = 2  # the SDK's transport retries, inside a timed call
 
 
 @dataclass
@@ -53,6 +56,27 @@ class Reply:
     latency_s: float | None = None  # sequential calls only
 
 
+def now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def failed(
+    custom_id: str, error: Exception, started: str, status: Status = "request_error"
+) -> Reply:
+    """A call that raised, as a Reply."""
+    error_text = f"{type(error).__name__}: {error}"
+    return Reply(custom_id, status, extra={"error": error_text}, started=started, finished=now())
+
+
+class PartialBatch(Exception):
+    """A batch the provider created that took only some of its requests before an error: the
+    harness records the ones it holds, so they are collected rather than sent twice."""
+
+    def __init__(self, batch_id: str, custom_ids: list[str]) -> None:
+        super().__init__(f"batch {batch_id} took {len(custom_ids)} requests, then failed")
+        self.batch_id, self.custom_ids = batch_id, custom_ids
+
+
 class Provider(Protocol):
     name: str
 
@@ -63,7 +87,7 @@ class Provider(Protocol):
         """One sequential call, timed from request to last byte."""
 
     def submit_batch(self, reqs: list[Request]) -> str:
-        """Submit a batch; returns its ID."""
+        """Submit a batch; returns its ID. Raises PartialBatch if it holds only some of them."""
 
     def batch_done(self, batch_id: str) -> bool:
         """True once the batch has finished (completed, expired or failed)."""

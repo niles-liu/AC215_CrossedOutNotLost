@@ -12,21 +12,16 @@ response reports the tier that served it. A response Azure's content filter bloc
 import base64
 import os
 import time
-from datetime import UTC, datetime
 
 import httpx2
 import openai
 
-from bench.providers import Part, Reply, Request, Status
+from bench.providers import Part, Reply, Request, Status, failed, now
 
 ERRORS = (openai.APIError, httpx2.HTTPError)
 # A 32,000-token answer at high effort can outlast the SDK's 10-minute default, and Flex queues.
 TIMEOUT_S = 1800
 NO_BATCH = "Azure offers no batch for GPT-6; its half price is the Flex tier"
-
-
-def _now() -> str:
-    return datetime.now(UTC).isoformat()
 
 
 def _data_url(part: Part, media_type: str) -> str:
@@ -64,13 +59,7 @@ def _error_text(error: object) -> str:
 
 def _failed(custom_id: str, error: Exception, started: str) -> Reply:
     blocked = isinstance(error, openai.APIStatusError) and _content_filtered(error.body)
-    return Reply(
-        custom_id,
-        "refusal" if blocked else "request_error",
-        extra={"error": f"{type(error).__name__}: {error}"},
-        started=started,
-        finished=_now(),
-    )
+    return failed(custom_id, error, started, "refusal" if blocked else "request_error")
 
 
 def responses_outcome(resp: dict) -> tuple[Status, str, str | None]:
@@ -150,14 +139,14 @@ class Azure:
 
     def send(self, req: Request) -> Reply:
         body = self.body(req)
-        client = self._api()
-        started, t0 = _now(), time.perf_counter()
+        client = self._api().with_options(max_retries=req.retries)
+        started, t0 = now(), time.perf_counter()
         try:
             raw = client.responses.with_raw_response.create(**body)
             resp = raw.parse()
         except ERRORS as e:
             return _failed(req.custom_id, e, started)
-        latency, finished = time.perf_counter() - t0, _now()
+        latency, finished = time.perf_counter() - t0, now()
         served = raw.headers.get("x-ms-served-model")
         reply = reply_from_response(req.custom_id, resp.model_dump(mode="json"), served)
         reply.extra["retries"] = raw.retries_taken

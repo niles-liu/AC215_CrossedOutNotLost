@@ -25,7 +25,6 @@ import json
 import shutil
 import sys
 import tempfile
-from collections.abc import Iterable
 from pathlib import Path
 
 import pymupdf
@@ -49,17 +48,9 @@ SCAN_WIDTH = 1700  # G5's C2 is at least this wide: US Letter at 200 dpi
 MANIFEST = INPUTS / "manifest.jsonl"
 
 
-def build_scanned_pdf(orig_path: str | Path, page_indices: Iterable[int], dpi: int = DPI) -> bytes:
-    """Render `page_indices` of `orig_path` into a PDF with no text layer, so the package treats
-    every page as scanned. Byte-identical on a rerun, and page sizes are kept, so the original's
-    page-fraction boxes carry over unchanged."""
-    with pymupdf.open(str(orig_path)) as src:
-        pages = [(src[p].rect, src[p].get_pixmap(dpi=dpi).tobytes("png")) for p in page_indices]
-    return _scan_pdf(pages)
-
-
 def _scan_pdf(pages: list[tuple[pymupdf.Rect, bytes]]) -> bytes:
-    """Each (page size, PNG) as an image-only page."""
+    """Each (page size, PNG) as an image-only page, so the package treats it as scanned:
+    byte-identical on a rerun, and at the page's size, so page-fraction boxes carry over."""
     with pymupdf.open() as out:
         for rect, png in pages:
             scan = out.new_page(width=rect.width, height=rect.height)
@@ -110,7 +101,7 @@ def page_inputs(page: dict) -> dict[str, bytes]:
         buf = io.BytesIO()
         image.crop((0, y, image.width, min(y + BAND, image.height))).save(buf, "PNG")
         files[f"band-{k}.png"] = buf.getvalue()
-    files["scan.pdf"] = _scan_pdf([(rect, png)])  # C2's pixels: build_scanned_pdf's output
+    files["scan.pdf"] = _scan_pdf([(rect, png)])  # C2's pixels, with no text layer
     return files
 
 
@@ -172,7 +163,8 @@ def path(page_id: str, name: str) -> Path:
 
 def check_frozen(pages: list[dict]) -> None:
     """Once `plans freeze` has written what prereg-1 tags, refuse a test page it doesn't list, or
-    whose source PDF is not the one it froze (PREREG.md, What each tag fixes)."""
+    whose sources (the PDF, and G2's XML or G5's transcription) are not the ones it froze
+    (PREREG.md, What each tag fixes)."""
     if not PREREG1.exists():
         return
     frozen = json.loads(PREREG1.read_text(encoding="utf-8"))
@@ -180,7 +172,7 @@ def check_frozen(pages: list[dict]) -> None:
     def ok(p: dict) -> bool:
         if p["set"] == "G2":
             return p["page_id"] in frozen["g2_pages"] and (
-                frozen["g2_bills"].get(p["doc"]) == p["pdf_sha256"]
+                frozen["g2_bills"].get(p["doc"]) == [p["pdf_sha256"], p["xml_sha256"]]
             )
         if p["set"] == "G5":
             return frozen.get("g5_pages", {}).get(p["page_id"]) == [
@@ -189,7 +181,9 @@ def check_frozen(pages: list[dict]) -> None:
         if p["split"] != "test":
             return True
         if p["set"] == "G1":
-            return p["page_id"] in frozen["g1_test_pages"]
+            return p["page_id"] in frozen["g1_test_pages"] and (
+                frozen["g1_documents"].get(p["doc"]) == p["pdf_sha256"]
+            )
         return frozen["g0_test"].get(p["pdf"]) == p["pdf_sha256"]
 
     if bad := [p["page_id"] for p in pages if not ok(p)]:

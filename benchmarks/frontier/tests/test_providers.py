@@ -66,6 +66,13 @@ def ns(**kw):
     return SimpleNamespace(**kw)
 
 
+def client(**kw):
+    """A stub SDK client whose `with_options` hands back itself, noting the retries asked for."""
+    stub = ns(**kw, retries=[])
+    stub.with_options = lambda max_retries: stub.retries.append(max_retries) or stub
+    return stub
+
+
 # Anthropic
 
 
@@ -137,15 +144,17 @@ def test_anthropic_send_and_errors():
         sent.append(body)
         return Stream()
 
-    provider._client = ns(messages=ns(stream=stream))
+    provider._client = client(messages=ns(stream=stream))
     reply = provider.send(req("haiku-5-5", parts=(TEXT,)))
     assert sent[0]["model"] == "claude-haiku-5-5" and reply.status == "ok"
     assert reply.extra["retries"] == 1 and reply.latency_s is not None and reply.started
+    provider.send(dataclasses.replace(req("haiku-5-5", parts=(TEXT,)), retries=0))
+    assert provider._client.retries == [2, 0]  # the latency sample's calls: no SDK retries
 
     def broken(**body):
         raise anthropic.APIConnectionError(request=httpx2.Request("POST", "https://x"))
 
-    provider._client = ns(messages=ns(stream=broken))
+    provider._client = client(messages=ns(stream=broken))
     reply = provider.send(req("haiku-5-5", parts=(TEXT,)))
     assert reply.status == "request_error" and reply.extra["error"].startswith("APIConnection")
 
@@ -244,7 +253,7 @@ def test_vertex_send(root):
         calls.append(kw)
         return gtypes.GenerateContentResponse.model_validate(gemini_response())
 
-    provider._client = ns(models=ns(generate_content=generate_content))
+    provider._clients = {2: ns(models=ns(generate_content=generate_content))}
     reply = provider.send(req("gemini-3-1-pro", parts=(TEXT, IMAGE)))
     assert reply.status == "ok" and reply.text == "# Page" and reply.latency_s is not None
     call = calls[0]
@@ -259,7 +268,7 @@ def test_vertex_send(root):
     def broken(**kw):
         raise genai_errors.ServerError(503, {"error": {"message": "overloaded"}})
 
-    provider._client = ns(models=ns(generate_content=broken))
+    provider._clients = {2: ns(models=ns(generate_content=broken))}
     reply = provider.send(req("gemini-3-1-pro", parts=(TEXT, IMAGE)))
     assert reply.status == "request_error" and reply.extra["error"].startswith("ServerError")
 
@@ -295,7 +304,8 @@ def test_vertex_batch_round_trip():
     provider, bucket, created = vertex.Vertex(), Bucket(), []
     job_name = "projects/p/locations/global/batchPredictionJobs/1"
     provider._bucket = lambda: bucket
-    provider._client = ns(batches=ns(create=lambda **kw: created.append(kw) or ns(name=job_name)))
+    batches = ns(create=lambda **kw: created.append(kw) or ns(name=job_name))
+    provider._clients = {2: ns(batches=batches)}
     reqs = [req("gemini-3-1-pro", parts=(TEXT, IMAGE), cid=c) for c in ("a", "b", "c")]
     assert provider.submit_batch(reqs) == job_name
     name = created[0]["config"].display_name
@@ -318,7 +328,7 @@ def test_vertex_batch_round_trip():
         create_time=NOW,
         end_time=NOW,
     )
-    provider._client = ns(batches=ns(get=lambda name: job))
+    provider._clients = {2: ns(batches=ns(get=lambda name: job))}
     assert provider.batch_done(job_name)
     a, b, c = provider.batch_results(job_name, ["a", "b", "c"])
     assert (a.custom_id, a.status) == ("a", "request_error")
@@ -413,7 +423,7 @@ def test_azure_send_reads_the_served_model_header(deployments, headers, reported
     provider, sent = azure.Azure(), []
     raw = ns(headers=headers, parse=gpt_response, retries_taken=0)
     create = lambda **body: sent.append(body) or raw  # noqa: E731
-    provider._client = ns(responses=ns(with_raw_response=ns(create=create)))
+    provider._client = client(responses=ns(with_raw_response=ns(create=create)))
     reply = provider.send(req("gpt-6-astra"))
     assert sent[0]["model"] == "astra-rt" and reply.status == "ok"
     assert reply.reported_model == reported
@@ -436,7 +446,7 @@ def test_azure_content_filter_is_a_refusal(deployments, body, status):
         raise openai.BadRequestError("Error code: 400", response=response, body=body)
 
     provider = azure.Azure()
-    provider._client = ns(responses=ns(with_raw_response=ns(create=create)))
+    provider._client = client(responses=ns(with_raw_response=ns(create=create)))
     reply = provider.send(req("gpt-6-astra"))
     assert reply.status == status and reply.extra["error"].startswith("BadRequestError")
 
@@ -481,7 +491,7 @@ def test_xai_pdf_goes_through_responses_and_the_file_is_deleted(root):
         return ns(id="file-1")
 
     raw = ns(parse=lambda: gpt_response(model="grok-4.3"), retries_taken=0)
-    provider._client = ns(
+    provider._client = client(
         files=ns(create=upload, delete=deleted.append),
         responses=ns(with_raw_response=ns(create=lambda **b: sent.append(b) or raw)),
     )
@@ -501,7 +511,7 @@ def test_xai_chat_parse(kw, status):
 
 
 def test_xai_batch(root):
-    provider, posts = xai.XAI(), []
+    provider, posts, deleted = xai.XAI(), [], []
 
     def post(path, body, cast_to):
         posts.append((path, body))
@@ -518,27 +528,41 @@ def test_xai_batch(root):
         "/batches/b1/results": {"results": results, "pagination_token": None},
         "/batches/b1/requests": {"batch_request_metadata": meta},
     }
-    provider._client = ns(post=post, get=lambda path, cast_to, options=None: pages[path])
+    uploads = [ns(id="f1", filename="b1.pdf"), ns(id="f2", filename="page.pdf")]
+    provider._client = ns(post=post, get=lambda path, cast_to, options=None: pages[path],
+                          files=ns(list=lambda: uploads, delete=deleted.append))  # fmt: skip
     reqs = [req("grok-4-3", cid=c) for c in "abc"]
     assert provider.submit_batch(reqs) == "b1"
     items = posts[1][1]["batch_requests"]
-    assert posts[1][0] == "/batches/b1/requests" and [i["batch_request_id"] for i in items] == [
-        "a",
-        "b",
-        "c",
-    ]
+    assert posts[1][0] == "/batches/b1/requests"
+    assert [i["batch_request_id"] for i in items] == ["a", "b", "c"]
     assert items[0]["batch_request"] == {"chat_get_completion": provider.body(reqs[0])}
     assert provider.batch_done("b1")
-    a, b, c = provider.batch_results("b1", ["a", "b", "c"])
-    assert (a.status, a.text, b.status, c.status) == (
-        "ok",
-        "# Page",
-        "request_error",
-        "request_error",
-    )
-    assert b.extra["error"] == "image too large" and a.started == "t0"
+    a, b, c, d = provider.batch_results("b1", ["a", "b", "c", "d"])
+    assert [(r.custom_id, r.status) for r in (a, b, c, d)] == [
+        ("a", "ok"), ("b", "request_error"), ("c", "request_error"), ("d", "request_error"),
+    ]  # fmt: skip
+    assert b.extra["error"] == "image too large" and a.started == "t0" and a.text == "# Page"
+    assert deleted == ["f1"]  # the batch's own upload, found by its name
     with pytest.raises(NotImplementedError):
         provider.submit_batch([req("grok-4-7")])
+
+
+def test_an_xai_batch_failing_part_way_names_the_requests_it_holds(root, monkeypatch):
+    monkeypatch.setattr(xai, "ADD_LIMIT_BYTES", 1)  # one request per post
+
+    def post(path, body, cast_to):
+        if path == "/batches":
+            return {"batch_id": "b1"}
+        if body["batch_requests"][0]["batch_request_id"] == "b":
+            raise openai.APIConnectionError(request=httpx2.Request("POST", "https://x"))
+        return {}
+
+    provider = xai.XAI()
+    provider._client = ns(post=post)
+    with pytest.raises(providers.PartialBatch) as held:
+        provider.submit_batch([req("grok-4-3", cid=c) for c in "abc"])
+    assert (held.value.batch_id, held.value.custom_ids) == ("b1", ["a"])
 
 
 # The fake

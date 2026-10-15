@@ -12,6 +12,7 @@ at its end), test, fable, qa and latency (B3), and b4.
 import functools
 import json
 import random
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -93,6 +94,16 @@ def choice(provider: str, key: str) -> str:
     return value
 
 
+def dropped() -> list[str]:
+    """The cells dropped for the cap (PREREG, Operations): `dropped` in config/budget.toml, which
+    must be the first items of its `drop_order`, in that order."""
+    budget = config("budget")
+    out, order = budget.get("dropped", []), budget["drop_order"]
+    if out != order[: len(out)]:
+        raise ValueError(f"config/budget.toml: `dropped` must start drop_order, in order: {order}")
+    return out
+
+
 def _subset(rng: random.Random, pages: list[dict], n: int) -> list[str]:
     """n pages stratified by set, in proportion to each set's size."""
     sets = sorted({p["set"] for p in pages})
@@ -138,9 +149,10 @@ def items(stage: str) -> list[Item]:
     elif stage == "paraphrases":
         add(dev_pages()["ladder"], [Cell(k, r, "C2", para=p) for k in ladder
                                     for r in dict.fromkeys(("R0", "R1", best(k))) for p in (1, 2, 3)])  # fmt: skip
-    elif stage == "flagship-check":
-        add(dev_pages()["ladder"], [Cell(k, choice(prov[k], key), "C2") for k in flagships
-                                    for key in ("rbest", "runner_up")])  # fmt: skip
+    elif stage == "flagship-check":  # a runner-up of `none`: R-best alone qualified, or none did
+        add(dev_pages()["ladder"], [Cell(k, r, "C2") for k in flagships
+                                    for r in (choice(prov[k], x) for x in ("rbest", "runner_up"))
+                                    if r != "none"])  # fmt: skip
     elif stage == "repeats":
         add(dev_pages()["repeats"], [Cell(k, r, "C2", repeat=n) for k in ladder
                                      for r in dict.fromkeys(("R0", best(k))) for n in (1, 2, 3)])  # fmt: skip
@@ -153,6 +165,7 @@ def items(stage: str) -> list[Item]:
     elif stage == "test":
         pages = [p["page_id"] for p in test_pages()]
         scans = [p["page_id"] for p in g5_pages()]
+        paraphrases = "test:R1 paraphrases" not in dropped()
         for k in runnable:
             r = best(k)
             tiled = [Cell(k, r, "C2-tiled")] * (choice(prov[k], "image") == "C2-tiled")
@@ -162,10 +175,12 @@ def items(stage: str) -> list[Item]:
             ]  # fmt: skip
             cells.append(Cell(k, "R0", "C1p"))
             cells += tiled  # only where the provider chose it
-            if role[k] == "flagship":  # endpoint 2's wording check
+            if role[k] == "flagship" and paraphrases:  # endpoint 2's wording check
                 cells += [Cell(k, "R1", "C2", para=p) for p in (1, 2, 3)]
             add(pages, cells)
             add(scans, [Cell(k, x, "C2") for x in dict.fromkeys(("R0", r))] + tiled)
+    elif stage in ("fable", "qa") and stage in dropped():
+        pass  # dropped for the cap
     elif stage == "fable":
         rng = random.Random(seed("fable_subset"))
         pages = _subset(rng, test_pages(), FABLE_PAGES)
@@ -225,32 +240,56 @@ def mode(stage: str, model: dict) -> str:
 
 
 def freeze() -> dict:
-    """PREREG, What each tag fixes: the data behind prereg-1, from the built ground truth."""
+    """PREREG, What each tag fixes: the data behind prereg-1, from the built ground truth, with
+    the prompts' hashes as drafted before the first dev call. Refuses while any of it is TBD."""
     from bench.g2 import cutoff
+    from bench.prompts import hashes
 
     models = config("models")
     secret = DATA / "private" / "g0_heldback_seed.txt"
     pages = {s: load_pages(s) for s in SETS}
-    g2 = pages["G2"]
-    return {
+    g1, g2 = pages["G1"], pages["G2"]
+    out = {
         "commit": harness_commit(),
         "models": {
-            k: {"id": m["id"], "cutoff": m["cutoff"], "source": m["cutoff_source"]}
+            k: {
+                "id": m["id"],
+                "expect": m["expect"],
+                "cutoff": m["cutoff"],
+                "source": m["cutoff_source"],
+            }
             for k, m in models.items()
         },  # fmt: skip
         "g2_cutoff": cutoff().isoformat(),
         "g0_test": {p["pdf"]: p["pdf_sha256"] for p in pages["G0"] if p["split"] == "test"},
         "g0_heldback_seed_sha256": _seed_digest(secret),
-        "g1_dev_documents": sorted({p["doc"] for p in pages["G1"] if p["split"] == "dev"}),
-        "g1_test_pages": [p["page_id"] for p in pages["G1"] if p["split"] == "test"],
-        "g2_bills": {p["doc"]: p["pdf_sha256"] for p in g2},
+        "g1_dev_documents": sorted({p["doc"] for p in g1 if p["split"] == "dev"}),
+        "g1_documents": {p["doc"]: p["pdf_sha256"] for p in g1},
+        "g1_test_pages": [p["page_id"] for p in g1 if p["split"] == "test"],
+        "g2_bills": {p["doc"]: [p["pdf_sha256"], p["xml_sha256"]] for p in g2},
         "g2_pages": [p["page_id"] for p in g2],
         "g5_pages": {
             p["page_id"]: [p["pdf_sha256"], p["transcription_sha256"]] for p in pages["G5"]
         },
         "dev_pages": dev_pages(),
+        "prompts": hashes(),
         "budget": config("budget"),
     }
+    if tbd := list(_tbd(out)):
+        raise ValueError(f"still TBD, to fill before prereg-1: {', '.join(tbd)}")
+    return out
+
+
+def _tbd(x, at: str = "") -> Iterator[str]:
+    """Where in `x` a value still reads TBD."""
+    if isinstance(x, dict):
+        for k, v in x.items():
+            yield from _tbd(v, f"{at}.{k}" if at else k)
+    elif isinstance(x, list):
+        for i, v in enumerate(x):
+            yield from _tbd(v, f"{at}[{i}]")
+    elif isinstance(x, str) and x.startswith("TBD"):
+        yield at
 
 
 def _seed_digest(path: Path) -> str:
