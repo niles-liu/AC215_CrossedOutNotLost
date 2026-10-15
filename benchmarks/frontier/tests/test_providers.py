@@ -417,7 +417,10 @@ def test_azure_parse(kw, status):
 
 @pytest.mark.parametrize(
     "headers, reported",
-    [({"x-ms-served-model": "gpt-6-astra-2026-09-03"}, "gpt-6-astra-2026-09-03"), ({}, "astra-rt")],
+    [
+        ({"x-ms-served-model": "gpt-6-astra-2026-09-03"}, "gpt-6-astra-2026-09-03"),
+        ({}, azure.NO_HEADER),
+    ],  # without the header, a mismatch: never the deployment's name
 )
 def test_azure_send_reads_the_served_model_header(deployments, headers, reported):
     provider, sent = azure.Azure(), []
@@ -428,7 +431,21 @@ def test_azure_send_reads_the_served_model_header(deployments, headers, reported
     assert sent[0]["model"] == "astra-rt" and reply.status == "ok"
     assert reply.reported_model == reported
     assert reply.extra["served_model"] == headers.get("x-ms-served-model")
-    assert reply.extra["body_model"] == "astra-rt" and reply.extra["service_tier"] == "flex"
+    assert reply.extra["service_tier"] == "flex"
+    assert "astra-rt" not in json.dumps([reply.reported_model, reply.extra])  # nor anywhere
+
+
+def test_azure_errors_keep_no_deployment_or_endpoint_name(deployments, monkeypatch):
+    monkeypatch.setenv("AZURE_OPENAI_ENDPOINT", "https://acct.openai.azure.com/openai/v1")
+    provider = azure.Azure()
+
+    def create(**body):
+        raise httpx2.ConnectError("deployment astra-rt at acct.openai.azure.com is down")
+
+    provider._client = client(responses=ns(with_raw_response=ns(create=create)))
+    reply = provider.send(req("gpt-6-astra"))
+    assert reply.status == "request_error"
+    assert reply.extra["error"].endswith("deployment <deployment> at <endpoint> is down")
 
 
 @pytest.mark.parametrize(

@@ -3,15 +3,16 @@ OpenAI SDK at `$AZURE_OPENAI_ENDPOINT`.
 
 Requests name the model's deployment (`deployment_env` in models.toml), never the model. The
 response body's `model` names the deployment too, so the served version is read from the
-`x-ms-served-model` header. Azure offers no batch for GPT-6: its half price is the Flex tier
-(`service_tier: flex`) on the same Global Standard deployment, one call per request, and each
-response reports the tier that served it. A response Azure's content filter blocks is a refusal
-(PREREG.md, Models).
+`x-ms-served-model` header, and no record keeps the deployment's name or the endpoint's host.
+Azure offers no batch for GPT-6: its half price is the Flex tier (`service_tier: flex`) on the
+same Global Standard deployment, one call per request, and each response reports the tier that
+served it. A response Azure's content filter blocks is a refusal (PREREG.md, Models).
 """
 
 import base64
 import os
 import time
+from urllib.parse import urlsplit
 
 import httpx2
 import openai
@@ -22,6 +23,9 @@ ERRORS = (openai.APIError, httpx2.HTTPError)
 # A 32,000-token answer at high effort can outlast the SDK's 10-minute default, and Flex queues.
 TIMEOUT_S = 1800
 NO_BATCH = "Azure offers no batch for GPT-6; its half price is the Flex tier"
+# reported without the header, so the model-ID check stops the run; the body's `model` names the
+# account's deployment, which no record keeps (it stays in .env)
+NO_HEADER = "unknown: no x-ms-served-model header"
 
 
 def _data_url(part: Part, media_type: str) -> str:
@@ -88,7 +92,6 @@ def reply_from_response(custom_id: str, resp: dict, served_model: str | None) ->
     status, text, reason = responses_outcome(resp)
     extra = {
         "served_model": served_model,
-        "body_model": resp.get("model"),
         "service_tier": resp.get("service_tier"),  # what is billed: `flex` at half price
         "response_status": resp.get("status"),
         "incomplete_reason": reason,
@@ -101,9 +104,22 @@ def reply_from_response(custom_id: str, resp: dict, served_model: str | None) ->
         status,
         text=text,
         usage=resp.get("usage") or {},
-        reported_model=served_model or resp.get("model"),
+        reported_model=served_model or NO_HEADER,
         extra=extra,
     )
+
+
+def _scrubbed(reply: Reply, req: Request) -> Reply:
+    """The reply with its error text free of the account's own names, which no record keeps:
+    the deployment and the endpoint's host."""
+    host = urlsplit(os.environ.get("AZURE_OPENAI_ENDPOINT", "")).hostname
+    deployment = os.environ.get(req.model_config["deployment_env"])
+    if isinstance(error := reply.extra.get("error"), str):
+        for name, stand_in in ((deployment, "<deployment>"), (host, "<endpoint>")):
+            if name:
+                error = error.replace(name, stand_in)
+        reply.extra["error"] = error
+    return reply
 
 
 class Azure:
@@ -145,13 +161,13 @@ class Azure:
             raw = client.responses.with_raw_response.create(**body)
             resp = raw.parse()
         except ERRORS as e:
-            return _failed(req.custom_id, e, started)
+            return _scrubbed(_failed(req.custom_id, e, started), req)
         latency, finished = time.perf_counter() - t0, now()
         served = raw.headers.get("x-ms-served-model")
         reply = reply_from_response(req.custom_id, resp.model_dump(mode="json"), served)
         reply.extra["retries"] = raw.retries_taken
         reply.started, reply.finished, reply.latency_s = started, finished, latency
-        return reply
+        return _scrubbed(reply, req)
 
     def submit_batch(self, reqs: list[Request]) -> str:
         raise NotImplementedError(NO_BATCH)
