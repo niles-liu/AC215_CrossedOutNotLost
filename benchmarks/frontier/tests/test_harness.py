@@ -376,3 +376,19 @@ def test_stale_inputs_are_refused_before_anything_is_sent(run, monkeypatch):
     with pytest.raises(ValueError, match="stale"):
         harness.submit("pilot")
     assert not fake.CALLS
+
+
+def test_the_words_p_scan_leaves_uncertain_reach_every_arms_score(run, monkeypatch):
+    run(fake_text="page")
+    pscan = {"words": [["page", []]], "cnn_prob": [0.5], "cpu_s": 1.0, "pass": "cost",
+             "package": {"model_meta": {"p_lo": 0.15, "p_hi": 0.85}}}  # fmt: skip
+    monkeypatch.setattr(harness.arms, "cached", lambda path=None: {
+        ("P-scan", PAGE): pscan} if path is None else {})  # fmt: skip
+    harness.submit("pilot")
+    model, free = harness.score("pilot", partial=True)
+    assert free["band"] == [0.15, 0.85] and free["probs"] == [[0, 0, 0.5]]
+    for row in (model, free):
+        assert row["subsets"] == {"uncertain": {"live": 1, "live_live": 1}}
+    pscan["cnn_prob"] = [0.85]  # decided: P-scan marks a word at p_hi
+    model, _ = harness.score("pilot", partial=True)
+    assert model["subsets"] == {"uncertain": {}}

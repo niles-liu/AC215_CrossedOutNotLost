@@ -37,7 +37,7 @@ from bench.common import (
     sha256_bytes, tags_in_force, write_jsonl,
 )  # fmt: skip
 from bench.providers import OUTPUT_LIMIT, Reply, Request, now
-from bench.score import ParseError, normalize, parse, score_page, tokens_from_words
+from bench.score import ParseError, normalize, parse, score_page, tokens_from_words, uncertain
 
 MAX_ATTEMPTS = 4
 FINAL = {"ok", "refusal", "length", "parse_error"}
@@ -557,7 +557,8 @@ def dry_run(stages: list[str], smoke: bool = False) -> float:
 def outputs(stage: str) -> list[dict]:
     """Every final answer of the stage as tokens (None for a failed page), parsed now with the
     scorer as it stands, and its status as that parse reads it (an answer the scorer now reads
-    is `ok`, one it can't is a `parse_error`); then the free arms on the stage's pages."""
+    is `ok`, one it can't is a `parse_error`); then the free arms on the stage's pages: P-scan's
+    tokens carry its `cnn_prob`, and its output the model meta's band (`band`)."""
     _refuse_mismatches(stage)
     _, meta = build(stage)
     atts = attempts(stage)
@@ -591,16 +592,18 @@ def outputs(stage: str) -> list[dict]:
         for arm in arms.ARMS:
             if (rec := cache.get((arm, pid))) is not None:
                 if "words" in rec:
-                    toks = tokens_from_words(rec["words"])
+                    toks = tokens_from_words(rec["words"], rec.get("cnn_prob"))
                 else:  # B-naive outputs every word live (PREREG, Arms and inputs)
                     toks = parse(rec["text"], marks=arm != "B-naive")
                 # billed: CPU time from the pinned cost pass; latency: the default-thread pass
                 cpu = rec.get("cpu_s") if rec.get("pass") == "cost" else None
                 usd = None if cpu is None or rate is None else cpu * rate / 3600
+                meta_ = (rec.get("package") or {}).get("model_meta") or {}
+                band = {"band": [meta_["p_lo"], meta_["p_hi"]]} if "p_lo" in meta_ else {}
                 out.append({"arm": arm, "page_id": pid, "model": arm, "status": "ok",
                             "cpu_s": cpu, "cost_usd": usd, "priced": usd is not None,
                             "latency_s": timed.get((arm, pid), {}).get("wall_s"),
-                            "tokens": toks})  # fmt: skip
+                            "tokens": toks, **(band if arm == "P-scan" else {})})  # fmt: skip
     return out
 
 
@@ -627,8 +630,12 @@ def score(stage: str, partial: bool = False) -> list[dict]:
             f"{stage} is incomplete ({'; '.join(gaps)}); score with --partial to see it anyway"
         )
     pages = {p["page_id"]: p for p in load_pages(*SETS)}
+    outs = outputs(stage)
+    # the cascade's words: per page, those P-scan leaves uncertain (PREREG, Scoring)
+    unsure = {o["page_id"]: uncertain(pages[o["page_id"]], o["tokens"], *o["band"])
+              for o in outs if o["arm"] == "P-scan" and "band" in o}  # fmt: skip
     rows = []
-    for o in outputs(stage):
+    for o in outs:
         page = pages[o["page_id"]]
         base = {k: v for k, v in o.items() if k not in ("tokens", "text")}
         base |= {"run_id": stage, "set": page["set"], "cluster": page["cluster"]}
@@ -638,7 +645,8 @@ def score(stage: str, partial: bool = False) -> list[dict]:
         if o.get("qa_id"):
             rows.append({**base, "answer": qa_outcome(o["qa_id"], o)})
         else:
-            rows.append({**base, **score_page(page, o["tokens"])})
+            subsets = {"uncertain": unsure[page["page_id"]]} if page["page_id"] in unsure else None
+            rows.append({**base, **score_page(page, o["tokens"], subsets=subsets)})
     write_jsonl(RUNS / stage / "scores.jsonl", rows)
     return rows
 

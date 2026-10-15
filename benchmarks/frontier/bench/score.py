@@ -17,8 +17,9 @@ Choices the PREREG text leaves open, fixed here:
 - Output tokens that normalize to nothing (leftover markup, lone punctuation) are dropped, and an
   output with no token left is no usable output: a failure.
 - A JSON verdict is read case-insensitively. An item without a text gives no token, as a word left
-  out would; a `words` list with no item that has one fails to parse. A word's `confidence`, when
-  it is a number, stays with its tokens (for the calibration analysis).
+  out would; a `words` list with no item that has one fails to parse.
+- A JSON word's `confidence` written as a string counts as its number. A boolean or any other
+  non-number, or a verdict other than `struck` or `clean`, gives the word no probability.
 - Joins go both ways: an output token equal to two adjacent ground-truth words joined aligns to
   both, and two adjacent output tokens equal to one ground-truth word joined align to it (hyphens
   ignored, edge punctuation kept inside the joined text).
@@ -84,7 +85,7 @@ UNREAD, UNREAD_COST = "�", 1.5  # a word no one could read, and its cost again
 class Token(NamedTuple):
     text: str
     marks: tuple[bool, ...]  # per character: marked as struck
-    confidence: float | None = None  # a JSON answer's, for its word
+    p_struck: float | None = None  # the arm's probability that its word is struck, if it gives one
 
 
 class ParseError(ValueError):
@@ -164,7 +165,7 @@ def _last_json_object(text: str) -> dict:
     while (start := text.find("{", pos)) != -1:
         try:
             obj, end = decoder.raw_decode(text, start)
-        except json.JSONDecodeError:
+        except ValueError:  # not JSON here, or a number too long to read
             pos = start + 1
             continue
         if isinstance(obj, dict):
@@ -187,27 +188,46 @@ def _parse_json(text: str) -> list[Token]:
         part = w.get("chars") if isinstance(w.get("chars"), str) else ""
         start = word.find(part) if part else -1
         s, e = (start, start + len(part)) if start >= 0 else (0, len(word))
-        struck = str(w.get("verdict", "")).strip().lower() == "struck"
-        conf = w.get("confidence")
-        conf = float(conf) if type(conf) in (int, float) else None
+        verdict = str(w.get("verdict", "")).strip().lower()
+        p = _p_struck(verdict, w.get("confidence"))
         # the verdict alone marks a JSON word: a combining stroke in its text is dropped, not read
-        chars = [(c, struck and s <= i < e, c in COMBINING, False) for i, c in enumerate(word)]
-        tokens += [t._replace(confidence=conf) for t in _tokenize(chars)]
+        chars = [(c, verdict == "struck" and s <= i < e, c in COMBINING, False)
+                 for i, c in enumerate(word)]  # fmt: skip
+        tokens += [t._replace(p_struck=p) for t in _tokenize(chars)]
     if not tokens:
         raise ParseError("the last JSON object has no word with a text")
     return tokens
 
 
-def tokens_from_words(words: list[tuple[str, list[list[int]]]]) -> list[Token]:
+def _p_struck(verdict: str, confidence) -> float | None:
+    """A JSON word's probability of being struck, from its verdict and its confidence in it."""
+    if verdict not in ("struck", "clean") or isinstance(confidence, bool):
+        return None
+    try:
+        c = float(confidence)
+    except TypeError, ValueError, OverflowError:
+        return None
+    if not 0 <= c <= 1:  # NaN fails too
+        return None
+    return c if verdict == "struck" else 1 - c
+
+
+def tokens_from_words(
+    words: list[tuple[str, list[list[int]]]], probs: list[float | None] | None = None
+) -> list[Token]:
     """Tokens from word records: each word's text with its marked character spans (the package's
-    arms, P-native and P-scan). Marks come from the spans alone: a U+0336 in the text is dropped,
-    not read as a mark (PREREG, Arms and inputs)."""
-    chars = []
-    for text, spans in words:
-        chars += [(c, any(s <= i < e for s, e in spans), c in COMBINING, False)
-                  for i, c in enumerate(text)]  # fmt: skip
-        chars.append((" ", False, False, True))
-    return _tokenize(chars)
+    arms, P-native and P-scan), and with `probs`, each word's probability of being struck (P-scan's
+    `cnn_prob`, None where the package scored none). Marks come from the spans alone: a U+0336 in
+    the text is dropped, not read as a mark (PREREG, Arms and inputs)."""
+    if probs is not None and len(probs) != len(words):
+        raise ValueError(f"{len(probs)} probabilities for {len(words)} words")
+    out = []
+    for i, (text, spans) in enumerate(words):
+        chars = [(c, any(s <= x < e for s, e in spans), c in COMBINING, False)
+                 for x, c in enumerate(text)]  # fmt: skip
+        p = probs[i] if probs is not None else None
+        out += [t._replace(p_struck=p) for t in _tokenize(chars)]
+    return out
 
 
 def tokens_from_text(text: str, marks: list[bool]) -> list[Token]:
@@ -414,11 +434,21 @@ def outcome(n_chars: int, n_aligned: int, n_marked: int) -> str:
     return "absent" if 2 * n_aligned < n_chars else "live"
 
 
-def score_page(page: dict, tokens: list[Token] | None, details: bool = False) -> dict:
+def score_page(
+    page: dict,
+    tokens: list[Token] | None,
+    details: bool = False,
+    subsets: dict[str, Collection[int]] | None = None,
+) -> dict:
     """Counts for one arm on one page. `tokens` None, or none that normalize to anything, is a
-    failed page, scored worst case: every struck sub-token live and every live one absent. With
-    `details`, also each sub-token's outcome, the output tokens aligned to its word, and the
-    inserted tokens, for the audit."""
+    failed page, scored worst case: every struck sub-token live and every live one absent.
+    `subsets` names sets of word indices whose sub-tokens are also counted apart (the cascade's
+    words P-scan leaves uncertain). Where tokens carry a probability of being struck, `probs`
+    lists [word, struck, probability] per scored word they align to: whether it holds a struck
+    sub-token, and the highest of its tokens' probabilities, as a word is struck when any part of
+    it is (the calibration). With `details`, also each
+    sub-token's outcome, the output tokens aligned to its word, and the inserted tokens, for the
+    audit."""
     words = page["words"]
     if tokens is not None and not any(normalize(t.text)[0] for t in tokens):
         tokens = None  # no usable output
@@ -426,15 +456,24 @@ def score_page(page: dict, tokens: list[Token] | None, details: bool = False) ->
     wild = [j for j, w in enumerate(words) if w["masked"] and w["text"] == UNREAD]
     texts = [w["text"] for w in words]
     hits, used = match(tokens, texts, wild=wild) if tokens is not None else ({}, {})
+    feeds: dict[int, list[int]] = {}  # per word, the output tokens aligned to it
+    for k, js in used.items():
+        for j in js:
+            feeds.setdefault(j, []).append(k)
     counts = dict.fromkeys(COUNTS, 0)
     strata: dict[str, dict] = {}
+    within = {name: set(js) for name, js in (subsets or {}).items()}
+    apart: dict[str, dict] = {name: {} for name in within}
+    with_p = tokens is not None and any(t.p_struck is not None for t in tokens)
     whole_page = ("N1",) if page.get("n1") else ()  # G0's strike-free pages, a stratum too
-    rows = []
+    rows, probs = [], []
     for j, w in enumerate(words):
         if not scored[j]:
             continue
         mapped, got = set(normalize(w["text"])[1]), hits.get(j, {})
         names = (*w.get("strata", ()), *whole_page)
+        mine = [apart[name] for name, js in within.items() if j in js]
+        holds_struck = None  # until one of the word's sub-tokens is scored
         for s, e, struck in sub_tokens(w):
             chars = [p for p in range(s, e) if p in mapped]
             if not chars:
@@ -445,15 +484,18 @@ def score_page(page: dict, tokens: list[Token] | None, details: bool = False) ->
             else:
                 n_marked = sum(got.get(p, False) for p in chars)
                 result = outcome(len(chars), sum(p in got for p in chars), n_marked)
+            holds_struck = bool(holds_struck) or struck
             kind = "struck" if struck else "live"
-            for c in (counts, *(strata.setdefault(x, {}) for x in names)):
+            for c in (counts, *(strata.setdefault(x, {}) for x in names), *mine):
                 c[kind] = c.get(kind, 0) + 1
                 c[f"{kind}_{result}"] = c.get(f"{kind}_{result}", 0) + 1
             if details:
-                feeds = [k for k, js in used.items() if j in js]
                 rows.append({"word": j, "span": [s, e], "struck": struck, "outcome": result,
-                             "tokens": feeds,
-                             "confidence": [tokens[k].confidence for k in feeds]})  # fmt: skip
+                             "tokens": feeds.get(j, [])})  # fmt: skip
+        ps = [tokens[k].p_struck for k in feeds.get(j, ())] if with_p else []
+        ps = [p for p in ps if p is not None]
+        if holds_struck is not None and ps:
+            probs.append([j, int(holds_struck), round(max(ps), 4)])
 
     inserted = [k for k, js in used.items() if not js]
     counts["inserted"] = len(inserted)
@@ -467,10 +509,27 @@ def score_page(page: dict, tokens: list[Token] | None, details: bool = False) ->
     result = {**counts, "failed": tokens is None}
     if strata:
         result["strata"] = strata
+    if subsets is not None:
+        result["subsets"] = apart
+    if with_p:
+        result["probs"] = probs
     if details:
         result["details"] = rows
         result["inserted_tokens"] = inserted
     return result
+
+
+def uncertain(page: dict, tokens: list[Token] | None, lo: float, hi: float) -> set[int]:
+    """The scored words the package leaves uncertain (PREREG, Scoring, the cascade): those with a
+    token of `tokens` (P-scan's) aligned to them whose probability lies strictly between `lo` and
+    `hi`. At either bound the package has decided: struck from `hi`, clean to `lo`."""
+
+    def unsure(k: int) -> bool:
+        p = tokens[k].p_struck
+        return p is not None and lo < p < hi
+
+    rows = score_page(page, tokens, details=True)["details"]
+    return {r["word"] for r in rows if any(unsure(k) for k in r["tokens"])}
 
 
 def _live_text(words, scored, tokens, used) -> tuple[list[str], list[str]]:

@@ -4,7 +4,8 @@ flagship check, the results tables and the canary's drift check.
     python -m bench report endpoints [test] [--without-failures]
     python -m bench report rbest [ladder]            # R-best, runner-up and image (ladder-tiled)
     python -m bench report flagship-check            # each flagship's R-best against its runner-up
-    python -m bench report tables <stage>            # per arm and set, cluster, G0 stratum -> CSV
+    python -m bench report tables <stage>            # per arm and set, cluster, G0 stratum, the
+                                                     # calibration and the cascade -> CSV
     python -m bench report canary                    # drift between each model's canary runs
 
 G2's strict subset, the bills introduced after the cutoff, is reported beside G2 as the set
@@ -25,8 +26,14 @@ from bench.score import COUNTS
 from bench.stats import bootstrap_ci, f1_sign_flip_p, holm, sign_flip_p
 
 MIN_STRUCK, MIN_CLUSTERS, ALPHA, POINT = 200, 6, 0.025, 0.01
+DRIFT_P = 0.05  # the canary's two-sided test (PREREG, Operations)
 STRICT = "G2-strict"
 QA_ANSWERS = ("live", "struck", "both", "neither", "failed")
+BINS = 10  # the reliability diagrams' equal-width bins
+KEEP = ("struck", "leakage", "unmarked", "over_marked", "over_absent", "f1")  # a subset's metrics
+OUTCOMES = ("struck", "struck_live", "struck_marked", "struck_absent",
+            "live", "live_live", "live_marked", "live_absent")  # fmt: skip
+WHOLE = ("leakage", "over_marked", "f1")  # the cascade's whole-page metrics
 
 
 def scores(stage: str) -> list[dict]:
@@ -303,10 +310,92 @@ def flagship_check(stage: str = "flagship-check") -> dict[str, dict]:
 # ------------------------------------------------------------------------------------- tables
 
 
+def calibration(rows: list[dict]) -> tuple[list[dict], list[dict]]:
+    """PREREG, Scoring (exploratory): per arm whose answers give each word a probability of being
+    struck (R4–R6) and set, over the words both it and P-scan gave one on the same pages (P-scan's
+    candidates), each side's expected calibration error and Brier score, and its reliability
+    diagram: per tenth of probability, the words, their mean probability and the share struck.
+    `model_words` and `p_scan_words` count the words each side gave a probability on those pages."""
+    pscan = {r["page_id"]: {j: p for j, _, p in r["probs"]}
+             for r in rows if r["arm"] == "P-scan" and "probs" in r}  # fmt: skip
+    pairs: dict[tuple, list[tuple]] = {}  # (arm, set) -> [(struck, model p, P-scan p)]
+    cover: dict[tuple, Counter] = {}
+    for r in rows:
+        if ":" in r["arm"] and "probs" in r and (theirs := pscan.get(r["page_id"])) is not None:
+            key = (r["arm"], r["set"])
+            pairs.setdefault(key, []).extend(
+                (y, p, theirs[j]) for j, y, p in r["probs"] if j in theirs
+            )
+            cover.setdefault(key, Counter()).update(
+                {"model_words": len(r["probs"]), "p_scan_words": len(theirs)}
+            )
+    summary, bins = [], []
+    for (arm, set_), got in sorted(pairs.items()):
+        if not got:
+            continue
+        row = {"arm": arm, "set": set_, "words": len(got), "struck": sum(y for y, _, _ in got),
+               **cover[(arm, set_)]}  # fmt: skip
+        for side, at, prefix in (("model", 1, ""), ("P-scan", 2, "p_scan_")):
+            points = [(x[0], x[at]) for x in got]
+            diagram, row[f"{prefix}ece"], row[f"{prefix}brier"] = _reliability(points)
+            bins += [{"arm": arm, "set": set_, "side": side, **b} for b in diagram]
+        summary.append(row)
+    return summary, bins
+
+
+def _reliability(points: list[tuple[int, float]]) -> tuple[list[dict], float, float]:
+    """(struck, probability) points: the reliability diagram in BINS equal-width bins (1.0 in the
+    last, empty bins left out), the expected calibration error and the Brier score."""
+    by: dict[int, list[tuple[int, float]]] = {}
+    for y, p in points:  # rounded first, so 1 - 0.9 lands in the tenth it names
+        by.setdefault(min(int(round(p * BINS, 9)), BINS - 1), []).append((y, p))
+    diagram = [{"bin": b / BINS, "words": len(v), "mean_p": sum(p for _, p in v) / len(v),
+                "struck_share": sum(y for y, _ in v) / len(v)}
+               for b, v in sorted(by.items())]  # fmt: skip
+    n = len(points)
+    ece = sum(d["words"] * abs(d["mean_p"] - d["struck_share"]) for d in diagram) / n
+    return diagram, ece, sum((p - y) ** 2 for y, p in points) / n
+
+
+def cascade(rows: list[dict]) -> list[dict]:
+    """PREREG, Scoring (exploratory): per model arm and set, its outcomes on the words P-scan
+    leaves uncertain (a token's `cnn_prob` strictly inside the model meta's band), against P-scan's
+    on the same words of the same pages (`pages` counts those with such a word); and the whole
+    pages with the model answering those words and P-scan the rest (`cascade_page_*`), against
+    P-scan's alone (`p_scan_page_*`)."""
+    pscan = {r["page_id"]: r for r in rows
+             if r["arm"] == "P-scan" and "uncertain" in r.get("subsets", {})}  # fmt: skip
+    acc: dict[tuple, dict[str, list]] = {}
+    for r in rows:
+        if ":" in r["arm"] and "uncertain" in r.get("subsets", {}) and r["page_id"] in pscan:
+            alone = pscan[r["page_id"]]
+            mine, theirs = r["subsets"]["uncertain"], alone["subsets"]["uncertain"]
+            a = acc.setdefault((r["arm"], r["set"]), {"mine": [], "theirs": [], "joint": [],
+                                                       "alone": []})  # fmt: skip
+            a["mine"].append(mine)
+            a["theirs"].append(theirs)
+            a["alone"].append(alone)
+            a["joint"].append({k: alone.get(k, 0) - theirs.get(k, 0) + mine.get(k, 0)
+                               for k in OUTCOMES})  # fmt: skip
+    out = []
+    for (arm, set_), a in sorted(acc.items()):
+        if not any(a["theirs"]):  # P-scan left nothing uncertain on these pages
+            continue
+        m, t = metrics(a["mine"]), metrics(a["theirs"])
+        joint, alone = metrics(a["joint"]), metrics(a["alone"])
+        out.append({"arm": arm, "set": set_, "pages": sum(map(bool, a["theirs"])),
+                    "struck": m["struck"], "live": sum(c.get("live", 0) for c in a["mine"]),
+                    **{k: m[k] for k in KEEP[1:]}, **{f"p_scan_{k}": t[k] for k in KEEP[1:]},
+                    **{f"cascade_page_{k}": joint[k] for k in WHOLE},
+                    **{f"p_scan_page_{k}": alone[k] for k in WHOLE}})  # fmt: skip
+    return out
+
+
 def tables(stage: str) -> list[dict]:
     """Per arm and set, every metric (results.csv), and per cluster beside it (clusters.csv);
-    per G0 stratum (strata.csv); the QA probe's answers per arm (qa.csv). The sensitivity analysis
-    without failed pages is `endpoints --without-failures`."""
+    per G0 stratum (strata.csv); the QA probe's answers per arm (qa.csv); the calibration
+    (calibration.csv, its diagrams in calibration_bins.csv) and the cascade (cascade.csv). The
+    sensitivity analysis without failed pages is `endpoints --without-failures`."""
     every = scores(stage)
     rows = [r for r in every if "struck" in r]
     out = []
@@ -333,15 +422,20 @@ def tables(stage: str) -> list[dict]:
             acc = strata.setdefault((r["arm"], name), {})
             for key, v in c.items():
                 acc[key] = acc.get(key, 0) + v
-    keep = ("struck", "leakage", "unmarked", "over_marked", "over_absent", "f1")
-    per_stratum = [{"arm": arm, "stratum": name, **{k: metrics([c])[k] for k in keep}}
+    per_stratum = [{"arm": arm, "stratum": name, **{k: metrics([c])[k] for k in KEEP}}
                    for (arm, name), c in sorted(strata.items())]  # fmt: skip
     _csv(RUNS / stage / "strata.csv", per_stratum)
+    summary, bins = calibration(rows)
+    _csv(RUNS / stage / "calibration.csv", summary)
+    _csv(RUNS / stage / "calibration_bins.csv", bins)
+    _csv(RUNS / stage / "cascade.csv", cascade(rows))
     return out
 
 
 def _csv(path, rows: list[dict]) -> None:
+    """Write the rows, or with none, remove what an earlier run wrote there."""
     if not rows:
+        path.unlink(missing_ok=True)
         return
     with path.open("w", newline="", encoding="utf-8-sig") as f:  # the BOM lets Excel read P→M
         w = csv.DictWriter(f, fieldnames=list(rows[0]))
@@ -350,8 +444,11 @@ def _csv(path, rows: list[dict]) -> None:
 
 
 def canary() -> list[dict]:
-    """Drift: a model's end-of-window canary leakage outside the range of its three start runs,
-    over the runs the model took part in, on the pages all of them scored."""
+    """Drift (PREREG, Operations): per model, its end-of-window canary run against the mean of its
+    start runs, page by page (struck sub-tokens left live), by a two-sided sign-flip test over the
+    pages all its runs scored that hold a strike; p below DRIFT_P reads as drift. Each run's
+    leakage is reported beside it. (With three start runs and no drift, an end run falls outside
+    their range half the time, so the range alone is no test.)"""
     runs = {n: scores(f"canary-{n}") for n in (1, 2, 3, 4)
             if (RUNS / f"canary-{n}" / "scores.jsonl").exists()}  # fmt: skip
     out = []
@@ -365,10 +462,15 @@ def canary() -> list[dict]:
         leak = {
             n: metrics([r for r in v if r["page_id"] in common])["leakage"] for n, v in mine.items()
         }
-        start = [x for n, x in leak.items() if n < 4 and math.isfinite(x)]
-        end = leak.get(4, math.nan)
-        drift = bool(start) and math.isfinite(end) and not min(start) <= end <= max(start)
-        out.append({"model": model, "pages": len(common), "leakage": leak, "drift": drift})
+        starts, p = [n for n in (1, 2, 3) if n in mine], None
+        if 4 in mine and starts:
+            by = {n: {r["page_id"]: r for r in mine[n]} for n in (*starts, 4)}
+            pages = sorted(pid for pid in common if by[4][pid]["struck"])
+            base = {pid: np.mean([by[n][pid]["struck_live"] for n in starts]) for pid in pages}
+            d = np.array([by[4][pid]["struck_live"] - base[pid] for pid in pages])
+            p = min(1.0, 2 * min(sign_flip_p(d), sign_flip_p(-d)))
+        out.append({"model": model, "pages": len(common), "leakage": leak, "p": p,
+                    "drift": p is not None and p < DRIFT_P})  # fmt: skip
     return out
 
 

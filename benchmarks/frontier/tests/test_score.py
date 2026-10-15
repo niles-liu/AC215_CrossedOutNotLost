@@ -5,7 +5,7 @@ import json
 import pytest
 
 from bench.score import (
-    UNREAD, ParseError, align_words, normalize, parse, score_page, tokens_from_words,
+    UNREAD, ParseError, align_words, normalize, parse, score_page, tokens_from_words, uncertain,
 )  # fmt: skip
 
 
@@ -350,7 +350,7 @@ def test_nested_strike_tags_mark_everything_inside_the_outer_pair():
     assert outcomes(page("x", "y"), "x <del>y") == [("x", "live"), ("y", "live")]  # unpaired
 
 
-def test_a_json_item_without_text_is_left_out_and_confidence_kept():
+def test_a_json_item_without_text_is_left_out_and_its_probability_kept():
     pg = page("the", ("fifth", FULL), "clause")
     text = answer({"text": "the", "verdict": "clean"}, {"text": None, "verdict": "unsure"},
                   {"text": "fifth", "verdict": "struck", "confidence": 0.9},
@@ -358,7 +358,40 @@ def test_a_json_item_without_text_is_left_out_and_confidence_kept():
     assert outcomes(pg, text, json_answer=True) == [
         ("the", "live"), ("fifth", "marked"), ("clause", "live"),
     ]  # fmt: skip
-    assert [t.confidence for t in parse(text, json_answer=True)] == [None, 0.9, None]
+    assert [t.p_struck for t in parse(text, json_answer=True)] == [None, 0.9, None]
+
+
+# ------------------------------------------------- the calibration and the cascade, 2026-10-15
+
+
+@pytest.mark.parametrize("verdict, confidence, p", [
+    ("struck", 0.9, 0.9), ("clean", 0.8, 0.2), ("Clean", "0.75", 0.25), ("unsure", 0.7, None),
+    ("struck", 1.5, None), ("struck", True, None), ("struck", "nan", None), ("clean", None, None),
+])  # fmt: skip
+def test_a_json_words_probability_of_being_struck(verdict, confidence, p):
+    (token,) = parse(answer({"text": "x", "verdict": verdict, "confidence": confidence}), True)
+    assert token.p_struck == pytest.approx(p) if p is not None else token.p_struck is None
+
+
+def test_a_word_takes_its_tokens_highest_probability_and_whether_it_holds_a_strike():
+    pg = page("the", ("semi-monthly", [[0, 5]]), "clause", {"text": "Page", "furniture": True})
+    words = [("the", []), ("semi-", [[0, 5]]), ("monthly", []), ("clause", []), ("Page", [])]
+    tokens = tokens_from_words(words, [0.01, 0.9, 0.5, None, 0.2])
+    assert score_page(pg, tokens)["probs"] == [[0, 0, 0.01], [1, 1, 0.9]]  # furniture apart
+    assert "probs" not in score_page(pg, parse("the semi-monthly clause"))  # no probabilities
+    with pytest.raises(ValueError, match="2 probabilities for 5 words"):
+        tokens_from_words(words, [0.1, 0.2])
+
+
+def test_the_words_p_scan_leaves_uncertain_are_counted_apart():
+    pg = page("the", ("fifth", FULL), "clause")
+    pscan = tokens_from_words([("the", []), ("fifth", []), ("clause", [])], [0.01, 0.6, 0.9])
+    assert uncertain(pg, pscan, 0.15, 0.85) == {1}
+    model = score_page(pg, parse("the ~~fifth~~ clause"), subsets={"uncertain": {1}})
+    assert model["subsets"] == {"uncertain": {"struck": 1, "struck_marked": 1}}
+    failed = score_page(pg, None, subsets={"uncertain": {1, 2}})  # worst case there too
+    assert failed["subsets"]["uncertain"] == {"struck": 1, "struck_live": 1, "live": 1,
+                                              "live_absent": 1}  # fmt: skip
 
 
 def test_early_ties_take_the_earliest_copy_and_keep_joins_and_splits():
@@ -383,3 +416,20 @@ def test_a_soft_hyphen_aligns_like_the_printed_hyphen():
         ("regu­", "live"), ("lation", "live"), ("applies", "live"),
     ]  # fmt: skip
     assert outcomes(pg, "regu- lation applies") == outcomes(pg, "regulation applies")
+
+
+def test_the_uncertain_band_excludes_its_edges_and_takes_any_aligned_token():
+    pg = page("a", "b", "c", "pre-test")
+    pscan = tokens_from_words([("a", []), ("b", []), ("c", []), ("pre", []), ("test", [[0, 4]])],
+                              [0.15, 0.85, 0.1501, 0.036, 0.965])  # fmt: skip
+    # at 0.15 and 0.85 the package has decided; "pre-test" averages 0.5 but both halves decided
+    assert uncertain(pg, pscan, 0.15, 0.85) == {2}
+    assert uncertain(pg, None, 0.15, 0.85) == set()  # a failed page leaves nothing uncertain
+
+
+def test_numbers_too_large_to_read_fail_quietly():
+    (token,) = parse(answer({"text": "x", "verdict": "struck", "confidence": 10**400}), True)
+    assert token.p_struck is None
+    huge = '{"words": [{"text": "x", "verdict": "clean", "confidence": 1' + "0" * 5000 + "}]}"
+    with pytest.raises(ParseError):  # a parse failure, scored as one, not a crash
+        parse(huge, json_answer=True)
