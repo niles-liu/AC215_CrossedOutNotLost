@@ -4,13 +4,13 @@ import pytest
 
 from bench import plans
 
-TEST, DEV = "G0.test-000.p0", "G0.dev-000.p0"
+TEST, DEV, SCAN = "G0.test-000.p0", "G0.dev-000.p0", "G5.0001-001.p0"
 
 
 @pytest.fixture
 def arms(monkeypatch):
     """The arms a stage sends, for two providers' flagships, a ladder model, Grok and the ceiling
-    model, over one test page and one dev page."""
+    model, over one test page, one dev page and one G5 page."""
     models = {
         "flag-a": {"role": "flagship", "provider": "a"},
         "small-a": {"role": "ladder", "provider": "a"},
@@ -24,12 +24,15 @@ def arms(monkeypatch):
         "xai": {"rbest": "R3", "image": "C2"},
     }
     monkeypatch.setattr(plans, "config", {"models": models, "choices": choices}.__getitem__)
-    monkeypatch.setattr(plans, "test_pages", lambda: [{"page_id": TEST}])
+    monkeypatch.setattr(plans, "test_pages", lambda: [{"page_id": TEST, "set": "G0"}])
+    monkeypatch.setattr(plans, "g5_pages", lambda: [{"page_id": SCAN, "set": "G5"}])
     monkeypatch.setattr(plans, "dev_pages", lambda: {"ladder": [DEV]})
-    monkeypatch.setattr(plans, "_splits", lambda: {TEST: "test", DEV: "dev"})
+    monkeypatch.setattr(plans, "_splits", lambda: {TEST: "test", DEV: "dev", SCAN: "test"})
     monkeypatch.setattr(plans, "guard_test_pages", lambda pages: None)  # tested in test_arms
-    monkeypatch.setattr(plans, "LATENCY_PAGES", 1)
-    return lambda stage: {i.cell.arm for i in plans.items(stage)}
+    monkeypatch.setattr(plans, "LATENCY_PAGES", 2)
+    return lambda stage, page=None: {
+        i.cell.arm for i in plans.items(stage) if page in (None, i.page_id)
+    }
 
 
 def test_gpt6_goes_at_flex_but_the_smoke_test_and_latency_sample_use_the_standard_tier():
@@ -51,6 +54,14 @@ def test_the_test_stage_sends_c1p_at_r0_tiles_where_chosen_and_paraphrases_to_fl
     assert not any(a.startswith("ceiling") for a in sent)
 
 
+def test_g5_runs_r0_and_r_best_on_c2_and_r_best_tiled_where_chosen(arms):
+    assert arms("test", SCAN) == {
+        "flag-a:R0:C2", "flag-a:R4:C2", "flag-a:R4:C2-tiled",
+        "small-a:R0:C2", "small-a:R4:C2", "small-a:R4:C2-tiled",
+        "flag-b:R0:C2", "flag-b:R2:C2", "grok:R0:C2", "grok:R3:C2",
+    }  # fmt: skip
+
+
 def test_xais_pdf_route_runs_at_r0_only(arms):
     grok = {a for a in arms("test") if a.startswith("grok:") and ":p" not in a}
     assert grok == {"grok:R0:C1", "grok:R0:C2", "grok:R1:C2", "grok:R3:C2", "grok:R0:C1p"}
@@ -59,4 +70,18 @@ def test_xais_pdf_route_runs_at_r0_only(arms):
 def test_the_ladder_picks_r_best_on_c2_then_tries_it_tiled_and_latency_times_r_best(arms):
     assert arms("ladder") == {f"small-a:R{i}:C2" for i in range(7)}
     assert arms("ladder-tiled") == {"small-a:R4:C2-tiled"}
-    assert arms("latency") == {"flag-a:R4:C2", "small-a:R4:C2", "flag-b:R2:C2", "grok:R3:C2"}
+    timed = {"flag-a:R4:C2", "small-a:R4:C2", "flag-b:R2:C2", "grok:R3:C2"}
+    assert arms("latency", TEST) == arms("latency", SCAN) == timed  # G5 is in the sample too
+
+
+def test_the_latency_sample_takes_every_test_set_in_proportion(monkeypatch):
+    sizes = {"G0": 53, "G1": 73, "G2": 51, "G5": 50}
+    pages = [{"page_id": f"{s}.d.p{i}", "set": s} for s, n in sizes.items() for i in range(n)]
+    models, choices = {"m": {"role": "flagship", "provider": "a"}}, {"a": {"rbest": "R2"}}
+    monkeypatch.setattr(plans, "config", {"models": models, "choices": choices}.__getitem__)
+    monkeypatch.setattr(plans, "test_pages", lambda: [p for p in pages if p["set"] != "G5"])
+    monkeypatch.setattr(plans, "g5_pages", lambda: [p for p in pages if p["set"] == "G5"])
+    monkeypatch.setattr(plans, "_splits", lambda: {p["page_id"]: "test" for p in pages})
+    monkeypatch.setattr(plans, "guard_test_pages", lambda pages: None)
+    drawn = [i.page_id for i in plans.items("latency")]
+    assert [sum(p.startswith(f"{s}.") for p in drawn) for s in sizes] == [7, 10, 7, 6]

@@ -3,11 +3,12 @@
 Records (PREREG.md, Records), all JSONL, one per line:
 
 - A ground-truth page, in `data/gt/<set>.jsonl`: `page_id` (`<set>.<doc>.p<page>`), `set` (G0, G1,
-  G2), `split` (dev, test), `doc`, `page` (0-based), `cluster` (the statistics' unit: a G0 page, a
-  G1 document, a G2 bill), `pdf` (relative to the benchmark root) and `pdf_sha256`, and `words` in
-  PyMuPDF's extraction order, each `{text, bbox, struck, masked, furniture, line}` (+ `strata` on
-  G0): `bbox` in page fractions, `struck` a list of `[start, end)` character spans, `line` the
-  word's `[block, line]`.
+  G2, G5), `split` (dev, test), `doc`, `page` (0-based), `cluster` (the statistics' unit: a G0
+  page, a G1 document, a G2 bill, a G5 page), `pdf` (the source file relative to the benchmark
+  root: a PDF, or on G5 the page's scan, a PNG) and `pdf_sha256`, and `words` in PyMuPDF's
+  extraction order (G5: the transcription's), each `{text, bbox, struck, masked, furniture, line}`
+  (+ `strata` on G0): `bbox` in page fractions (none on G5), `struck` a list of `[start, end)`
+  character spans, `line` the word's `[block, line]`.
 - A response (one per attempt), in `runs/<run>/responses.jsonl`; see `harness.py`.
 - A score (one per arm and page), in `runs/<run>/scores.jsonl`; see `score.py`.
 """
@@ -38,6 +39,7 @@ RUNS = ROOT / "runs"
 CONFIG = ROOT / "config"
 PREREG1 = CONFIG / "prereg1.json"  # the data prereg-1 tags, written by `plans freeze`
 PROMPTS = ROOT / "prompts"
+SETS = ("G0", "G1", "G2", "G5")  # the page sets the harness runs
 
 
 def sha256_bytes(data: bytes) -> str:

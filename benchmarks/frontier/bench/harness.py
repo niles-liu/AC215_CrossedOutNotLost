@@ -32,7 +32,7 @@ from datetime import UTC, datetime
 
 from bench import arms, plans, prompts, providers, render
 from bench.common import (
-    GT, ROOT, RUNS, append_jsonl, config, harness_commit, load_pages, lock, read_jsonl,
+    GT, ROOT, RUNS, SETS, append_jsonl, config, harness_commit, load_pages, lock, read_jsonl,
     sha256_bytes, tags_in_force, write_jsonl,
 )  # fmt: skip
 from bench.providers import OUTPUT_LIMIT, Reply, Request
@@ -99,7 +99,7 @@ def build(stage: str, write: bool = False) -> tuple[list[Request], dict[str, dic
     models = config("models")
     reqs, meta, items = [], {}, plans.items(stage)
     wanted = {i.page_id for i in items}
-    render.require_current([p for p in load_pages("G0", "G1", "G2") if p["page_id"] in wanted])
+    render.require_current([p for p in load_pages(*SETS) if p["page_id"] in wanted])
     for item in items:
         cell = item.cell
         model = {**models[cell.model], "key": cell.model}
@@ -575,7 +575,8 @@ def unfinished(stage: str) -> list[str]:
     todo = Counter(r.model for r in reqs if not is_final(atts.get(r.custom_id)))
     out = [f"{m}: {n} requests not final" for m, n in sorted(todo.items())]
     pages = dict.fromkeys(m["page_id"] for m in meta.values())
-    missing = Counter(a for p in pages for a in arms.ARMS if (a, p) not in cache)
+    missing = Counter(a for p in pages for a in arms.ARMS
+                      if arms.applies(a, p) and (a, p) not in cache)  # fmt: skip
     return out + [f"{a}: {n} pages not run" for a, n in sorted(missing.items())]
 
 
@@ -587,7 +588,7 @@ def score(stage: str, partial: bool = False) -> list[dict]:
         raise ValueError(
             f"{stage} is incomplete ({'; '.join(gaps)}); score with --partial to see it anyway"
         )
-    pages = {p["page_id"]: p for p in load_pages("G0", "G1", "G2")}
+    pages = {p["page_id"]: p for p in load_pages(*SETS)}
     rows = []
     for o in outputs(stage):
         page = pages[o["page_id"]]

@@ -10,7 +10,8 @@ import sys
 from bench.common import load_env
 
 MODULES = (
-    "fetch", "g0", "g1", "g2", "render", "arms", "prompts", "plans", "harness", "audit", "report",
+    "fetch", "g0", "g1", "g2", "g5", "render", "arms", "prompts", "plans", "harness", "audit",
+    "report",
 )  # fmt: skip
 
 

@@ -53,6 +53,17 @@ def test_a_relabel_needs_three_flagships_and_ignores_failed_pages(monkeypatch):
     assert audit.relabel_items() == []  # empty answers fail; they dispute nothing
 
 
+def test_g5_is_outside_the_audit(monkeypatch):
+    page = {"page_id": "G0.d.p0", "words": [w("gone", 0.1, struck=True), w("kept", 0.1, 0.3)]}
+    monkeypatch.setattr(audit, "load_pages", lambda *s, **k: [page])  # G0–G2 only
+    leak = [Token("gone", [False] * 4), Token("kept", [False] * 4)]
+    outputs = [{"arm": "P-scan", "page_id": pid, "tokens": leak}
+               for pid in (page["page_id"], "G5.0001-001.p0")]  # fmt: skip
+    monkeypatch.setattr(audit.harness, "outputs", lambda stage: outputs)
+    pool = audit.disagreements("test")
+    assert [x["page_id"] for x in pool[("P-scan", "leak")]] == ["G0.d.p0"]
+
+
 def test_a_span_is_boxed_blue_and_its_neighbours_orange(monkeypatch):
     seen = []
     monkeypatch.setattr(audit, "_crop", lambda pid, boxes, colors: seen.append(colors) or "x")

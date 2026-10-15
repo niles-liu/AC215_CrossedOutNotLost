@@ -5,7 +5,7 @@
 - B-pm4llm: `pymupdf4llm.to_markdown(doc, pages=[p], use_ocr=False)`.
 - P-native: `detect_pdf(path, method="vector")` on the single-page born-digital PDF (C1).
 - P-scan: `detect_pdf(scan, ocr=rapidocr_backend(), scan_config=ScanConfig.confidence_free(),
-  dpi=200)` on the page rasterized at 200 dpi.
+  dpi=200)` on the page rasterized at 200 dpi. G5's pages are scans, so P-scan alone runs there.
 
 The package is scored from its word records, never its `~~` markdown: P-native's output is the
 page's PyMuPDF words in extraction order, P-scan's the OCR backend's words (captured by a
@@ -47,7 +47,7 @@ from pdf_strikethrough.scanned import ScanConfig
 
 from bench import render
 from bench.common import (
-    ROOT, RUNS, append_jsonl, guard_test_pages, harness_commit, load_pages, read_jsonl,
+    ROOT, RUNS, SETS, append_jsonl, guard_test_pages, harness_commit, load_pages, read_jsonl,
     sha256_file, tags_in_force,
 )  # fmt: skip
 
@@ -190,6 +190,11 @@ def b_pm4llm(page: dict) -> dict:
 RUN = {"B-naive": b_naive, "B-pm4llm": b_pm4llm, "P-native": p_native, "P-scan": p_scan}
 
 
+def applies(arm: str, page_id: str) -> bool:
+    """Whether the arm runs on the page: G5's pages have no born-digital page, only a scan."""
+    return arm == "P-scan" or not page_id.startswith("G5.")
+
+
 def input_sha256(arm: str, page_id: str) -> str | None:
     """What the arm reads for the page, by its manifest hash: the source PDF or an input file."""
     row = render.manifest().get(page_id)
@@ -218,7 +223,8 @@ def run(pages: list[dict], arms=ARMS, force: bool = False, latency: bool = False
     meta = {"package": fingerprint(), "commit": harness_commit(), "tags": tags_in_force()}
     done = 0
     for arm in (a for a in ORDER if a in arms):
-        todo = [p for p in pages if force or (arm, p["page_id"]) not in have]
+        todo = [p for p in pages if (force or (arm, p["page_id"]) not in have)
+                and applies(arm, p["page_id"])]  # fmt: skip
         if todo:
             RUN[arm](todo[0])  # untimed warm-up
         for page in todo:
@@ -243,7 +249,7 @@ def _run(args) -> None:
         from bench.plans import items
 
         wanted = {i.page_id for i in items(args.stage)}
-        pages = [p for p in load_pages("G0", "G1", "G2") if p["page_id"] in wanted]
+        pages = [p for p in load_pages(*SETS) if p["page_id"] in wanted]
     n = run(pages, args.arm, args.force, args.latency)
     print(f"{n} free-arm records for {len(pages)} pages -> {LATENCY if args.latency else CACHE}")
 

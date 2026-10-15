@@ -7,7 +7,11 @@ and hashed in `data/inputs/manifest.jsonl`:
 - `text.txt`, C1′'s text block: the page's `page.get_text()`.
 - `scan.pdf`, P-scan's input: C2's rendering in a PDF with no text layer.
 
-    python -m bench render build [--set G0 G1 G2]
+A G5 page is a scan, so it has no C1, C1′ text or born-digital page: its C2 is the scan in RGB,
+widened to 1,700 px (a US Letter page's width at 200 dpi, as every other set's C2) with Lanczos
+resampling when narrower, its aspect kept; its bands and `scan.pdf` come from C2 as on any page.
+
+    python -m bench render build [--set G0 G1 G2 G5]
     python -m bench render check      # stage B1 step 5
 
 Each manifest row names the source PDF's sha256 and page, so inputs built from an earlier ground
@@ -31,6 +35,7 @@ from bench.common import (
     INPUTS,
     PREREG1,
     ROOT,
+    SETS,
     load_pages,
     read_jsonl,
     sha256_bytes,
@@ -40,6 +45,7 @@ from bench.common import (
 
 DPI = 200  # C2's resolution, and the package detector's calibration point
 BAND, STEP = 1000, 850  # C2-tiled: bands 1,000 px tall, starting every 850 px
+SCAN_WIDTH = 1700  # G5's C2 is at least this wide: US Letter at 200 dpi
 MANIFEST = INPUTS / "manifest.jsonl"
 
 
@@ -85,14 +91,20 @@ def check_sources(pages: list[dict]) -> None:
 
 def page_inputs(page: dict) -> dict[str, bytes]:
     check_sources([page])
-    with pymupdf.open(ROOT / page["pdf"]) as src:
-        p = src[page["page"]]
-        png = p.get_pixmap(dpi=DPI).tobytes("png")
-        text, rect = p.get_text(), p.rect
-        with pymupdf.open() as one:  # not select(): it keeps the whole structure tree, 18 MB
-            one.insert_pdf(src, from_page=page["page"], to_page=page["page"], annots=True)
-            c1 = one.tobytes(no_new_id=True, garbage=3, deflate=True)
-    files = {"c1.pdf": c1, "c2.png": png, "text.txt": text.encode("utf-8")}
+    if page["set"] == "G5":
+        png = scan_c2(ROOT / page["pdf"])
+        with Image.open(io.BytesIO(png)) as image:
+            rect = pymupdf.Rect(0, 0, image.width * 72 / DPI, image.height * 72 / DPI)
+        files = {"c2.png": png}
+    else:
+        with pymupdf.open(ROOT / page["pdf"]) as src:
+            p = src[page["page"]]
+            png = p.get_pixmap(dpi=DPI).tobytes("png")
+            text, rect = p.get_text(), p.rect
+            with pymupdf.open() as one:  # not select(): it keeps the whole structure tree, 18 MB
+                one.insert_pdf(src, from_page=page["page"], to_page=page["page"], annots=True)
+                c1 = one.tobytes(no_new_id=True, garbage=3, deflate=True)
+        files = {"c1.pdf": c1, "c2.png": png, "text.txt": text.encode("utf-8")}
     image = Image.open(io.BytesIO(png))
     for k, y in enumerate(band_starts(image.height)):
         buf = io.BytesIO()
@@ -100,6 +112,18 @@ def page_inputs(page: dict) -> dict[str, bytes]:
         files[f"band-{k}.png"] = buf.getvalue()
     files["scan.pdf"] = _scan_pdf([(rect, png)])  # C2's pixels: build_scanned_pdf's output
     return files
+
+
+def scan_c2(path: Path) -> bytes:
+    """G5's C2: the scan in RGB, widened to SCAN_WIDTH with Lanczos when narrower."""
+    with Image.open(path) as scan:
+        image = scan.convert("RGB")
+    if image.width < SCAN_WIDTH:
+        size = (SCAN_WIDTH, round(image.height * SCAN_WIDTH / image.width))
+        image = image.resize(size, Image.Resampling.LANCZOS)
+    buf = io.BytesIO()
+    image.save(buf, "PNG")
+    return buf.getvalue()
 
 
 def build(pages: list[dict], out: Path = INPUTS) -> list[dict]:
@@ -158,6 +182,10 @@ def check_frozen(pages: list[dict]) -> None:
             return p["page_id"] in frozen["g2_pages"] and (
                 frozen["g2_bills"].get(p["doc"]) == p["pdf_sha256"]
             )
+        if p["set"] == "G5":
+            return frozen.get("g5_pages", {}).get(p["page_id"]) == [
+                p["pdf_sha256"], p["transcription_sha256"],
+            ]  # fmt: skip
         if p["split"] != "test":
             return True
         if p["set"] == "G1":
@@ -184,8 +212,8 @@ def require_current(pages: list[dict]) -> None:
 
 
 def check(pages: list[dict]) -> bool:
-    """Stage B1 step 5: identical hashes on a rebuild; C2 at 200 dpi; the bands cover every row
-    and the last ends at the bottom edge."""
+    """Stage B1 step 5: identical hashes on a rebuild; C2 at 200 dpi (G5: its scan, widened); the
+    bands cover every row and the last ends at the bottom edge."""
     have = manifest()
     with tempfile.TemporaryDirectory() as tmp:
         rows = build(pages, Path(tmp))
@@ -194,9 +222,14 @@ def check(pages: list[dict]) -> bool:
         problems = []
         if have.get(page["page_id"]) != row:
             problems.append("differs from the manifest")
-        with pymupdf.open(ROOT / page["pdf"]) as src:
-            rect = src[page["page"]].rect
-        want = [round(rect.width * DPI / 72), round(rect.height * DPI / 72)]
+        if page["set"] == "G5":
+            with Image.open(ROOT / page["pdf"]) as scan:
+                w, h = scan.size
+            want = [max(w, SCAN_WIDTH), h if w >= SCAN_WIDTH else round(h * SCAN_WIDTH / w)]
+        else:
+            with pymupdf.open(ROOT / page["pdf"]) as src:
+                rect = src[page["page"]].rect
+            want = [round(rect.width * DPI / 72), round(rect.height * DPI / 72)]
         if any(abs(a - b) > 1 for a, b in zip(row["c2_px"], want)):
             problems.append(f"C2 is {row['c2_px']}, not {want} px")
         covered = set()
@@ -214,7 +247,7 @@ def check(pages: list[dict]) -> bool:
 def _build(args) -> None:
     pages = load_pages(*args.set)
     rows = {**manifest(), **{r["page_id"]: r for r in build(pages)}}
-    current = {p["page_id"] for p in load_pages("G0", "G1", "G2")}
+    current = {p["page_id"] for p in load_pages(*SETS)}
     for gone in set(rows) - current:  # pages a ground-truth rebuild no longer holds
         shutil.rmtree(INPUTS / gone, ignore_errors=True)
         del rows[gone]
@@ -228,8 +261,8 @@ def register(sub) -> None:
     p = sub.add_parser("render", help="page inputs: C1, C1′'s text, C2, C2-tiled, P-scan's scan")
     cmd = p.add_subparsers(required=True, metavar="action")
     b = cmd.add_parser("build")
-    b.add_argument("--set", nargs="+", default=["G0", "G1", "G2"])
+    b.add_argument("--set", nargs="+", default=list(SETS))
     b.set_defaults(func=_build)
     c = cmd.add_parser("check", help="stage B1 step 5")
-    c.add_argument("--set", nargs="+", default=["G0", "G1", "G2"])
+    c.add_argument("--set", nargs="+", default=list(SETS))
     c.set_defaults(func=lambda a: sys.exit(0 if check(load_pages(*a.set)) else 1))

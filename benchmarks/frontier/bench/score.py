@@ -26,6 +26,10 @@ Choices the PREREG text leaves open, fixed here:
 - CER and WER compare normalized live text: output tokens with marked characters removed, against
   the scored words' live characters, each joined by single spaces; words the alignment joined or
   split count as one.
+- A ground-truth word whose text is UNREAD (G5's unreadable words, always masked) aligns to any
+  one output token at a cost of 1.5: less than leaving both unaligned (2), more than any pair
+  close enough to count as present (at most 1). So a model's reading of it is ignored, never
+  counted as inserted, and never takes a token a readable word could have.
 """
 
 import html
@@ -71,6 +75,7 @@ TYPOGRAPHIC = str.maketrans(
 )
 PUNCT = frozenset(string.punctuation)
 MAX_PAIR_DISTANCE = 0.5
+UNREAD, UNREAD_COST = "�", 1.5  # a word no one could read, and its cost against any token
 
 
 class Token(NamedTuple):
@@ -255,6 +260,7 @@ def align_words(out: list[str], gt: list[str], joins: list[str] | None = None,
                 for o, g in reversed(steps)]  # fmt: skip
     sub = (2 * process.cdist(out, gt, scorer=Levenshtein.normalized_distance, dtype=np.float64)
            if n and m else np.zeros((n, m)))  # fmt: skip
+    sub[:, [j for j, g in enumerate(gt) if g == UNREAD]] = UNREAD_COST
     by_join, by_word = {}, {}
     for j, key in enumerate(joins):
         by_join.setdefault(key.replace("-", ""), []).append(j)
@@ -345,7 +351,7 @@ def match(tokens: list[Token], texts: list[str], early: bool = False) -> tuple[d
         o = "".join(onorm[k][0] for k in ks)
         marks = [tokens[k].marks[s] for k in ks for s in onorm[k][1]]
         target = "".join(gnorm[j][0] for j in js)
-        if Levenshtein.normalized_distance(o, target) > MAX_PAIR_DISTANCE:
+        if target != UNREAD and Levenshtein.normalized_distance(o, target) > MAX_PAIR_DISTANCE:
             continue
         for k in ks:
             used[k] = tuple(js)

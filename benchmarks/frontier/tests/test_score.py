@@ -4,7 +4,9 @@ import json
 
 import pytest
 
-from bench.score import ParseError, align_words, normalize, parse, score_page, tokens_from_words
+from bench.score import (
+    UNREAD, ParseError, align_words, normalize, parse, score_page, tokens_from_words,
+)  # fmt: skip
 
 
 def page(*words) -> dict:
@@ -176,6 +178,23 @@ def test_furniture_and_masked_words_are_not_scored_and_absorb_output():
     assert counts["struck"] == 1 and counts["struck_marked"] == 1
     assert counts["live"] == 1 and counts["inserted"] == 0
     assert counts["wer_num"] == 0 and counts["cer_num"] == 0
+
+
+UNREAD_PAGE = page("the", {"text": UNREAD, "masked": True}, ("fifth", FULL), "clause")
+
+
+def test_an_unreadable_word_absorbs_one_token_and_is_not_scored():
+    counts = score_page(UNREAD_PAGE, parse("the guess ~~fifth~~ clause"))
+    assert counts["inserted"] == 0 and counts["struck_marked"] == 1 and counts["live_live"] == 2
+    assert counts["wer_num"] == 0 and counts["cer_num"] == 0
+    assert score_page(UNREAD_PAGE, parse("the two guesses ~~fifth~~ clause"))["inserted"] == 1
+
+
+def test_an_unreadable_word_never_takes_a_readable_words_token():
+    counts = score_page(UNREAD_PAGE, parse("the ~~fifth~~ clause"))
+    assert counts["inserted"] == 0 and counts["struck_marked"] == 1 and counts["live_live"] == 2
+    misread = page("the", ("rate", [[0, 4]]), {"text": UNREAD, "masked": True})
+    assert outcomes(misread, "the ~~raxy~~") == [("the", "live"), ("rate", "marked")]  # 0.5 apart
 
 
 def test_hallucinated_tokens_counted_with_digits_separately():

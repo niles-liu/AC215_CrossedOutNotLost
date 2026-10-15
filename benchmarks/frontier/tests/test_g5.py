@@ -1,0 +1,69 @@
+"""G5's ground truth from BRESSAY's transcriptions, and its C2."""
+
+import io
+
+import pytest
+from PIL import Image
+
+from bench import arms, g5, render
+from bench.score import UNREAD
+
+
+def words(text: str) -> list[tuple[str, list, bool]]:
+    return [(w["text"], w["struck"], w["masked"]) for w in g5.parse(text)]
+
+
+def test_struck_text_whole_words_and_part_of_one():
+    assert words("o --custo dos-- preço pala--vra--") == [
+        ("o", [], False), ("custo", [[0, 5]], False), ("dos", [[0, 3]], False),
+        ("preço", [], False), ("palavra", [[4, 7]], False),
+    ]  # fmt: skip
+
+
+def test_additions_are_live_where_they_stand_and_struck_where_marked_inside():
+    assert words("##--um--## --o-- um ##de## $$nota$$") == [
+        ("um", [[0, 2]], False), ("o", [[0, 1]], False), ("um", [], False),
+        ("de", [], False), ("nota", [], False),
+    ]  # fmt: skip
+
+
+def test_unreadable_and_illegible_words_are_masked_as_unread():
+    got = words("a --xxx-- b @@???@@ c --(xxx)-- ##xxx## --xxx proble--")
+    assert got == [
+        ("a", [], False), (UNREAD, [[0, 1]], True), ("b", [], False), (UNREAD, [], True),
+        ("c", [], False), (UNREAD, [[0, 1]], True), (UNREAD, [], True),
+        (UNREAD, [[0, 1]], True), ("proble", [[0, 6]], False),
+    ]  # fmt: skip
+
+
+def test_a_strike_split_by_a_line_break_and_the_line_index():
+    parsed = g5.parse("a --popula--\n##de## --ção--\n\nfim")
+    assert [(w["text"], bool(w["struck"]), w["line"]) for w in parsed] == [
+        ("a", False, [0, 0]), ("popula", True, [0, 0]), ("de", False, [0, 1]),
+        ("ção", True, [0, 1]), ("fim", False, [1, 0]),
+    ]  # fmt: skip
+
+
+@pytest.mark.parametrize("text", ["um --dois", "##três", "quatro $$", "cinco @ seis"])
+def test_an_unpaired_or_leftover_marker_does_not_parse(text):
+    with pytest.raises(g5.ParseError):
+        g5.parse(text)
+
+
+def test_page_kinds():
+    assert g5.kind(g5.parse("um --dois-- três")) == "struck"
+    assert g5.kind(g5.parse("um dois ##três##")) == "free"
+    assert g5.kind(g5.parse("um --xxx-- dois")) is None  # its only strike is unreadable
+
+
+def test_c2_widens_a_narrow_scan_and_leaves_a_wide_one(tmp_path):
+    for size, want in (((500, 560), (1700, 1904)), ((2000, 2200), (2000, 2200))):
+        path = tmp_path / f"{size[0]}.png"
+        Image.new("L", size, 255).save(path)
+        with Image.open(io.BytesIO(render.scan_c2(path))) as c2:
+            assert (c2.size, c2.mode) == (want, "RGB")
+
+
+def test_only_p_scan_runs_on_a_g5_page():
+    assert [a for a in arms.ARMS if arms.applies(a, "G5.0001-001.p0")] == ["P-scan"]
+    assert [a for a in arms.ARMS if arms.applies(a, "G0.dev-000.p0")] == list(arms.ARMS)

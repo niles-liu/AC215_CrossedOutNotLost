@@ -76,11 +76,13 @@ def _neighbours(tok_word: dict[int, int], word: int) -> tuple[int | None, int | 
 
 def disagreements(stage: str, arms: list[str] | None = None) -> dict[tuple[str, str], list[dict]]:
     """Every disagreement in a stage, by arm and kind. Failed pages are left out: their scores are
-    the failure rule's, not a reading of an output."""
+    the failure rule's, not a reading of an output. So is G5, which is outside the audits."""
     pages = {p["page_id"]: p for p in load_pages("G0", "G1", "G2")}
     pool: dict[tuple[str, str], list[dict]] = {}
     for o in harness.outputs(stage):
         if o["tokens"] is None or o.get("qa_id") or (arms and o["arm"] not in arms):
+            continue
+        if o["page_id"] not in pages:  # G5's
             continue
         res = score_page(pages[o["page_id"]], o["tokens"], details=True)
         if res["failed"]:  # an empty answer: nothing to read

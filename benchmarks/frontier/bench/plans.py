@@ -16,8 +16,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from bench.common import (
-    CONFIG, DATA, GT, PREREG1, config, guard_test_pages, harness_commit, load_pages, read_jsonl,
-    seed, sha256_bytes,
+    CONFIG, DATA, GT, PREREG1, SETS, config, guard_test_pages, harness_commit, load_pages,
+    read_jsonl, seed, sha256_bytes,
 )  # fmt: skip
 from bench.stats import largest_remainder
 
@@ -152,18 +152,20 @@ def items(stage: str) -> list[Item]:
         add(dev_pages()["canary"], [Cell(k, "R0", "C2", repeat=n) for k in models])  # Fable too
     elif stage == "test":
         pages = [p["page_id"] for p in test_pages()]
+        scans = [p["page_id"] for p in g5_pages()]
         for k in runnable:
             r = best(k)
+            tiled = [Cell(k, r, "C2-tiled")] * (choice(prov[k], "image") == "C2-tiled")
             cells = [
                 Cell(k, x, inp) for x in dict.fromkeys(("R0", "R1", r)) for inp in ("C1", "C2")
                 if inp == "C2" or x == "R0" or prov[k] != "xai"  # xAI's PDF route is a text search
             ]  # fmt: skip
             cells.append(Cell(k, "R0", "C1p"))
-            if choice(prov[k], "image") == "C2-tiled":  # only where the provider chose it
-                cells.append(Cell(k, r, "C2-tiled"))
+            cells += tiled  # only where the provider chose it
             if role[k] == "flagship":  # endpoint 2's wording check
                 cells += [Cell(k, "R1", "C2", para=p) for p in (1, 2, 3)]
             add(pages, cells)
+            add(scans, [Cell(k, x, "C2") for x in dict.fromkeys(("R0", r))] + tiled)
     elif stage == "fable":
         rng = random.Random(seed("fable_subset"))
         pages = _subset(rng, test_pages(), FABLE_PAGES)
@@ -177,9 +179,9 @@ def items(stage: str) -> list[Item]:
         for k in flagships:
             out.extend(Item(Cell(k, f"QA-{f}", "C2"), q["page_id"], q["qa_id"])
                        for f in ("R0", "R1") for q in picks)  # fmt: skip
-    elif stage == "latency":
+    elif stage == "latency":  # every test set, G5 included
         rng = random.Random(seed("latency"))
-        pages = sorted(rng.sample(sorted(p["page_id"] for p in test_pages()), LATENCY_PAGES))
+        pages = _subset(rng, test_pages() + g5_pages(), LATENCY_PAGES)
         add(pages, [Cell(k, best(k), "C2") for k in runnable])  # the prompt the app would use
     elif stage == "b4":
         pages = [p["page_id"] for p in test_pages()]
@@ -193,11 +195,18 @@ def items(stage: str) -> list[Item]:
 
 @functools.cache
 def _splits() -> dict[str, str]:
-    return {p["page_id"]: p["split"] for p in load_pages("G0", "G1", "G2")}
+    return {p["page_id"]: p["split"] for p in load_pages(*SETS)}
 
 
 def test_pages() -> list[dict]:
+    """G0–G2's test pages; G5's run their own cells (g5_pages)."""
     pages = load_pages("G0", "G1", "G2", split="test")
+    guard_test_pages(pages)
+    return pages
+
+
+def g5_pages() -> list[dict]:
+    pages = load_pages("G5")
     guard_test_pages(pages)
     return pages
 
@@ -221,7 +230,7 @@ def freeze() -> dict:
 
     models = config("models")
     secret = DATA / "private" / "g0_heldback_seed.txt"
-    pages = {s: load_pages(s) for s in ("G0", "G1", "G2")}
+    pages = {s: load_pages(s) for s in SETS}
     g2 = pages["G2"]
     return {
         "commit": harness_commit(),
@@ -236,6 +245,9 @@ def freeze() -> dict:
         "g1_test_pages": [p["page_id"] for p in pages["G1"] if p["split"] == "test"],
         "g2_bills": {p["doc"]: p["pdf_sha256"] for p in g2},
         "g2_pages": [p["page_id"] for p in g2],
+        "g5_pages": {
+            p["page_id"]: [p["pdf_sha256"], p["transcription_sha256"]] for p in pages["G5"]
+        },
         "dev_pages": dev_pages(),
         "budget": config("budget"),
     }

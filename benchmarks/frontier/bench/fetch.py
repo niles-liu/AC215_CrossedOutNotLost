@@ -1,24 +1,32 @@
-"""Downloads: G1's corpus and G2's bills, each pinned by sha256.
+"""Downloads: G1's corpus, G2's bills and G5's BRESSAY, each pinned by sha256.
 
     python -m bench fetch corpus
     python -m bench fetch bills --since 2026-07-01
+    python -m bench fetch bressay
 
 `corpus` fetches the manifest's PDFs into `data/corpus/`, skipping a file already present with the
 right hash and deleting a download whose hash differs (its source has changed). `bills` lists the
 BILLS collection in GovInfo's bulk data (no API key), keeps the Senate reported versions (`rs`)
 issued on or after `--since` whose XML marks struck text, and saves each one's XML and PDF to
 `data/bills/` with a sha256 manifest. House reported versions leave struck text out, so they are
-skipped. Choosing the bills and aligning XML to PDF is `g2.py`'s job.
+skipped. Choosing the bills and aligning XML to PDF is `g2.py`'s job. `bressay` downloads
+BRESSAY's archive (1.5 GB, resuming an interrupted download) into `data/bressay/`, checks it
+against Zenodo's md5 and the sha256 pinned here, and extracts the test split's page images and
+transcriptions with a sha256 manifest; the archive stays for anything else that reads it.
 """
 
 import datetime as dt
+import hashlib
 import json
+import os
 import re
 import shutil
 import sys
 import time
 import urllib.request
 import xml.etree.ElementTree as ET
+import zipfile
+from pathlib import Path
 
 from bench.common import DATA, sha256_bytes, sha256_file, write_jsonl
 from bench.corpus import CORPUS, MANIFEST
@@ -31,6 +39,11 @@ GOVINFO = "https://www.govinfo.gov"
 SENATE_REPORTED = re.compile(r"BILLS-\d+([a-z]+?\d+)rs\.xml$")
 DC_DATE = "{http://purl.org/dc/elements/1.1/}date"
 BILLS = DATA / "bills"
+BRESSAY = DATA / "bressay"
+BRESSAY_URL = "https://zenodo.org/api/records/11637681/files/bressay.zip/content"
+BRESSAY_BYTES = 1_496_017_418
+BRESSAY_MD5 = "e4a4093304efff8322b605c8b79aa957"  # as Zenodo lists the file
+BRESSAY_SHA256 = "7731d7ff4c08b0fc238058e95c254aac4f9d59913985247abb0992829b77cdc4"
 
 
 def get(url: str, accept: str = "*/*", tries: int = 3) -> bytes:
@@ -143,6 +156,61 @@ def fetch_bills(congress: int, session: int, since: dt.date) -> list[dict]:
     return records
 
 
+def download(url: str, path: Path, size: int, tries: int = 30) -> None:
+    """Stream `url` to `path` through a `.part` file, resumed by byte range after an interruption
+    (and by a rerun), so a slow 1.5 GB download never starts over."""
+    part = path.with_name(path.name + ".part")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    for attempt in range(tries):
+        have = part.stat().st_size if part.exists() else 0
+        if have >= size:
+            break
+        headers = {"User-Agent": USER_AGENT, "Range": f"bytes={have}-"}
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=headers),
+                                        timeout=120) as resp, part.open("ab") as f:  # fmt: skip
+                if resp.status != 206:
+                    raise ValueError(f"{url} ignored the byte range")
+                while chunk := resp.read(1 << 20):
+                    f.write(chunk)
+        except OSError as e:
+            print(f"interrupted at {part.stat().st_size:,} bytes ({e}); resuming", file=sys.stderr)
+            time.sleep(min(2**attempt, 60))
+    if not part.exists() or part.stat().st_size != size:
+        raise OSError(f"{url}: incomplete after {tries} tries; rerun to resume")
+    os.replace(part, path)
+
+
+def fetch_bressay() -> list[dict]:
+    """BRESSAY's archive, checked against Zenodo's md5 and the pinned sha256, then its test
+    split's page images and transcriptions extracted into `data/bressay/pages/`, with a sha256
+    manifest whose first row is the archive's."""
+    archive = BRESSAY / "bressay.zip"
+    if archive.exists() and sha256_file(archive) != BRESSAY_SHA256:
+        archive.unlink()  # damaged, or another file under its name
+    if not archive.exists():
+        download(BRESSAY_URL, archive, BRESSAY_BYTES)
+        with archive.open("rb") as f:
+            md5 = hashlib.file_digest(f, "md5").hexdigest()
+        if md5 != BRESSAY_MD5 or sha256_file(archive) != BRESSAY_SHA256:
+            archive.unlink()
+            raise ValueError("bressay.zip differs from Zenodo's md5 or the pinned sha256")
+    files = {}
+    with zipfile.ZipFile(archive) as z:  # each member's CRC is checked as it is read
+        files["test.txt"] = z.read("bressay/sets/test.txt")
+        for name in files["test.txt"].decode("utf-8").split():
+            for ext in ("png", "txt"):
+                files[f"pages/{name}.{ext}"] = z.read(f"bressay/data/pages/{name}/{name}.{ext}")
+    shutil.rmtree(BRESSAY / "pages", ignore_errors=True)
+    for rel_path, body in files.items():
+        (BRESSAY / rel_path).parent.mkdir(parents=True, exist_ok=True)
+        (BRESSAY / rel_path).write_bytes(body)
+    rows = [{"file": "bressay.zip", "sha256": BRESSAY_SHA256, "md5": BRESSAY_MD5}]
+    rows += [{"file": k, "sha256": sha256_bytes(v)} for k, v in files.items()]
+    write_jsonl(BRESSAY / "manifest.jsonl", rows)
+    return rows
+
+
 def _corpus(args) -> None:
     failed = fetch_corpus()
     n = len(MANIFEST["pdfs"])
@@ -161,6 +229,11 @@ def _bills(args) -> None:
     )
 
 
+def _bressay(args) -> None:
+    rows = fetch_bressay()
+    print(f"BRESSAY: {(len(rows) - 2) // 2} test pages, image and transcription -> {BRESSAY}")
+
+
 def register(sub) -> None:
     p = sub.add_parser("fetch", help="download G1's corpus or G2's bills")
     what = p.add_subparsers(required=True, metavar="what")
@@ -170,3 +243,6 @@ def register(sub) -> None:
     b.add_argument("--congress", type=int, default=119)
     b.add_argument("--session", type=int, default=2)
     b.set_defaults(func=_bills)
+    what.add_parser("bressay", help="G5's BRESSAY archive and its test pages").set_defaults(
+        func=_bressay
+    )
