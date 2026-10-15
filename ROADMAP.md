@@ -49,7 +49,7 @@ MS2:
   the Dockerfile and the k8s probes already expect.
 - Add `pdf-strikethrough-detect` to `pyproject.toml`.
 - Baseline B0: the released package, zero-shot, on logbook cells; the first experiment log.
-- Frontier benchmark stage B1 (no API cost beyond a few cents of smoke tests), then the first
+- Frontier benchmark stage B1 (its only API cost: about $5–15 of smoke tests), then the first
   pre-registration tag (`benchmarks/frontier/PLAN.md`). What is left before the first paid stage:
   [Before kickoff](benchmarks/frontier/README.md#before-kickoff).
 

@@ -154,8 +154,9 @@ contested. Everything else is exploratory.
   settings and roles are in `PREREG.md`.
   - Anthropic: Claude Opus 5.5, Sonnet 5.5 and Haiku 5.5, plus Fable 5.1 on a subset as the
     ceiling; Anthropic's IDs are pinned snapshots.
-  - Google, on Vertex AI: Gemini 3.1 Pro, a preview (Google has no stable 3.x Pro), and Gemini 3.8
-    Flash.
+  - Google, on Vertex AI: Gemini 4 Argon and Gemini 3.8 Flash. Argon (GA 2026-10-13) replaced
+    the Gemini 3.1 Pro preview, which Google could retire mid-run on short notice. No Gemini 4
+    Flash exists yet, so 3.8 Flash picks Argon's prompt, and the flagship check tests that choice.
   - OpenAI, through Azure: GPT-6 Astra and GPT-6 Sol. Sol, the middle tier, rather than Luna, the
     smallest: the cheaper model picks the prompt its flagship runs, so it should behave like the
     flagship, as Sonnet does for Opus.
@@ -375,8 +376,9 @@ it moves. Each tag:
    With immutable releases on, the tag cannot move to another commit, and GitHub records when the
    release was published. A tag that does not start with `v` runs none of the package's publish
    jobs, and `--latest=false` keeps the package's release marked latest.
-3. Zenodo archives the release, with a DOI. Its GitHub integration archives every release of the
-   repository once switched on, so it is switched on before `prereg-1` is published.
+3. The same files go to Zenodo by hand, as a new version of one record at each tag: Zenodo mints a
+   DOI and keeps a dated copy outside the author's GitHub account, and the record cites the
+   release.
 4. Tag this repository's commit the same (`git tag prereg-1`, then push the tag). The harness
    reads the tags in force from here, records them with every response, and opens the test pages
    only once `prereg-2` exists.

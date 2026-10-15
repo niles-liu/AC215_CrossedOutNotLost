@@ -24,8 +24,7 @@ its place in a primary endpoint.
   Sonnet 5.5 `claude-sonnet-5-5` and Claude Haiku 5.5 `claude-haiku-5-5`, plus Claude Fable 5.1
   `claude-fable-5-1`.
 - **Google** on Vertex AI (`generateContent`, Vertex batch prediction), location `global`: Gemini
-  3.1 Pro `gemini-3.1-pro-preview` and Gemini 3.8 Flash `gemini-3.8-flash`. A stable Pro released
-  before `prereg-1` replaces the preview.
+  4 Argon `gemini-4-argon` and Gemini 3.8 Flash `gemini-3.8-flash`.
 - **OpenAI** through Azure OpenAI (Responses API, Flex tier): GPT-6 Astra `gpt-6-astra` and
   GPT-6 Sol `gpt-6-sol`, each pinned to the dated version its Azure deployment serves (Azure lists
   `gpt-6-astra-2026-09-03` and `gpt-6-sol-2026-09-22`).
@@ -39,10 +38,10 @@ its place in a primary endpoint.
   other models ran; its G2 results say whether the bills postdate its knowledge cutoff.
 
 Every response records what the provider reports about the version (Azure's served model,
-Gemini's `modelVersion`, `system_fingerprint` where it exists), since the Grok IDs and the Gemini
-preview can change in place, and the canary (see [Operations](#operations)) checks for drift.
+Gemini's `modelVersion`, `system_fingerprint` where it exists), since the Grok and Gemini IDs are
+undated and can change in place, and the canary (see [Operations](#operations)) checks for drift.
 
-- **Flagships,** the models the primary endpoints test: Claude Opus 5.5, Gemini 3.1 Pro, GPT-6 Astra
+- **Flagships,** the models the primary endpoints test: Claude Opus 5.5, Gemini 4 Argon, GPT-6 Astra
   and Grok 4.7. The other models are reported in the same tables, as exploratory results.
 - **Ladder models** choose R-best and the image condition for their provider (see
   [Prompts](#prompts)): Claude Sonnet 5.5, Gemini 3.8 Flash, GPT-6 Sol and Grok 4.3.
@@ -55,19 +54,22 @@ response:
 | Model | Effort | Image | Discounted route |
 |---|---|---|---|
 | Opus, Sonnet and Haiku 5.5; Fable 5.1 | `effort: high` | as sent | Message Batches |
-| Gemini 3.1 Pro and 3.8 Flash | `thinking_level: high` | `ultra_high` (see below) | Vertex batch |
+| Gemini 4 Argon and 3.8 Flash | `thinking_level: high` | `ultra_high` (see below) | Vertex batch |
 | GPT-6 Astra and Sol | `reasoning.effort: high` | `detail: original` | Azure's Flex tier |
 | Grok 4.7 | `reasoning_effort: high` | `detail: high` | none: sequential |
 | Grok 4.3 | `reasoning_effort: high` | `detail: high` | Batch API |
 
-- Images: Gemini's image parts take `media_resolution: ultra_high` (2,240 tokens an image) if
-  stage B1 shows Vertex batch prediction accepts it, else `high` (1,120). GPT-6 Sol takes
-  `detail: high` if stage B1 shows it refuses `original`.
+- Images: a Gemini model's image parts take `media_resolution: ultra_high` if stage B1 shows
+  Vertex batch prediction accepts it for that model, else `high` (on Gemini 3, 2,240 and 1,120
+  tokens an image). GPT-6 Sol takes `detail: high` if stage B1 shows it refuses `original`.
 - Effort is set explicitly at each model's documented `high` level, or its nearest equivalent. The
-  effort ablation, sent with the repeats, runs R-best at the low level on their 20 dev pages. It
-  is read per ladder model as its leakage, unmarked share, over-deletion and F1 minus those of the
-  repeats' three runs at `high`, pooled, beside the three runs' range; low's own run-to-run spread
-  is not measured.
+  effort ablation runs R-best at the `low` value of the same setting on the repeats' 20 dev pages,
+  each page's request sent with the repeats' three at `high`. It is read per ladder model as its
+  leakage, unmarked share, over-deletion, F1 and cost minus those of the three runs at `high`,
+  pooled, beside the three runs' range; for leakage, unmarked share and marked over-deletion,
+  with the canary's relabeling test (see [Operations](#operations)), low in the end run's place;
+  and with each run's failures by kind, then again without the pages any run failed. Low's own
+  run-to-run spread is not measured.
 - Sampling parameters (temperature, top-p) are never sent: each model runs at its default.
 - The output limit is 32,000 tokens, thinking included everywhere except xAI, whose limit excludes
   reasoning tokens. A model that stops at the limit scores the page as a failure.
@@ -273,9 +275,9 @@ the call's own `clean_text` as a multiset of tokens (the orders differ), or the 
   and insertions `<ins>…</ins>`.
 - **D-plain:** the same conversion without the extra.
 
-Each runs on C1 and C2 of every G0–G2 test page and on G5's C2, with a canary at each end of its
-window. They are set up (an account, the adapter, a smoke test on two dev pages) at stage B2; if
-they are not ready for the test run, they run later by addendum.
+Each runs on C1 and C2 of every G0–G2 test page and on G5's C2, in a window its canary checks
+as a model's does. They are set up (an account, the adapter, a smoke test on two dev pages) at stage
+B2; if they are not ready for the test run, they run later by addendum.
 
 **Model inputs**, all built by `render.py` and hashed:
 - **C1 PDF upload:** the page as a single-page PDF (PyMuPDF `insert_pdf`, annotations kept), sent
@@ -348,7 +350,8 @@ and the gap is reported. The choices are tagged in `prereg-2`: TBD (B2).
 **Dev pages:** one generator seeded with `20261013` draws, in this order, the pilot's 30 pages,
 half from G0-dev and half from G1-dev (either set fills the other's shortfall), and then, from
 those 30, the ladder's 20, the repeats' 20 (the effort ablation's too) and the canary's 10, each
-split evenly between the two sets where it can. All are listed in `prereg-1`: TBD (B1).
+drawn on its own, so they overlap, and split evenly between the two sets where it can. All are
+listed in `prereg-1`: TBD (B1).
 
 **Paraphrases:** three of every rung, written and hashed before the first dev call. Those of R0, R1
 and R-best run on dev, and the R1 paraphrases also on test.
@@ -415,14 +418,18 @@ paid call, and their code's hashes are tagged in `prereg-2` (TBD (B2)).
   those holding a digit counted separately.
 - **Live-text error rates:** CER and WER of the output with marked text removed, against the
   ground truth's live text.
-- **Calibration** (exploratory): an R4–R6 answer's probability that a word is struck (its
-  `confidence` under a `struck` verdict, one minus it under `clean`; none under `unsure`, or for
-  a confidence missing, not a number or outside 0 to 1) against P-scan's `cnn_prob`, each the
-  highest over the tokens aligned to the word, which is struck when any of it is. The words are
-  those both give one, P-scan's candidates, so a word its geometry misses falls outside; each
-  side's coverage is reported. Reliability diagrams in tenths, with each side's expected
-  calibration error and Brier score, on the ladder's dev pages and, where a provider's R-best is
-  R4–R6, on test.
+- **Calibration** (exploratory): an R4–R6 answer's probability that a word is struck (0.5 under
+  `unsure`, whatever its confidence; its `confidence` under a `struck` verdict and one minus it
+  under `clean`, none for a confidence missing or outside 0 to 1 or neither a number nor a string
+  holding one; a struck item's goes to its struck part alone), and P-scan's `cnn_prob`, which only
+  the words its geometry proposes get. Each is the highest over the tokens aligned to the word,
+  which is struck when any of it is. Per arm and set, three views: each side over every word it
+  gives a probability, with that share of the scored and of the struck words; P-scan over every
+  word, a word it gives none counted at 0; and the model and P-scan on the words both give one, a
+  view conditional on P-scan's geometry, with the model's Brier score minus P-scan's. Reliability
+  diagrams in tenths, each bin with its count and Wilson interval (a bin under 10 words is not
+  read), and the expected calibration error and Brier score with cluster bootstrap intervals (none
+  under six clusters), on the ladder's dev pages and, where a provider's R-best is R4–R6, on test.
 - **The cascade** (exploratory): each model's outcomes on the words P-scan leaves uncertain (a
   P-scan token aligned to the word with `cnn_prob` strictly between the model meta's `p_lo` and
   `p_hi`, where the package has decided neither way), against P-scan's own on the same words; and
@@ -503,9 +510,13 @@ paid call, and their code's hashes are tagged in `prereg-2` (TBD (B2)).
   provider.
 - **The test window.** Each model's test requests run within 7 days. A 10-page dev canary at R0 on
   C2, sent the way the model's test requests are, runs three times at the start of the window and
-  once at its end. Per page holding a strike, the end run's struck sub-tokens left live minus the
-  start runs' mean go to a two-sided sign-flip test over the pages, and p below 0.05 is reported
-  as drift.
+  once at its end. Two counts are tested: struck sub-tokens left live, on the pages holding a
+  strike, and live sub-tokens marked, on the pages holding live text. With no drift a page's four
+  runs are exchangeable, so each count's p is exact over the 4^n ways of taking one of each
+  page's runs as the end run: twice the smaller share whose total over the pages is at least, or
+  at most, the end run's, ties included, capped at 1. A p below 0.025 for either count is
+  reported beside the model's results as drift; a model missing any of the four runs is reported
+  as untested.
 - **Model IDs.** Every response's reported model ID is checked against the pinned one, and a
   mismatch stops the run. For GPT-6, whose response names the deployment, the check reads Azure's
   `x-ms-served-model` header. Provider-side fallbacks to other models are off where the API offers
@@ -529,11 +540,12 @@ paid call, and their code's hashes are tagged in `prereg-2` (TBD (B2)).
   these arms.
 - **Repeats:** three runs of a 20-page dev subset at R0 and R-best on C2 per ladder model measure
   nondeterminism.
-- **Shared answers.** The repeats and the effort ablation send an identical request (the same
-  model, settings, prompt, input and repeat number) once, and both read its answer while the model
-  that gave it is still the one pinned: the ablation's runs at `high` are the repeats'. A request's
-  attempts in either count toward its resubmissions. Every other stage sends its own, the ladder's
-  R2 included, as R-best compares it with the rungs sent beside it.
+- **Shared answers.** The repeats and the effort ablation are sent together, page by page, and
+  an identical request (the same model, settings, prompt, input and repeat number) once: the
+  ablation's runs at `high` are the repeats'. In both, an answer counts only while the model that
+  gave it is still the one pinned, so after a re-pin both are sent again. A request's attempts in
+  either count toward its resubmissions. Every other stage sends its own, the ladder's R2
+  included, as R-best compares it with the rungs sent beside it.
 - **The dry run** prices every stage before anything is spent. Input tokens come from Anthropic's
   exact token counting, and for the other providers from the `usage` seen on dev for the same
   route and image size. Output and thinking tokens, and xAI's document searches, are taken at the
@@ -591,8 +603,9 @@ is in `config/prereg1.json`.
   sha256, `get_model_meta()`), and the pre-registration tags in force.
 - **Score:** per arm and page, the counts behind every metric (sub-tokens by truth and outcome,
   insertions, characters for CER), so tables are sums and nothing is re-derived from text; the
-  same counts on the words P-scan leaves uncertain; and each word's probability of being struck
-  where the arm gives one. An answer another stage sent names it (`reused_from`).
+  same counts on the words P-scan leaves uncertain; and, from an arm that gives them, each scored
+  word's probability of being struck, or none. An answer another stage sent names it
+  (`reused_from`).
 
 Raw responses go to the Hugging Face dataset as `frontier/<run-id>/responses.jsonl`; scores and
 the audit labels go beside them.
@@ -604,7 +617,8 @@ In order; each step ends in a check.
 1. **Pin the models.** Read each provider's live model list, fill `config/models.toml` and the
    tables above, and record each model's knowledge cutoff. Smoke-test each model on one dev page:
    the response reports the pinned ID (GPT-6's in `x-ms-served-model`); every setting in its row
-   is accepted (`detail: original` on GPT-6 Sol, for one); for every batched model, one batch
+   is accepted (`detail: original` on GPT-6 Sol, for one), and so is each ladder model's `low`
+   effort; for every batched model, one batch
    holding an image request and a PDF request completes and reports the served model (Vertex's
    through a Cloud Storage bucket), and for GPT-6 the same two requests at Flex report the Flex
    tier; and xAI's document input gets an image-only PDF and GPT-6's a born-digital page, to learn
@@ -635,7 +649,8 @@ In order; each step ends in a check.
    markdown table and heading; a sub-token that normalizes to nothing; a furniture token; a masked
    word; each failure kind.
 8. **Statistics.** The bootstrap reproduces by seed; the sign-flip test matches hand-worked
-   examples, exact enumeration included; Holm and the largest-p rule match hand-worked examples.
+   examples, exact enumeration included, and the relabeling test brute-force enumeration; Holm
+   and the largest-p rule match hand-worked examples.
 9. **Harness.** Against the fake provider: caching (a rerun never calls an API), the model-ID
    check, resubmission, and dry-run pricing. Then a dry run of the pilot and the ladder, stage
    B2's first stages (the rest wait for R-best), priced from the smoke tests.

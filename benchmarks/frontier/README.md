@@ -22,7 +22,7 @@ Stage B1, the build. No paid call has been made.
 | **Inputs** | C1, C1′, C2 and C2-tiled for all 675 pages of G0–G2, and C2 and C2-tiled for G5's 50, identical on a rebuild and tied to their sources' sha256; C3 comes at stage B5. |
 | **Free arms** | Run on all 498 dev pages with power throttling off: every page passes the `clean_text` check, and pages run twice give identical outputs. P-scan takes about 10.5 CPU-seconds a page on one thread (6.4 s at default threads, on the pilot's 30 pages), the other arms under a quarter of a second. |
 | **Prompts** | R0–R6 drafted with three paraphrases each, R6's examples from G0-dev; tuned on dev until `prereg-2`. |
-| **Code** | Every module in [Layout](#layout), with 253 tests. |
+| **Code** | Every module in [Layout](#layout), with 266 tests. |
 
 ## Before kickoff
 
@@ -31,27 +31,25 @@ items only: delete each one when it is done. The build work is done.
 
 The author:
 
-1. **`.env`:** `AZURE_OPENAI_DEPLOYMENT_SOL` (GPT-6 Sol's deployment) and
-   `BENCH_GCS_BUCKET=strikethrough-benchmark-batches`.
-2. **Azure, ideally:** the account's owner confirms the GPT-6 deployments are Global Standard,
+1. **Azure, ideally:** the account's owner confirms the GPT-6 deployments are Global Standard,
    which Flex needs (the smoke test shows it otherwise), and turns version upgrades off until the
    run ends.
-3. **Zenodo's GitHub integration** on the package's public repo, where the tags go.
 
 At kickoff, in order:
 
-4. **Lock the money:** the cap in `config/budget.toml` (drafted there) and a spend limit on every
-   provider account (Anthropic's shows only in its Console). Google bills Gemini 3.8 Flash at
-   twice the rate in `config/prices.toml` and credits half back.
-5. **The smoke tests,** on the author's go: `harness submit smoke` and `smoke-batch`. Then pin each
+2. **Lock the money:** the cap in `config/budget.toml` (drafted there) and a spend limit on every
+   provider account (Anthropic's shows only in its Console). Google bills Gemini 4 Argon and 3.8
+   Flash at twice the rates in `config/prices.toml` and credits half back.
+3. **The smoke tests,** on the author's go: `harness submit smoke` and `smoke-batch`. Then pin each
    `expect` (GPT-6's are pre-filled from Azure's list: a mismatch stops the smoke stage until
    re-pinned), settle what PREREG leaves to them (Gemini's `ultra_high` in a batch, Sol's
-   `detail: original`, Grok 4.3's batch and PDF input, GPT-6's C1, Flex), and clear every
+   `detail: original`, the ladder models' `low` effort, Grok 4.3's batch and PDF input, GPT-6's
+   C1, Flex), and clear every
    `# B1 smoke test checks:` note, `harness.searches`'s included.
-6. **`prereg-1`:** every TBD (B1) filled and `plans freeze` (it refuses while one is left), then a
+4. **`prereg-1`:** every TBD (B1) filled and `plans freeze` (it refuses while one is left), then a
    dry run of the pilot and the ladder against the cap; then `PREREG.md` and the frozen lists
-   released in the package's public repo, and the tag mirrored here (PLAN.md, Pre-registration).
-   Then the pilot.
+   released in the package's public repo and uploaded to Zenodo, and the tag mirrored here
+   (PLAN.md, Pre-registration). Then the pilot.
 
 Needed later, with lead time: two annotators, named with their consent, by the pilot audit; a
 Datalab account (`DATALAB_API_KEY`) by stage B2; and G4's logbook pages, set aside before any of
@@ -124,7 +122,8 @@ python -m bench harness submit ladder   # R0–R6 on C2; score it, then:
 python -m bench report rbest ladder     # R-best and the runner-up, for config/choices.toml
 python -m bench harness submit ladder-tiled   # R-best on C2-tiled; score it, and `report rbest`
                                               # again gives the image condition
-python -m bench harness submit paraphrases    # likewise flagship-check, repeats, ablation
+python -m bench harness submit paraphrases    # likewise flagship-check, and repeats with
+                                              # ablation (either sends both)
 python -m bench report flagship-check   # each flagship's R-best against its runner-up
 python -m bench report ablation         # low effort against the repeats' runs at high
 python -m bench audit g1 && python -m bench audit g2   # the G1 sample's and G2 spans' pages;
@@ -149,11 +148,11 @@ python -m bench g1 build && python -m bench harness score test  # apply them, re
 
 - **Reruns and limits.** `harness status <stage>` shows what is final, pending or in a batch, and
   a rerun calls nothing for a request that already has a final answer; the repeats and the
-  effort ablation share answers to identical requests, and one lock. A rate limit or a spend limit
-  leaves requests pending rather than failing them; five request errors or rate limits in a row
-  stop sending to that model; a response reporting a model other than the pinned one stops the
-  stage until it is resolved. A dry run over the cap, with what is spent, fails: drop cells in
-  `config/budget.toml`.
+  effort ablation are sent together and share answers to identical requests, and one lock. A rate
+  limit or a spend limit leaves requests pending rather than failing them; five request errors or
+  rate limits in a row stop sending to that model; a response reporting a model other than the
+  pinned one stops the stage until it is resolved. A dry run over the cap, with what is spent,
+  fails: drop cells in `config/budget.toml`.
 - **GPT-6 at Flex.** GPT-6's requests go at Azure's Flex tier, sent like sequential requests
   (`--workers`). Flex turns requests away when busy; they stay pending for the next `submit`, so
   run GPT-6 off-peak (nights, weekends).
