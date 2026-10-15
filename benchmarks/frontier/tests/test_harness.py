@@ -420,6 +420,51 @@ def test_a_shared_answer_comes_only_from_the_model_now_pinned(run):
     assert "reused_from" not in row
 
 
+def test_either_sharing_stage_sends_both_stages_requests_together(run, monkeypatch):
+    run()
+    high = plans.Cell("fake", "R0", "C2", repeat=1)
+    cells = {"repeats": [high], "ablation": [high, plans.Cell("fake", "R0", "C2", effort="low")]}
+    monkeypatch.setattr(harness.plans, "items",
+                        lambda stage: [plans.Item(c, PAGE) for c in cells.get(stage, [high])])  # fmt: skip
+    harness.submit("smoke")  # usage for the dry run to price from
+    assert harness.dry_run(["repeats"]) == harness.dry_run(["repeats", "ablation"]) > 0
+    assert harness.submit("repeats") == 2 and harness.submit("ablation") == 0
+    assert harness.status("ablation") == {"fake": {"ok, from repeats": 2}}
+
+
+def test_after_a_re_pin_the_sharing_stages_answer_again_from_the_model_now_pinned(run):
+    run(cells=[plans.Cell("fake", "R0", "C2", repeat=1),
+               plans.Cell("fake", "R0", "C2", effort="low")])  # fmt: skip
+    assert harness.submit("ablation") == 2 and harness.submit("pilot") == 2  # fake-1 answers
+    run(expect="fake-2")  # the provider moved on, and the pin with it
+    assert harness.submit("ablation") == 2  # its own answers from fake-1 no longer count either
+    assert all(a[-1]["reported_model"] == "fake-2" for a in responses("ablation").values())
+    assert harness.submit("pilot") == 0  # a stage sharing nothing keeps them
+
+
+def test_errors_naming_a_model_still_count_toward_the_limit_in_the_sharing_stages(run):
+    run(fail_times=99, fail_model="some-version")  # Vertex names a model on a failed answer
+    for _ in range(3):
+        harness.submit("repeats")
+    assert len(fake.CALLS) == harness.MAX_ATTEMPTS and harness.submit("repeats") == 0
+
+
+def test_a_refusal_naming_no_model_is_sent_again_after_a_re_pin(run):
+    run(status="refusal", reported_model=None)  # Azure's content filter names none
+    assert harness.submit("repeats") == 1
+    assert harness.submit("repeats") == 0  # final while its pin holds
+    run(expect="fake-2")
+    assert harness.submit("ablation") == 1  # sent under fake-1: sent again
+
+
+def test_either_sharing_stage_collects_the_others_batches(run):
+    run(batch=True)
+    harness.submit("repeats")
+    assert harness.collect("ablation") == 1  # the batch the repeats sent
+    assert harness.status("ablation") == {"fake": {"ok, from repeats": 1}}
+    assert harness.collect("repeats") == 0  # read once
+
+
 def test_a_promotional_price_stops_sending_once_past(run, monkeypatch):
     run()
     harness.config("prices")["fake"]["until"] = "2000-01-01"

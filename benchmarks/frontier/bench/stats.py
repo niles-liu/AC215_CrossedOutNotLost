@@ -79,6 +79,28 @@ def f1_sign_flip_p(a: np.ndarray, b: np.ndarray) -> float:
     return _p_value(t, float(_f1(a_sum) - _f1(b_sum)), 1e-9, exact)
 
 
+def relabel_p(x: np.ndarray) -> float:
+    """Two-sided p-value that one run's counts differ from its page's other runs', exactly, by
+    relabeling (the canary; the effort ablation).
+
+    `x` holds integer counts, a row per page and a column per run, the run tested last. With no
+    difference a page's runs are exchangeable, so each of the runs^n ways of taking one of each
+    page's runs as the tested one is equally likely. The statistic, the tested run's total over the
+    pages, orders them as the sum of its count minus the others' mean does, and its distribution
+    is the convolution of the pages' (each run's count with probability 1/runs). p is twice the
+    smaller share at least, or at most, the observed total, ties included, capped at 1; no pages
+    give 1.0.
+    """
+    x = np.asarray(x, dtype=np.int64)
+    if x.ndim != 2 or x.shape[1] < 2:
+        raise ValueError("x must hold one row per page and a column per run, at least two")
+    pmf = np.ones(1)
+    for row in x:
+        pmf = np.convolve(pmf, np.bincount(row - row.min()) / row.size)
+    t = int(x[:, -1].sum() - x.min(axis=1).sum())
+    return min(1.0, 2 * min(float(pmf[t:].sum()), float(pmf[: t + 1].sum())))
+
+
 def _draw_counts(name: str, n: int, n_rep: int) -> np.ndarray:
     """How often each of n items is drawn in each of n_rep resamples with replacement, (n_rep, n).
 

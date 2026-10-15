@@ -13,6 +13,7 @@ from bench.stats import (
     holm,
     kappa_ci,
     largest_remainder,
+    relabel_p,
     sign_flip_p,
     wilson,
 )
@@ -226,3 +227,27 @@ def test_largest_remainder():
         assert sum(largest_remainder(weights, total)) == total
     with pytest.raises(ValueError):
         largest_remainder([0, 0], 3)
+
+
+def test_relabel_p_matches_brute_force_enumeration():
+    rng = np.random.default_rng(0)
+    for _ in range(200):
+        x = rng.integers(0, 6, size=(int(rng.integers(1, 5)), 4))
+        totals = [sum(x[i, j] for i, j in enumerate(js))
+                  for js in np.ndindex(*(4,) * len(x))]  # fmt: skip
+        t = x[:, -1].sum()
+        upper = sum(v >= t for v in totals) / len(totals)
+        lower = sum(v <= t for v in totals) / len(totals)
+        assert relabel_p(x) == pytest.approx(min(1.0, 2 * min(upper, lower)))
+
+
+def test_relabel_p_doesnt_read_a_lumpy_start_as_drift():
+    # each start run misses a 3-token block on a third of the pages; the end run is clean. A
+    # sign-flip test on end minus the starts' mean reads p = 2/512 here, which is not exact.
+    x = np.zeros((9, 4), dtype=int)
+    for page in range(9):
+        x[page, page // 3] = 3
+    assert relabel_p(x) == pytest.approx(2 * 0.75**9)  # 0.150
+    assert relabel_p(np.zeros((0, 4), dtype=int)) == 1.0
+    with pytest.raises(ValueError):
+        relabel_p(np.zeros(4))

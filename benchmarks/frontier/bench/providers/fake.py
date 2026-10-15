@@ -4,7 +4,8 @@ Behaviour comes from the model's table in the config (`provider = "fake"`):
 
 - `fake_text`: the answer (default: one naming the request's custom ID).
 - `fail_times`: the first N calls for a custom ID, by any `Fake`, return `request_error`, with
-  the error text `fail_error` (e.g. a rate limit's).
+  the error text `fail_error` (e.g. a rate limit's), naming the model `fail_model` if given (as
+  Vertex's errors can).
 - `status`: force `refusal` or `length`.
 - `reported_model`: the model ID to report in place of `expect`, to trip the model-ID check.
 - `counts_tokens`: answer `count_tokens()` as Anthropic does, rather than with None.
@@ -60,7 +61,8 @@ class Fake:
         at = now()
         if CALLS.count(req.custom_id) <= config.get("fail_times", 0):
             error = {"error": config.get("fail_error", "FakeError: told to fail")}
-            return Reply(req.custom_id, "request_error", extra=error, started=at, finished=at)
+            return Reply(req.custom_id, "request_error", reported_model=config.get("fail_model"),
+                         extra=error, started=at, finished=at)  # fmt: skip
         text = config.get("fake_text", f"Transcription of {req.custom_id}.")
         return Reply(
             req.custom_id,

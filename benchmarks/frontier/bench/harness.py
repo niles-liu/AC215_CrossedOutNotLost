@@ -161,27 +161,44 @@ def _lock(stage: str) -> Path:
 
 def answers(stage: str) -> dict[str, list[dict]]:
     """attempts(stage), shared: a request without a final answer here takes a sharing stage's
-    final one from the model now pinned (an identical request is answered once); failing that,
-    its attempts in every sharing stage are its history, so the attempt limit counts them all."""
-    out = attempts(stage)
-    others = [attempts(s) for s in _sharing(stage)[1:]]
+    final one (an identical request is answered once); failing that, its attempts in every
+    sharing stage are its history, so the attempt limit counts them all. In the sharing stages an
+    answer counts only while its model is the one pinned, a stage's own included, so after a
+    re-pin both send again rather than set one model's answers against another's."""
+    if stage not in plans.SHARED:
+        return attempts(stage)
     models = config("models")
+    out, *others = (_pinned(attempts(s), models) for s in _sharing(stage))
     for cid in set().union(*others):
         if is_final(out.get(cid)):
             continue
         theirs = [a[cid] for a in others if cid in a]
-        lent = [x for x in theirs if is_final(x) and _pinned(x, models)]
+        lent = [x for x in theirs if is_final(x)]
         history = out.get(cid, []) + [row for x in theirs if not is_final(x) for row in x]
         if lent or history:
             out[cid] = lent[0] if lent else sorted(history, key=lambda r: r.get("recorded", ""))
     return out
 
 
-def _pinned(atts: list[dict], models: dict) -> bool:
-    """Whether a final answer came from the model now pinned (a refusal naming none passes)."""
-    last = counted(atts)[-1]
-    expect = _expected(models.get(last["model"], {"expect": "TBD"}))
-    return last["reported_model"] in (None, expect)
+def _pinned(atts: dict[str, list[dict]], models: dict) -> dict[str, list[dict]]:
+    """The attempts that count while the model now pinned is the one compared: its answers (one
+    naming no model counts by the pin it was sent under), the other attempts sent under that
+    pin, so the attempt limit holds whatever an error names, and any mismatch, which stops the
+    stage until resolved."""
+    out = {}
+    for cid, rows in atts.items():
+        if mine := [r for r in rows if _now_pinned(r, models)]:
+            out[cid] = mine
+    return out
+
+
+def _now_pinned(row: dict, models: dict) -> bool:
+    pin = _expected(models.get(row["model"], {"expect": "TBD"}))
+    if row["status"] == "model_mismatch":
+        return True
+    if row["status"] in FINAL and row.get("reported_model") is not None:
+        return row["reported_model"] == pin
+    return row.get("expected_model") == pin
 
 
 def counted(atts: list[dict] | None) -> list[dict]:
@@ -353,11 +370,18 @@ def _chunks(reqs: list[Request]) -> list[list[Request]]:
 
 def submit(stage: str, models: list[str] | None = None, workers: int = 8) -> int:
     """Send the stage's pending requests: batches per model where the stage batches it, else
-    `workers` at a time (one at a time for the latency sample, which times each call)."""
+    `workers` at a time (one at a time for the latency sample, which times each call). A stage
+    sharing answers sends the others' pending requests with its own, page by page."""
     workers = 1 if stage == "latency" else workers
     with lock(_lock(stage)):
         _refuse_mismatches(stage)
         reqs, meta = build(stage, write=True)
+        if stage in plans.SHARED:  # sent together, each page's requests at once
+            for other in _sharing(stage)[1:]:
+                more, theirs = build(other, write=True)
+                reqs += [r for r in more if r.custom_id not in meta]
+                meta = theirs | meta
+            reqs.sort(key=lambda r: meta[r.custom_id]["page_id"])  # stable: cells keep their order
         if unknown := sorted(set(models or ()) - {r.model for r in reqs}):
             raise ValueError(f"{stage} sends nothing to {', '.join(unknown)}")
         todo = [r for r in pending(stage, reqs) if models is None or r.model in models]
@@ -414,17 +438,18 @@ def submit(stage: str, models: list[str] | None = None, workers: int = 8) -> int
 def collect(stage: str) -> int:
     """Read every finished batch, once: a reply already recorded for this batch is skipped, so a
     rerun after a crash records nothing twice. Request errors go back to pending for the next
-    submit; a model-ID mismatch stops the stage once the batch is recorded."""
+    submit; a model-ID mismatch stops the stage once the batch is recorded. A stage sharing
+    answers reads the others' batches too, each reply recorded under the stage that sent it."""
     models = config("models")
     done = 0
     with lock(_lock(stage)):
         blocked = set(mismatched(stage))  # their batches wait; other models' are read
-        for batch in open_batches(stage):
+        for holder, batch in [(s, b) for s in _sharing(stage) for b in open_batches(s)]:
             model = {**models[batch["model"]], "key": batch["model"]}
             provider = providers.get(model)
             if batch["model"] in blocked or not provider.batch_done(batch["batch_id"]):
                 continue
-            own, atts = attempts(stage), answers(stage)
+            own, atts = attempts(holder), answers(holder)
             seen = {
                 a["custom_id"]
                 for rows in own.values()
@@ -435,10 +460,10 @@ def collect(stage: str) -> int:
                 if reply.custom_id in seen or reply.custom_id not in batch["meta"]:
                     continue
                 n = len(counted(atts.get(reply.custom_id))) + 1
-                record(stage, model, reply, batch["meta"][reply.custom_id], n, batch["batch_id"])
+                record(holder, model, reply, batch["meta"][reply.custom_id], n, batch["batch_id"])
                 seen.add(reply.custom_id)  # a reply the provider repeats is recorded once
             append_jsonl(
-                RUNS / stage / "batches.jsonl", {"batch_id": batch["batch_id"], "collected": now()}
+                RUNS / holder / "batches.jsonl", {"batch_id": batch["batch_id"], "collected": now()}
             )
             done += 1
     _refuse_mismatches(stage)
@@ -573,7 +598,9 @@ def dry_run(stages: list[str], smoke: bool = False) -> float:
     seen per model and rung (per model with `smoke`, the smoke test having run few rungs),
     doubled with `smoke`; a PDF's searches at the 95th percentile seen on its input. A request it
     can't price is an error, as the total would be too low, and so is a total that passes the
-    cap with what is already spent."""
+    cap with what is already spent. A sharing stage is priced with the others, as it sends
+    their requests too."""
+    stages = list(dict.fromkeys(x for s in stages for x in _sharing(s)))
     inp_seen, out_seen, searches_seen = _observed()
     sizes = render.manifest()
     total, by, missing = 0.0, {}, set()
@@ -632,7 +659,9 @@ def outputs(stage: str) -> list[dict]:
     """Every final answer of the stage, a shared one included, as tokens (None for a failed page),
     parsed now with the scorer as it stands, and its status as that parse reads it (an answer the
     scorer now reads is `ok`, one it can't is a `parse_error`); then the free arms on the stage's
-    pages: P-scan's tokens carry its `cnn_prob`, and its output the model meta's band (`band`)."""
+    pages: P-scan's tokens carry its `cnn_prob`, and its output the model meta's band (`band`).
+    `probabilities` marks the arms giving words a probability of being struck: JSON answers and
+    P-scan."""
     _refuse_mismatches(stage)
     _, meta = build(stage)
     atts = answers(stage)
@@ -643,8 +672,8 @@ def outputs(stage: str) -> list[dict]:
         last = counted(a)[-1]
         source = {"reused_from": last["run_id"]} if last["run_id"] != stage else {}
         tokens_, status = None, last["status"]
+        json_answer = m["rung"] in prompts.RUNGS and prompts.json_answer(m["rung"])
         if status in ("ok", "parse_error") and not m["rung"].startswith("QA-"):
-            json_answer = m["rung"] in prompts.RUNGS and prompts.json_answer(m["rung"])
             try:
                 tokens_ = parse(last["text"], json_answer=json_answer)
             except ParseError:
@@ -659,7 +688,7 @@ def outputs(stage: str) -> list[dict]:
             # a model's seconds per page come from the latency sample alone: elsewhere calls run
             # in parallel, batched or queued at Flex
             "latency_s": last["latency_s"] if stage == "latency" else None,
-            "tokens": tokens_, "text": last["text"], **source,
+            "tokens": tokens_, "text": last["text"], "probabilities": json_answer, **source,
         })  # fmt: skip
     cache, timed = arms.cached(), arms.cached(arms.LATENCY)
     rate = config("prices").get("cpu", {}).get("usd_per_vcpu_hour")
@@ -678,7 +707,8 @@ def outputs(stage: str) -> list[dict]:
                 out.append({"arm": arm, "page_id": pid, "model": arm, "status": "ok",
                             "cpu_s": cpu, "cost_usd": usd, "priced": usd is not None,
                             "latency_s": timed.get((arm, pid), {}).get("wall_s"),
-                            "tokens": toks, **(band if arm == "P-scan" else {})})  # fmt: skip
+                            "tokens": toks, "probabilities": arm == "P-scan",
+                            **(band if arm == "P-scan" else {})})  # fmt: skip
     return out
 
 
@@ -712,7 +742,7 @@ def score(stage: str, partial: bool = False) -> list[dict]:
     rows = []
     for o in outs:
         page = pages[o["page_id"]]
-        base = {k: v for k, v in o.items() if k not in ("tokens", "text")}
+        base = {k: v for k, v in o.items() if k not in ("tokens", "text", "probabilities")}
         base |= {"run_id": stage, "set": page["set"], "cluster": page["cluster"]}
         base["partial"] = partial  # the endpoints refuse a stage scored with --partial
         if "strict" in page:  # G2's bills introduced after the cutoff
@@ -721,7 +751,9 @@ def score(stage: str, partial: bool = False) -> list[dict]:
             rows.append({**base, "answer": qa_outcome(o["qa_id"], o)})
         else:
             subsets = {"uncertain": unsure[page["page_id"]]} if page["page_id"] in unsure else None
-            rows.append({**base, **score_page(page, o["tokens"], subsets=subsets)})
+            given = o["probabilities"]
+            rows.append({**base, **score_page(page, o["tokens"], subsets=subsets,
+                                              probabilities=given)})  # fmt: skip
     write_jsonl(RUNS / stage / "scores.jsonl", rows)
     return rows
 

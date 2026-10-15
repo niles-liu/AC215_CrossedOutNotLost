@@ -24,17 +24,25 @@ import numpy as np
 from bench import plans
 from bench.common import RUNS, config, read_jsonl
 from bench.score import COUNTS
-from bench.stats import bootstrap_ci, f1_sign_flip_p, holm, sign_flip_p
+from bench.stats import bootstrap_ci, f1_sign_flip_p, holm, relabel_p, sign_flip_p, wilson
 
 MIN_STRUCK, MIN_CLUSTERS, ALPHA, POINT = 200, 6, 0.025, 0.01
-DRIFT_P = 0.05  # the canary's two-sided test (PREREG, Operations)
+DRIFT_P = 0.025  # each of the canary's two tests (PREREG, Operations)
+CANARY = {"struck_live": "struck", "live_marked": "live"}  # each count, and what it is out of
 STRICT = "G2-strict"
 QA_ANSWERS = ("live", "struck", "both", "neither", "failed")
 BINS = 10  # the reliability diagrams' equal-width bins
+MIN_BIN = 10  # a bin with fewer words is shown, not read
+# a calibration cluster's sums: words, squared error, then per bin its words, probabilities, struck
+NB, SP, SY = (slice(2 + i * BINS, 2 + (i + 1) * BINS) for i in range(3))
 KEEP = ("struck", "leakage", "unmarked", "over_marked", "over_absent", "f1")  # a subset's metrics
 OUTCOMES = ("struck", "struck_live", "struck_marked", "struck_absent",
             "live", "live_live", "live_marked", "live_absent")  # fmt: skip
 WHOLE = ("leakage", "over_marked", "f1")  # the cascade's whole-page metrics
+# the effort ablation's tests: per page, the error counts and the sub-tokens they can occur in
+TESTED = {"leakage": (("struck_live",), "struck"),
+          "unmarked": (("struck_live", "struck_absent"), "struck"),
+          "over_marked": (("live_marked",), "live")}  # fmt: skip
 
 
 def scores(stage: str) -> list[dict]:
@@ -310,9 +318,14 @@ def flagship_check(stage: str = "flagship-check") -> dict[str, dict]:
 
 def ablation(stage: str = "ablation") -> dict[str, dict]:
     """PREREG, Models: per ladder model, R-best at low effort against the repeats' three runs at
-    high, on the pages all four scored: low's rates minus the high runs' pooled ones, beside the
-    high runs' range (low's own run-to-run spread is not measured)."""
-    rows = [r for r in scores(stage) if "struck" in r and r["set"] != STRICT]
+    high, on the pages all four scored: low's rates and cost minus the high runs' pooled ones,
+    beside the high runs' range, with the canary's relabeling test per error (`p`); each run's
+    failures by kind; and the same without the pages any run failed (`without_failures`). Low's
+    own run-to-run spread is not measured. A stage scored with `--partial` is refused."""
+    every = scores(stage)
+    if any(r.get("partial") for r in every):
+        raise ValueError(f"{stage} was scored with --partial; score it complete first")
+    rows = [r for r in every if "struck" in r and r["set"] != STRICT]
     out = {}
     for k, m in config("models").items():
         if m["role"] != "ladder":
@@ -320,69 +333,148 @@ def ablation(stage: str = "ablation") -> dict[str, dict]:
         best = plans.choice(m["provider"], "rbest")
         high, low = [f"{k}:{best}:C2:r{n}" for n in (1, 2, 3)], f"{k}:{best}:C2:low"
         runs = {a: [r for r in rows if r["arm"] == a] for a in (*high, low)}
-        if not all(runs.values()):
-            continue
-        common = set.intersection(*({r["page_id"] for r in v} for v in runs.values()))
-        runs = {a: [r for r in v if r["page_id"] in common] for a, v in runs.items()}
-        each = [metrics(runs[a]) for a in high]
-        pooled, mine = metrics([r for a in high for r in runs[a]]), metrics(runs[low])
-        keys = KEEP[1:]
-        out[k] = {"rbest": best, "pages": len(common), "low": {x: mine[x] for x in keys},
-                  "high": {x: pooled[x] for x in keys},
-                  "high_range": {x: [min(e[x] for e in each), max(e[x] for e in each)]
-                                 for x in keys},
-                  "low_minus_high": {x: mine[x] - pooled[x] for x in keys}}  # fmt: skip
+        if missing := [a for a, v in runs.items() if not v]:
+            raise ValueError(f"{stage} has no scores for {', '.join(missing)}")
+        pages = set.intersection(*({r["page_id"] for r in v} for v in runs.values()))
+        failed = {r["page_id"] for v in runs.values() for r in v if r["failed"]}
+        out[k] = {"rbest": best, **_low_vs_high(runs, high, low, pages),
+                  "failures": {a: dict(Counter(r["status"] for r in v if r["failed"]))
+                               for a, v in runs.items()},
+                  "without_failures": _low_vs_high(runs, high, low, pages - failed)}  # fmt: skip
     return out
+
+
+def _low_vs_high(runs: dict[str, list[dict]], high: list[str], low: str, pages: set) -> dict:
+    """The ablation on `pages`: low's rates and cost, the high runs' pooled and their range, and
+    per error the canary's relabeling test of low's counts against the high runs', over the pages
+    holding sub-tokens it can occur in (`p`; none without such a page)."""
+    by = {a: {r["page_id"]: r for r in v if r["page_id"] in pages} for a, v in runs.items()}
+    each = [metrics(list(by[a].values())) for a in high]
+    pooled = metrics([r for a in high for r in by[a].values()])
+    mine = metrics(list(by[low].values()))
+    keys = (*KEEP[1:], "usd_per_1000")
+    p = {}
+    for name, (errors, den) in TESTED.items():
+        held = sorted(pid for pid, r in by[low].items() if r.get(den))
+        x = [[_count(by[a][pid], errors) for a in (*high, low)] for pid in held]
+        p[name] = relabel_p(np.array(x)) if held else None
+    return {"pages": len(pages), "struck": mine["struck"],
+            "low": {x: mine[x] for x in keys}, "high": {x: pooled[x] for x in keys},
+            "high_range": {x: [min(e[x] for e in each), max(e[x] for e in each)] for x in keys},
+            "low_minus_high": {x: mine[x] - pooled[x] for x in keys}, "p": p}  # fmt: skip
+
+
+def _count(row: dict, errors: tuple[str, ...]) -> int:
+    return sum(row.get(e, 0) for e in errors)
 
 
 # ------------------------------------------------------------------------------------- tables
 
 
 def calibration(rows: list[dict]) -> tuple[list[dict], list[dict]]:
-    """PREREG, Scoring (exploratory): per arm whose answers give each word a probability of being
-    struck (R4–R6) and set, over the words both it and P-scan gave one on the same pages (P-scan's
-    candidates), each side's expected calibration error and Brier score, and its reliability
-    diagram: per tenth of probability, the words, their mean probability and the share struck.
-    `model_words` and `p_scan_words` count the words each side gave a probability on those pages."""
-    pscan = {r["page_id"]: {j: p for j, _, p in r["probs"]}
+    """PREREG, Scoring (exploratory): per arm giving words a probability of being struck (R4–R6
+    answers and P-scan, whose score rows list `probs`) and set, three views: `own`, the arm over
+    every word it gives one, with that share of the scored and of the struck words (`coverage`,
+    `struck_coverage`); `all`, P-scan over every word, a word it gives none counted at 0; and
+    `paired`, a model arm and P-scan (`side`) on the words both give one, conditional on P-scan's
+    geometry, with the model's Brier score minus P-scan's (`brier_gap`). Each has its expected
+    calibration error and Brier score with cluster bootstrap intervals (none under MIN_CLUSTERS
+    clusters); the second list holds the reliability diagrams."""
+    pscan = {r["page_id"]: {j: p for j, _, p in r["probs"] if p is not None}
              for r in rows if r["arm"] == "P-scan" and "probs" in r}  # fmt: skip
-    pairs: dict[tuple, list[tuple]] = {}  # (arm, set) -> [(struck, model p, P-scan p)]
-    cover: dict[tuple, Counter] = {}
+    listed: dict[tuple, list[tuple]] = {}  # (arm, set) -> [(cluster, struck, p or None)]
+    paired: dict[tuple, list[tuple]] = {}  # (arm, set) -> [(cluster, struck, model p, P-scan p)]
     for r in rows:
-        if ":" in r["arm"] and "probs" in r and (theirs := pscan.get(r["page_id"])) is not None:
-            key = (r["arm"], r["set"])
-            pairs.setdefault(key, []).extend(
-                (y, p, theirs[j]) for j, y, p in r["probs"] if j in theirs
-            )
-            cover.setdefault(key, Counter()).update(
-                {"model_words": len(r["probs"]), "p_scan_words": len(theirs)}
-            )
-    summary, bins = [], []
-    for (arm, set_), got in sorted(pairs.items()):
-        if not got:
+        if "probs" not in r:
             continue
-        row = {"arm": arm, "set": set_, "words": len(got), "struck": sum(y for y, _, _ in got),
-               **cover[(arm, set_)]}  # fmt: skip
-        for side, at, prefix in (("model", 1, ""), ("P-scan", 2, "p_scan_")):
-            points = [(x[0], x[at]) for x in got]
-            diagram, row[f"{prefix}ece"], row[f"{prefix}brier"] = _reliability(points)
-            bins += [{"arm": arm, "set": set_, "side": side, **b} for b in diagram]
-        summary.append(row)
+        key, theirs = (r["arm"], r["set"]), pscan.get(r["page_id"], {})
+        listed.setdefault(key, []).extend((r["cluster"], y, p) for _, y, p in r["probs"])
+        if r["arm"] != "P-scan":
+            paired.setdefault(key, []).extend((r["cluster"], y, p, theirs[j])
+                                              for j, y, p in r["probs"]
+                                              if p is not None and j in theirs)  # fmt: skip
+    summary, bins = [], []
+    unscored = {"coverage": None, "struck_coverage": None}
+    no_gap = {"brier_gap": None, "brier_gap_lo": None, "brier_gap_hi": None}
+
+    def add(arm: str, set_: str, view: str, side: str, points: list[tuple], extra: dict) -> None:
+        diagram, row = _calibrated(points)
+        names = {"arm": arm, "set": set_, "view": view, "side": side}
+        summary.append(names | row | extra)
+        bins.extend(names | b for b in diagram)
+
+    for (arm, set_), got in sorted(listed.items()):
+        given = [x for x in got if x[2] is not None]
+        side = "P-scan" if arm == "P-scan" else "model"
+        cover = {"coverage": _rate(len(given), len(got)),
+                 "struck_coverage": _rate(sum(y for _, y, _ in given), sum(y for _, y, _ in got))}  # fmt: skip
+        add(arm, set_, "own", side, given, cover | no_gap)
+        if arm == "P-scan":
+            every = [(c, y, 0.0 if p is None else p) for c, y, p in got]
+            add(arm, set_, "all", side, every, unscored | no_gap)
+            continue
+        pairs = paired.get((arm, set_), [])
+        add(arm, set_, "paired", "model", [(c, y, m) for c, y, m, _ in pairs],
+            unscored | _brier_gap(pairs))  # fmt: skip
+        add(arm, set_, "paired", "P-scan", [(c, y, q) for c, y, _, q in pairs], unscored | no_gap)
     return summary, bins
 
 
-def _reliability(points: list[tuple[int, float]]) -> tuple[list[dict], float, float]:
-    """(struck, probability) points: the reliability diagram in BINS equal-width bins (1.0 in the
-    last, empty bins left out), the expected calibration error and the Brier score."""
-    by: dict[int, list[tuple[int, float]]] = {}
-    for y, p in points:  # rounded first, so 1 - 0.9 lands in the tenth it names
-        by.setdefault(min(int(round(p * BINS, 9)), BINS - 1), []).append((y, p))
-    diagram = [{"bin": b / BINS, "words": len(v), "mean_p": sum(p for _, p in v) / len(v),
-                "struck_share": sum(y for y, _ in v) / len(v)}
-               for b, v in sorted(by.items())]  # fmt: skip
-    n = len(points)
-    ece = sum(d["words"] * abs(d["mean_p"] - d["struck_share"]) for d in diagram) / n
-    return diagram, ece, sum((p - y) ** 2 for y, p in points) / n
+def _ece(s: np.ndarray) -> np.ndarray:
+    return np.abs(s[..., SP] - s[..., SY]).sum(axis=-1) / s[..., 0]
+
+
+def _brier(s: np.ndarray) -> np.ndarray:
+    return s[..., 1] / s[..., 0]
+
+
+def _interval(per: np.ndarray, stat) -> tuple:
+    """A statistic's cluster bootstrap interval, none under MIN_CLUSTERS clusters."""
+    return bootstrap_ci(per, stat) if len(per) >= MIN_CLUSTERS else (None, None)
+
+
+def _calibrated(points: list[tuple]) -> tuple[list[dict], dict]:
+    """(cluster, struck, probability) points: the reliability diagram in BINS equal-width bins
+    (1.0 in the last, empty bins left out), each bin's struck share with its Wilson interval and
+    whether it holds MIN_BIN words, enough to read; and the words, struck words and clusters,
+    with the expected calibration error and Brier score and their intervals."""
+    sums: dict[str, np.ndarray] = {}
+    for c, y, p in points:
+        b = min(int(round(p * BINS, 9)), BINS - 1)  # rounded first, so 1 - 0.9 lands in 0.1's bin
+        v = sums.setdefault(c, np.zeros(2 + 3 * BINS))
+        v[[0, 1, NB.start + b, SP.start + b, SY.start + b]] += (1, (p - y) ** 2, 1, p, y)
+    per = np.array([sums[c] for c in sorted(sums)]).reshape(-1, 2 + 3 * BINS)
+    tot = per.sum(axis=0)
+    diagram = []
+    for b in range(BINS):
+        n, struck = tot[NB][b], tot[SY][b]
+        if n:
+            lo, hi = wilson(round(struck), round(n))
+            diagram.append({"bin": b / BINS, "words": round(n), "mean_p": tot[SP][b] / n,
+                            "struck_share": struck / n, "struck_lo": lo, "struck_hi": hi,
+                            "read": n >= MIN_BIN})  # fmt: skip
+    row = {"words": round(tot[0]), "struck": round(tot[SY].sum()), "clusters": len(per)}
+    for name, stat in (("ece", _ece), ("brier", _brier)):
+        row[name] = float(stat(tot)) if tot[0] else math.nan
+        row[f"{name}_lo"], row[f"{name}_hi"] = _interval(per, stat)
+    return diagram, row
+
+
+def _brier_gap(pairs: list[tuple]) -> dict:
+    """The model's Brier score minus P-scan's on the same words, with its cluster bootstrap
+    interval, from (cluster, struck, model p, P-scan p) points."""
+    sums: dict[str, np.ndarray] = {}
+    for c, y, m, q in pairs:
+        sums[c] = sums.get(c, 0) + np.array([1.0, (m - y) ** 2, (q - y) ** 2])
+    per = np.array([sums[c] for c in sorted(sums)]).reshape(-1, 3)
+    tot = per.sum(axis=0)
+
+    def gap(s: np.ndarray) -> np.ndarray:
+        return (s[..., 1] - s[..., 2]) / s[..., 0]
+
+    lo, hi = _interval(per, gap)
+    return {"brier_gap": float(gap(tot)) if tot[0] else math.nan,
+            "brier_gap_lo": lo, "brier_gap_hi": hi}  # fmt: skip
 
 
 def cascade(rows: list[dict]) -> list[dict]:
@@ -472,13 +564,16 @@ def _csv(path, rows: list[dict]) -> None:
 
 
 def canary() -> list[dict]:
-    """Drift (PREREG, Operations): per model, its end-of-window canary run against the mean of its
-    start runs, page by page (struck sub-tokens left live), by a two-sided sign-flip test over the
-    pages all its runs scored that hold a strike; p below DRIFT_P reads as drift. Each run's
-    leakage is reported beside it. (With three start runs and no drift, an end run falls outside
-    their range half the time, so the range alone is no test.)"""
+    """Drift (PREREG, Operations): per model, its end-of-window canary run (canary-4) against its
+    three start runs, on the pages all four scored, for two counts (CANARY): struck sub-tokens left
+    live, on the pages holding a strike, and live sub-tokens marked, on those holding live text.
+    Each is `relabel_p`'s exact test, and p below DRIFT_P for either reads as drift. A model
+    missing a run is untested (`drift` None). Each run's leakage is reported beside it. Runs
+    scored with `--partial` are refused."""
     runs = {n: scores(f"canary-{n}") for n in (1, 2, 3, 4)
             if (RUNS / f"canary-{n}" / "scores.jsonl").exists()}  # fmt: skip
+    if any(r.get("partial") for rs in runs.values() for r in rs):
+        raise ValueError("a canary run was scored with --partial; score it complete first")
     out = []
     for model in sorted({r["model"] for rs in runs.values() for r in rs if ":" in r["arm"]}):
         mine = {
@@ -490,15 +585,17 @@ def canary() -> list[dict]:
         leak = {
             n: metrics([r for r in v if r["page_id"] in common])["leakage"] for n, v in mine.items()
         }
-        starts, p = [n for n in (1, 2, 3) if n in mine], None
-        if 4 in mine and starts:
-            by = {n: {r["page_id"]: r for r in mine[n]} for n in (*starts, 4)}
-            pages = sorted(pid for pid in common if by[4][pid]["struck"])
-            base = {pid: np.mean([by[n][pid]["struck_live"] for n in starts]) for pid in pages}
-            d = np.array([by[4][pid]["struck_live"] - base[pid] for pid in pages])
-            p = min(1.0, 2 * min(sign_flip_p(d), sign_flip_p(-d)))
+        p = None
+        if len(mine) == 4:
+            by = {n: {r["page_id"]: r for r in v} for n, v in mine.items()}
+            p = {}
+            for count, den in CANARY.items():
+                held = sorted(pid for pid in common if by[4][pid].get(den))
+                x = [[by[n][pid].get(count, 0) for n in (1, 2, 3, 4)] for pid in held]
+                p[count] = relabel_p(np.array(x)) if held else None
+        tested = [v for v in (p or {}).values() if v is not None]
         out.append({"model": model, "pages": len(common), "leakage": leak, "p": p,
-                    "drift": p is not None and p < DRIFT_P})  # fmt: skip
+                    "drift": min(tested) < DRIFT_P if tested else None})  # fmt: skip
     return out
 
 

@@ -365,7 +365,8 @@ def test_a_json_item_without_text_is_left_out_and_its_probability_kept():
 
 
 @pytest.mark.parametrize("verdict, confidence, p", [
-    ("struck", 0.9, 0.9), ("clean", 0.8, 0.2), ("Clean", "0.75", 0.25), ("unsure", 0.7, None),
+    ("struck", 0.9, 0.9), ("clean", 0.8, 0.2), ("Clean", "0.75", 0.25), ("unsure", 0.7, 0.5),
+    ("unsure", None, 0.5), ("deleted", 0.9, None),
     ("struck", 1.5, None), ("struck", True, None), ("struck", "nan", None), ("clean", None, None),
 ])  # fmt: skip
 def test_a_json_words_probability_of_being_struck(verdict, confidence, p):
@@ -377,8 +378,11 @@ def test_a_word_takes_its_tokens_highest_probability_and_whether_it_holds_a_stri
     pg = page("the", ("semi-monthly", [[0, 5]]), "clause", {"text": "Page", "furniture": True})
     words = [("the", []), ("semi-", [[0, 5]]), ("monthly", []), ("clause", []), ("Page", [])]
     tokens = tokens_from_words(words, [0.01, 0.9, 0.5, None, 0.2])
-    assert score_page(pg, tokens)["probs"] == [[0, 0, 0.01], [1, 1, 0.9]]  # furniture apart
+    # every scored word is listed, None where no token gives a probability; furniture apart
+    assert score_page(pg, tokens)["probs"] == [[0, 0, 0.01], [1, 1, 0.9], [2, 0, None]]
     assert "probs" not in score_page(pg, parse("the semi-monthly clause"))  # no probabilities
+    failed = score_page(pg, None, probabilities=True)  # an arm that gives them, failed here
+    assert failed["probs"] == [[0, 0, None], [1, 1, None], [2, 0, None]]
     with pytest.raises(ValueError, match="2 probabilities for 5 words"):
         tokens_from_words(words, [0.1, 0.2])
 
@@ -433,3 +437,11 @@ def test_numbers_too_large_to_read_fail_quietly():
     huge = '{"words": [{"text": "x", "verdict": "clean", "confidence": 1' + "0" * 5000 + "}]}"
     with pytest.raises(ParseError):  # a parse failure, scored as one, not a crash
         parse(huge, json_answer=True)
+
+
+def test_a_struck_items_probability_reaches_its_struck_tokens_alone():
+    text = answer({"text": "the old", "chars": "old", "verdict": "struck", "confidence": 0.95},
+                  {"text": "new rule", "verdict": "clean", "confidence": 0.8})  # fmt: skip
+    got = [(t.text, t.p_struck) for t in parse(text, json_answer=True)]
+    assert got == [("the", None), ("old", 0.95), ("new", pytest.approx(0.2)),
+                   ("rule", pytest.approx(0.2))]  # fmt: skip

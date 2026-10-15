@@ -137,6 +137,7 @@ def items(stage: str) -> list[Item]:
             cells = [Cell(k, "R0", i) for i in ("C2", "C1", "C1p", "C2-tiled")]
             cells += [Cell(k, "R6", "C2"), Cell(k, "R6", "C2-tiled")]
             cells += [Cell(k, "R0", "C1-scan")] * (prov[k] == "xai")
+            cells += [Cell(k, "R0", "C2", effort="low")] * (role[k] == "ladder")  # the ablation's
             cells += [Cell(k, "M+P", "C2"), Cell(k, "P→M", "text")] * (role[k] == "flagship")
             add([page], cells)
     elif stage == "smoke-batch":  # PREREG, stage B1 step 1: an image and a PDF, batched or at Flex

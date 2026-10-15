@@ -18,8 +18,9 @@ Choices the PREREG text leaves open, fixed here:
   output with no token left is no usable output: a failure.
 - A JSON verdict is read case-insensitively. An item without a text gives no token, as a word left
   out would; a `words` list with no item that has one fails to parse.
-- A JSON word's `confidence` written as a string counts as its number. A boolean or any other
-  non-number, or a verdict other than `struck` or `clean`, gives the word no probability.
+- A JSON word's `confidence` written as a string counts as its number. `unsure` gives 0.5,
+  whatever the confidence; a boolean or any other non-number, or another verdict, gives none; a
+  struck item's probability goes to its struck tokens alone.
 - Joins go both ways: an output token equal to two adjacent ground-truth words joined aligns to
   both, and two adjacent output tokens equal to one ground-truth word joined align to it (hyphens
   ignored, edge punctuation kept inside the joined text).
@@ -193,14 +194,21 @@ def _parse_json(text: str) -> list[Token]:
         # the verdict alone marks a JSON word: a combining stroke in its text is dropped, not read
         chars = [(c, verdict == "struck" and s <= i < e, c in COMBINING, False)
                  for i, c in enumerate(word)]  # fmt: skip
-        tokens += [t._replace(p_struck=p) for t in _tokenize(chars)]
+        # a struck item's probability goes to its struck tokens alone, not to a live word beside
+        tokens += [t._replace(p_struck=p if verdict != "struck" or any(t.marks) else None)
+                   for t in _tokenize(chars)]  # fmt: skip
     if not tokens:
         raise ParseError("the last JSON object has no word with a text")
     return tokens
 
 
 def _p_struck(verdict: str, confidence) -> float | None:
-    """A JSON word's probability of being struck, from its verdict and its confidence in it."""
+    """A JSON word's probability of being struck: its confidence in a `struck` verdict, one minus
+    its confidence in a `clean` one, 0.5 under `unsure` whatever the confidence; none for another
+    verdict, or a confidence missing, outside 0 to 1, or neither a number nor a string holding
+    one (PREREG, Scoring, the calibration)."""
+    if verdict == "unsure":
+        return 0.5
     if verdict not in ("struck", "clean") or isinstance(confidence, bool):
         return None
     try:
@@ -439,14 +447,16 @@ def score_page(
     tokens: list[Token] | None,
     details: bool = False,
     subsets: dict[str, Collection[int]] | None = None,
+    probabilities: bool = False,
 ) -> dict:
     """Counts for one arm on one page. `tokens` None, or none that normalize to anything, is a
     failed page, scored worst case: every struck sub-token live and every live one absent.
     `subsets` names sets of word indices whose sub-tokens are also counted apart (the cascade's
-    words P-scan leaves uncertain). Where tokens carry a probability of being struck, `probs`
-    lists [word, struck, probability] per scored word they align to: whether it holds a struck
-    sub-token, and the highest of its tokens' probabilities, as a word is struck when any part of
-    it is (the calibration). With `details`, also each
+    words P-scan leaves uncertain). For an arm that gives probabilities of being struck
+    (`probabilities`, or any token carrying one), `probs` lists [word, struck, probability] per
+    scored word: whether it holds a struck sub-token, and the highest of its tokens'
+    probabilities, as a word is struck when any part of it is, or None where none gives one, a
+    failed page's words included (the calibration and its coverage). With `details`, also each
     sub-token's outcome, the output tokens aligned to its word, and the inserted tokens, for the
     audit."""
     words = page["words"]
@@ -464,7 +474,7 @@ def score_page(
     strata: dict[str, dict] = {}
     within = {name: set(js) for name, js in (subsets or {}).items()}
     apart: dict[str, dict] = {name: {} for name in within}
-    with_p = tokens is not None and any(t.p_struck is not None for t in tokens)
+    with_p = probabilities or (tokens is not None and any(t.p_struck is not None for t in tokens))
     whole_page = ("N1",) if page.get("n1") else ()  # G0's strike-free pages, a stratum too
     rows, probs = [], []
     for j, w in enumerate(words):
@@ -492,10 +502,10 @@ def score_page(
             if details:
                 rows.append({"word": j, "span": [s, e], "struck": struck, "outcome": result,
                              "tokens": feeds.get(j, [])})  # fmt: skip
-        ps = [tokens[k].p_struck for k in feeds.get(j, ())] if with_p else []
+        ps = [tokens[k].p_struck for k in feeds.get(j, ())] if tokens is not None else []
         ps = [p for p in ps if p is not None]
-        if holds_struck is not None and ps:
-            probs.append([j, int(holds_struck), round(max(ps), 4)])
+        if with_p and holds_struck is not None:
+            probs.append([j, int(holds_struck), round(max(ps), 4) if ps else None])
 
     inserted = [k for k, js in used.items() if not js]
     counts["inserted"] = len(inserted)
