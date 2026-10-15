@@ -20,8 +20,11 @@ not idle threads spinning. The latency pass, in a new process after the cost pas
 calls at the libraries' default threads into `runs/free/latency.jsonl`, and stops if an output
 differs from the cost pass's. In each, the arms run one after another over all their pages, the
 package's first, each after one untimed call that builds the engines later calls reuse, and each
-timed call waits until the process is idle. Run on an otherwise idle machine. A cached output or
-timing stands only while its input's sha256 is the one in `data/inputs/manifest.jsonl`.
+timed call waits until the process is idle. Either pass first turns Windows' power throttling off
+for its process: a run with no window counts as background work, which Windows may move to slow
+cores, and stage B1 saw P-scan take ten times the CPU-seconds that way. Run on an otherwise idle
+machine. A cached output or timing stands only while its input's sha256 is the one in
+`data/inputs/manifest.jsonl`.
 
     python -m bench arms run --stage pilot           # the pages a stage sends
     python -m bench arms run --set G0 G1 --split dev # every dev page
@@ -33,6 +36,7 @@ import functools
 import importlib
 import json
 import os
+import sys
 import time
 from collections import Counter
 from pathlib import Path
@@ -88,15 +92,40 @@ def _pin_threads() -> None:
     ort.InferenceSession.__init__ = pinned
 
 
+def _full_speed() -> None:
+    """Turn Windows' power throttling off for this process (elsewhere, nothing to do)."""
+    if sys.platform != "win32":
+        return
+    import ctypes
+    from ctypes import wintypes
+
+    class State(ctypes.Structure):  # PROCESS_POWER_THROTTLING_STATE
+        _fields_ = [(k, wintypes.ULONG) for k in ("version", "control", "state")]
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel32.SetProcessInformation.argtypes = (
+        wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD,
+    )  # fmt: skip
+    off = State(1, 1, 0)  # version 1; execution speed: set here, and not throttled
+    process, power_throttling = kernel32.GetCurrentProcess(), 4  # ProcessPowerThrottling
+    if not kernel32.SetProcessInformation(process, power_throttling, ctypes.byref(off),
+                                          ctypes.sizeof(off)):  # fmt: skip
+        raise ctypes.WinError(ctypes.get_last_error())
+
+
 def _start(name: str) -> None:
-    """Fix this process's timing pass, "cost" pinning onnxruntime first. pymupdf4llm is imported
-    only then: its layout builds its sessions on import (importing it changes nothing else the
-    other arms or the ground truth read, quad corrections apart, which bench.common sets)."""
+    """Fix this process's timing pass, at full speed, "cost" pinning onnxruntime first.
+    pymupdf4llm is imported only then: its layout builds its sessions on import (importing it
+    changes nothing else the other arms or the ground truth read, quad corrections apart, which
+    bench.common sets)."""
     global _pass
     if _pass not in (None, name):
         raise RuntimeError(f"this process ran the {_pass} pass; run the {name} pass in a new one")
-    if _pass is None and name == "cost":
-        _pin_threads()
+    if _pass is None:
+        _full_speed()
+        if name == "cost":
+            _pin_threads()
     _pass = name
     importlib.import_module("pymupdf4llm")
 

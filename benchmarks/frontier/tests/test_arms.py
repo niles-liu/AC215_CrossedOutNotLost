@@ -1,10 +1,12 @@
 """Nothing built from an earlier ground truth is sent or scored: stale inputs are refused, test
 pages must be the ones prereg-1 froze, and a free arm's output made from an earlier input reads
-as missing. The arms run one at a time, the
-package's first, each after an untimed warm-up, and each times its own call: the cost pass with
-onnxruntime pinned to one thread, the latency pass at default threads and to the same output."""
+as missing. The arms run one at a time, the package's first, each after an untimed warm-up, and
+each times its own call, unthrottled: the cost pass with onnxruntime pinned to one thread, the
+latency pass at default threads and to the same output."""
 
+import ctypes
 import json
+import sys
 from pathlib import Path
 
 import onnxruntime as ort
@@ -124,6 +126,24 @@ def test_the_cost_pass_pins_onnxruntime_and_a_process_runs_one_pass():
     assert sess.get_session_options().intra_op_num_threads == 1
     with pytest.raises(RuntimeError, match="in a new one"):
         arms._start("latency")  # this process's sessions are pinned
+
+
+def _throttling(new: tuple[int, int] | None = None) -> list[int]:
+    """This process's power-throttling control and state masks, after setting them to `new`."""
+    kernel32 = ctypes.WinDLL("kernel32")
+    kernel32.GetCurrentProcess.restype = ctypes.c_void_p
+    process = ctypes.c_void_p(kernel32.GetCurrentProcess())
+    masks = (ctypes.c_ulong * 3)(1, *(new or (0, 0)))  # version 1
+    call = kernel32.SetProcessInformation if new else kernel32.GetProcessInformation
+    assert call(process, 4, masks, ctypes.sizeof(masks))  # 4: ProcessPowerThrottling
+    return list(masks)[1:]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="power throttling is Windows'")
+def test_a_timing_pass_turns_windows_power_throttling_off():
+    _throttling((0, 0))  # Windows decides, as in a new process
+    arms._start("latency")
+    assert _throttling() == [1, 0]  # execution speed: the process's call, and not throttled
 
 
 def test_the_latency_pass_needs_the_cost_pass_and_its_output(manifest, tmp_path, monkeypatch):
