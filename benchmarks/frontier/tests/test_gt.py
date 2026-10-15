@@ -52,6 +52,19 @@ def test_a_page_struck_only_in_its_furniture_is_strike_free():
     assert g1._kind(words) == "struck"
 
 
+def test_g2_takes_partly_struck_pages_before_wholly_struck_ones():
+    def page(n, struck, live, coverage=1.0):
+        words = [word("gone", 0.1, 0.5, [0, 0], struck=[[0, 4]]) for _ in range(struck)]
+        words += [word("kept", 0.1, 0.6, [1, 0]) for _ in range(live)]
+        return {"page": n, "words": words, "coverage": coverage}
+
+    pages = [page(0, 0, 9), page(1, 10, 0), page(2, 10, 0), page(3, 5, 5), page(4, 0, 9),
+             page(5, 10, 0), page(6, 9, 1), page(7, 5, 5, coverage=0.9)]  # fmt: skip
+    # 3 and 6 hold at least 10% live words; 1 is the first wholly struck; 7 is under 98% coverage
+    assert [p["page"] for p in g2.pick(pages)] == [0, 1, 3, 6]
+    assert g2.pick([page(0, 0, 9)]) == []  # no struck page, no pages
+
+
 def test_a_wholly_struck_word_is_struck_to_its_edges():
     assert g2._spans("(a)", {1: True}) == [[0, 3]]
     assert g2._spans("annex.", dict.fromkeys(range(5), True)) == [[0, 6]]

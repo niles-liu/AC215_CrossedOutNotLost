@@ -16,8 +16,9 @@ struck in the ground truth exactly when a drawn horizontal line crosses it.
 
 Selection: bills issued after the cutoff, the latest training cutoff any model states
 (config/models.toml); bills introduced after it first, then the most recently introduced others,
-until 12 bills have a usable page. Per bill, the first 3 pages carrying struck text and the first
-page without, in page order.
+until 12 bills have a usable page; then the bill with the most inline strikes (`<deleted-phrase>`)
+if it isn't in, since most bills strike whole sections. Per bill, up to 3 pages carrying struck
+text, those with at least 10% of their words live first, and the first page without.
 """
 
 import calendar
@@ -36,6 +37,7 @@ from bench.score import _is_punct, match, normalize, tokens_from_text
 
 N_BILLS, STRUCK_PAGES, FREE_PAGES = 12, 3, 1
 MIN_COVERAGE = 0.98
+MIN_LIVE = 0.10  # a struck page with this share of its words live goes before a wholly struck one
 LOOKAHEAD = 30  # the next page's first words, see align_bill
 # Furniture, by position on GPO's US Letter pages (page fractions) and by rotation.
 TOP, BOTTOM, LINE_NUMBERS = 0.085, 0.93, 0.235
@@ -227,6 +229,60 @@ def align_bill(xml: bytes, pdf: Path) -> list[dict]:
     return pages
 
 
+def _n_struck(page: dict) -> int:
+    return sum(bool(w["struck"]) for w in page["words"] if not w["furniture"])
+
+
+def _live_share(page: dict) -> float:
+    """The share of a page's scored words that are live (no furniture, masks or lone punctuation)."""
+    words = [w for w in page["words"] if not (w["furniture"] or w["masked"])]
+    words = [w for w in words if normalize(w["text"])[0]]
+    return sum(not w["struck"] for w in words) / len(words) if words else 0.0
+
+
+def pick(pages: list[dict]) -> list[dict]:
+    """A bill's G2 pages, in page order: up to 3 carrying struck text, those with at least 10% of
+    their words live before the rest, and the first without; none if no page carries struck text."""
+    usable = [p for p in pages if (p["coverage"] or 0) >= MIN_COVERAGE]
+    struck = sorted(
+        (p for p in usable if _n_struck(p)), key=lambda p: (_live_share(p) < MIN_LIVE, p["page"])
+    )[:STRUCK_PAGES]
+    free = [p for p in usable if not _n_struck(p)][:FREE_PAGES]
+    return sorted(struck + free, key=lambda p: p["page"]) if struck else []
+
+
+def _bill(r: dict) -> tuple[list[dict], list[dict]]:
+    """A bill's G2 records and its coverage-report rows."""
+    pdf, xml = BILLS / "pdf" / f"{r['package']}.pdf", BILLS / "xml" / f"{r['package']}.xml"
+    if sha256_file(pdf) != r["pdf_sha256"] or sha256_file(xml) != r["xml_sha256"]:
+        raise ValueError(f"{r['package']}: files differ from data/bills/manifest.jsonl")
+    pages = align_bill(xml.read_bytes(), pdf)
+    kept = {p["page"] for p in pick(pages)}
+    report = [{"package": r["package"], "page": p["page"], "coverage": p["coverage"],
+               "struck_words": _n_struck(p), "kept": p["page"] in kept} for p in pages]  # fmt: skip
+    records = [
+        {
+            "page_id": page_id("G2", r["package"], p["page"]),
+            "set": "G2",
+            "split": "test",
+            "doc": r["package"],
+            "page": p["page"],
+            "cluster": r["bill"],
+            "pdf": rel(pdf),
+            "pdf_sha256": r["pdf_sha256"],
+            "bill": r["bill"],
+            "issued": r["issued"],
+            "introduced": r["introduced"],
+            "strict": r["strict"],
+            "coverage": round(p["coverage"], 4),
+            "words": p["words"],
+        }
+        for p in pages
+        if p["page"] in kept
+    ]
+    return records, report
+
+
 def build() -> tuple[list[dict], list[dict]]:
     """G2's pages and the coverage report for every page of every bill tried."""
     limit = cutoff()
@@ -235,45 +291,17 @@ def build() -> tuple[list[dict], list[dict]]:
         r["strict"] = (r["introduced"] or "") > limit.isoformat()
     # strict first, each newest first; the package name breaks ties
     bills.sort(key=lambda r: (r["strict"], r["introduced"] or "", r["package"]), reverse=True)
+    inline = max(bills, key=lambda r: (r["struck_phrases"], r["package"]), default=None)
     out, report = [], []
     for r in bills:
         if len({p["cluster"] for p in out}) == N_BILLS:
             break
-        pdf, xml = BILLS / "pdf" / f"{r['package']}.pdf", BILLS / "xml" / f"{r['package']}.xml"
-        if sha256_file(pdf) != r["pdf_sha256"] or sha256_file(xml) != r["xml_sha256"]:
-            raise ValueError(f"{r['package']}: files differ from data/bills/manifest.jsonl")
-        struck, free = [], []
-        for p in align_bill(xml.read_bytes(), pdf):
-            n_struck = sum(bool(w["struck"]) for w in p["words"] if not w["furniture"])
-            kept = (p["coverage"] or 0) >= MIN_COVERAGE and (
-                (n_struck and len(struck) < STRUCK_PAGES)
-                or (not n_struck and len(free) < FREE_PAGES)
-            )
-            report.append({"package": r["package"], "page": p["page"], "coverage": p["coverage"],
-                           "struck_words": n_struck, "kept": bool(kept)})  # fmt: skip
-            if kept:
-                (struck if n_struck else free).append(p)
-        if not struck:
-            continue
-        for p in sorted(struck + free, key=lambda p: p["page"]):
-            out.append(
-                {
-                    "page_id": page_id("G2", r["package"], p["page"]),
-                    "set": "G2",
-                    "split": "test",
-                    "doc": r["package"],
-                    "page": p["page"],
-                    "cluster": r["bill"],
-                    "pdf": rel(pdf),
-                    "pdf_sha256": r["pdf_sha256"],
-                    "bill": r["bill"],
-                    "issued": r["issued"],
-                    "introduced": r["introduced"],
-                    "strict": r["strict"],
-                    "coverage": round(p["coverage"], 4),
-                    "words": p["words"],
-                }
-            )
+        records, rows = _bill(r)
+        out, report = out + records, report + rows
+    tried = {x["package"] for x in report}
+    if inline and inline["struck_phrases"] and inline["package"] not in tried:
+        records, rows = _bill(inline)
+        out, report = out + records, report + rows
     return out, report
 
 
