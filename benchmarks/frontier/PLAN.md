@@ -248,7 +248,7 @@ How the ladder is used:
   R1 paraphrases run on test, for endpoint 2: a finding that holds for one wording only is not a
   finding.
 - Sampling stays at each provider's default. Repeats on a dev subset measure nondeterminism, and
-  low against high effort runs on a subset.
+  low effort runs on the same pages, against the repeats' runs at high effort.
 - **The QA probe:** questions whose answer a deletion changed ("what is the rate?" where 5% is
   struck and 3% inserted), asked with no mention of strikes and again with R1's system line: does
   the answer give the struck value?

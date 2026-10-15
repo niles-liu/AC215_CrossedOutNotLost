@@ -22,7 +22,7 @@ Stage B1, the build. No paid call has been made.
 | **Inputs** | C1, C1′, C2 and C2-tiled for all 675 pages of G0–G2, and C2 and C2-tiled for G5's 50, identical on a rebuild and tied to their sources' sha256; C3 comes at stage B5. |
 | **Free arms** | Run on all 498 dev pages with power throttling off: every page passes the `clean_text` check, and pages run twice give identical outputs. P-scan takes about 10.5 CPU-seconds a page on one thread (6.4 s at default threads, on the pilot's 30 pages), the other arms under a quarter of a second. |
 | **Prompts** | R0–R6 drafted with three paraphrases each, R6's examples from G0-dev; tuned on dev until `prereg-2`. |
-| **Code** | Every module in [Layout](#layout), with 224 tests. |
+| **Code** | Every module in [Layout](#layout), with 253 tests. |
 
 ## Before kickoff
 
@@ -37,23 +37,18 @@ The author:
    which Flex needs (the smoke test shows it otherwise), and turns version upgrades off until the
    run ends.
 3. **Zenodo's GitHub integration** on the package's public repo, where the tags go.
-4. **Approve or change:** the vCPU-hour rate in `config/prices.toml` (GCP's n2-standard-2 per
-   vCPU); G5's two build choices in PREREG (G5): C2 widened to 1,700 px, and the draw's floor of
-   40 struck pages; and two rules the review pass added: R-best's fallback when no rung stays
-   within the limits (PREREG, Prompts), and G1's partial-word strike counted on scored characters
-   (PREREG, G1), which redrew G1-test.
 
 At kickoff, in order:
 
-5. **Lock the money:** the cap in `config/budget.toml` (drafted there) and a spend limit on every
+4. **Lock the money:** the cap in `config/budget.toml` (drafted there) and a spend limit on every
    provider account (Anthropic's shows only in its Console). Google bills Gemini 3.8 Flash at
    twice the rate in `config/prices.toml` and credits half back.
-6. **The smoke tests,** on the author's go: `harness submit smoke` and `smoke-batch`. Then pin each
+5. **The smoke tests,** on the author's go: `harness submit smoke` and `smoke-batch`. Then pin each
    `expect` (GPT-6's are pre-filled from Azure's list: a mismatch stops the smoke stage until
    re-pinned), settle what PREREG leaves to them (Gemini's `ultra_high` in a batch, Sol's
    `detail: original`, Grok 4.3's batch and PDF input, GPT-6's C1, Flex), and clear every
    `# B1 smoke test checks:` note, `harness.searches`'s included.
-7. **`prereg-1`:** every TBD (B1) filled and `plans freeze` (it refuses while one is left), then a
+6. **`prereg-1`:** every TBD (B1) filled and `plans freeze` (it refuses while one is left), then a
    dry run of the pilot and the ladder against the cap; then `PREREG.md` and the frozen lists
    released in the package's public repo, and the tag mirrored here (PLAN.md, Pre-registration).
    Then the pilot.
@@ -131,6 +126,7 @@ python -m bench harness submit ladder-tiled   # R-best on C2-tiled; score it, an
                                               # again gives the image condition
 python -m bench harness submit paraphrases    # likewise flagship-check, repeats, ablation
 python -m bench report flagship-check   # each flagship's R-best against its runner-up
+python -m bench report ablation         # low effort against the repeats' runs at high
 python -m bench audit g1 && python -m bench audit g2   # the G1 sample's and G2 spans' pages;
                                         # `audit ingest` each folder's labels
 python -m bench prompts hash            # prereg-2: every assembled prompt's sha256
@@ -140,7 +136,8 @@ python -m bench arms run --stage test   # the free arms' cost pass
 python -m bench harness submit test     # likewise fable, qa and latency
 python -m bench arms run --stage latency --latency   # the free arms' latency pass, a new process
 python -m bench report endpoints test   # --without-failures for the sensitivity analysis
-python -m bench report tables test      # every metric per arm, set and cluster, $ per 1,000 pages
+python -m bench report tables test      # every metric per arm, set and cluster, $ per 1,000
+                                        # pages, the calibration and the cascade
 python -m bench report tables latency   # Q5's seconds per page
 python -m bench report canary           # drift between each model's canary runs
 python -m bench audit build test        # the test audit; `audit ingest` its labels
@@ -151,9 +148,10 @@ python -m bench g1 build && python -m bench harness score test  # apply them, re
 ```
 
 - **Reruns and limits.** `harness status <stage>` shows what is final, pending or in a batch, and
-  a rerun calls nothing for a request that already has a final answer. A rate limit or a spend
-  limit leaves requests pending rather than failing them; five request errors or rate limits in a
-  row stop sending to that model; a response reporting a model other than the pinned one stops the
+  a rerun calls nothing for a request that already has a final answer; the repeats and the
+  effort ablation share answers to identical requests, and one lock. A rate limit or a spend limit
+  leaves requests pending rather than failing them; five request errors or rate limits in a row
+  stop sending to that model; a response reporting a model other than the pinned one stops the
   stage until it is resolved. A dry run over the cap, with what is spent, fails: drop cells in
   `config/budget.toml`.
 - **GPT-6 at Flex.** GPT-6's requests go at Azure's Flex tier, sent like sequential requests

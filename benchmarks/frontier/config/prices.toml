@@ -83,8 +83,7 @@ source = "docs.x.ai/developers/pricing: batch 20% off; attachment_search $5 per 
 # The free arms bill their measured CPU-seconds at an on-demand price per vCPU-hour, named with
 # the machine they were timed on; without the price their cost reads as unknown, never as zero.
 # The timed runs go overnight, with nothing else running. The rate is GCP's n2-standard-2
-# on-demand in us-central1 ($0.097118 an hour for 2 vCPUs and 8 GiB) per vCPU, memory included:
-# proposed, for the author to approve.
+# on-demand in us-central1 ($0.097118 an hour for 2 vCPUs and 8 GiB) per vCPU, memory included.
 
 [cpu]
 machine = "13th Gen Intel Core i7-1365U, 10 cores (12 logical processors), Windows 11 Pro"

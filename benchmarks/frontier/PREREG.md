@@ -64,7 +64,10 @@ response:
   stage B1 shows Vertex batch prediction accepts it, else `high` (1,120). GPT-6 Sol takes
   `detail: high` if stage B1 shows it refuses `original`.
 - Effort is set explicitly at each model's documented `high` level, or its nearest equivalent. The
-  effort ablation runs the low level on a 20-page dev subset.
+  effort ablation, sent with the repeats, runs R-best at the low level on their 20 dev pages. It
+  is read per ladder model as its leakage, unmarked share, over-deletion and F1 minus those of the
+  repeats' three runs at `high`, pooled, beside the three runs' range; low's own run-to-run spread
+  is not measured.
 - Sampling parameters (temperature, top-p) are never sent: each model runs at its default.
 - The output limit is 32,000 tokens, thinking included everywhere except xAI, whose limit excludes
   reasoning tokens. A model that stops at the limit scores the page as a failure.
@@ -323,7 +326,7 @@ adds one thing to the rung before. Drafts, tuned on dev until `prereg-2`:
   "Transcribe this page. Output one JSON object, `{"words": [...]}`, listing every word on the
   page in reading order as `{"text": ..., "chars": ..., "verdict": ..., "confidence": ...}`:
   `chars` is the struck part of the word (empty unless struck), `verdict` is `struck`, `clean` or
-  `unsure`, and `confidence` is a number from 0 to 1."
+  `unsure`, and `confidence` is how sure you are of the verdict, from 0 to 1."
 - **R5** = R4 plus a procedure: "First transcribe the page. Then re-inspect it line by line for
   strokes through glyphs, and only then write the JSON."
 - **R6** = R5 plus three worked examples: a struck word, an underlined word and a table rule, each
@@ -344,7 +347,7 @@ and the gap is reported. The choices are tagged in `prereg-2`: TBD (B2).
 
 **Dev pages:** one generator seeded with `20261013` draws, in this order, the pilot's 30 pages,
 half from G0-dev and half from G1-dev (either set fills the other's shortfall), and then, from
-those 30, the ladder's 20, the repeats' 20, the effort ablation's 20 and the canary's 10, each
+those 30, the ladder's 20, the repeats' 20 (the effort ablation's too) and the canary's 10, each
 split evenly between the two sets where it can. All are listed in `prereg-1`: TBD (B1).
 
 **Paraphrases:** three of every rung, written and hashed before the first dev call. Those of R0, R1
@@ -412,11 +415,19 @@ paid call, and their code's hashes are tagged in `prereg-2` (TBD (B2)).
   those holding a digit counted separately.
 - **Live-text error rates:** CER and WER of the output with marked text removed, against the
   ground truth's live text.
-- **Calibration** (exploratory): the `confidence` of R4–R6 answers against `cnn_prob`, as
-  reliability diagrams, over the same words: those on scanned pages the package scored.
-- **The cascade** (exploratory): each model's outcomes on the words P-scan leaves uncertain
-  (`cnn_prob` between the model meta's `p_lo` and `p_hi`), against P-scan's own, from the same
-  outputs.
+- **Calibration** (exploratory): an R4–R6 answer's probability that a word is struck (its
+  `confidence` under a `struck` verdict, one minus it under `clean`; none under `unsure`, or for
+  a confidence missing, not a number or outside 0 to 1) against P-scan's `cnn_prob`, each the
+  highest over the tokens aligned to the word, which is struck when any of it is. The words are
+  those both give one, P-scan's candidates, so a word its geometry misses falls outside; each
+  side's coverage is reported. Reliability diagrams in tenths, with each side's expected
+  calibration error and Brier score, on the ladder's dev pages and, where a provider's R-best is
+  R4–R6, on test.
+- **The cascade** (exploratory): each model's outcomes on the words P-scan leaves uncertain (a
+  P-scan token aligned to the word with `cnn_prob` strictly between the model meta's `p_lo` and
+  `p_hi`, where the package has decided neither way), against P-scan's own on the same words; and
+  the whole pages' leakage, marked over-deletion and F1 with the model answering those words and
+  P-scan the rest, against P-scan's alone. From the same outputs.
 - **Failures.** A page with no usable output (a refusal, an output-limit stop, an empty answer or
   one that fails to parse, a request error after three resubmissions) scores worst case: every
   struck sub-token live and every live sub-token absent. A sensitivity table repeats the results
@@ -492,7 +503,8 @@ paid call, and their code's hashes are tagged in `prereg-2` (TBD (B2)).
   provider.
 - **The test window.** Each model's test requests run within 7 days. A 10-page dev canary at R0 on
   C2, sent the way the model's test requests are, runs three times at the start of the window and
-  once at its end; an end-of-window leakage outside the range of the three start runs is reported
+  once at its end. Per page holding a strike, the end run's struck sub-tokens left live minus the
+  start runs' mean go to a two-sided sign-flip test over the pages, and p below 0.05 is reported
   as drift.
 - **Model IDs.** Every response's reported model ID is checked against the pinned one, and a
   mismatch stops the run. For GPT-6, whose response names the deployment, the check reads Azure's
@@ -517,6 +529,11 @@ paid call, and their code's hashes are tagged in `prereg-2` (TBD (B2)).
   these arms.
 - **Repeats:** three runs of a 20-page dev subset at R0 and R-best on C2 per ladder model measure
   nondeterminism.
+- **Shared answers.** The repeats and the effort ablation send an identical request (the same
+  model, settings, prompt, input and repeat number) once, and both read its answer while the model
+  that gave it is still the one pinned: the ablation's runs at `high` are the repeats'. A request's
+  attempts in either count toward its resubmissions. Every other stage sends its own, the ladder's
+  R2 included, as R-best compares it with the rungs sent beside it.
 - **The dry run** prices every stage before anything is spent. Input tokens come from Anthropic's
   exact token counting, and for the other providers from the `usage` seen on dev for the same
   route and image size. Output and thinking tokens, and xAI's document searches, are taken at the
@@ -534,8 +551,9 @@ paid call, and their code's hashes are tagged in `prereg-2` (TBD (B2)).
   the IDs their responses must report, their knowledge cutoffs and the G2 cutoff date; the G0
   generator commit, the held-back seed's sha256 and every G0-test file's sha256; the G1 dev
   documents, page list and documents' sha256s; the dev pages for the pilot, the ladder, the
-  repeats, the effort ablation and the canary; the G2 bill list with its PDF and XML sha256s; G5's
-  page list and sha256s; the prompts' sha256s as drafted; the cap and the drop order.
+  repeats (the effort ablation's too) and the canary; the G2 bill list with its PDF and XML
+  sha256s; G5's page list and sha256s; the prompts' sha256s as drafted; the cap and the drop
+  order.
   `plans freeze` writes the lists to `config/prereg1.json`, which is tagged with this file.
 - **`prereg-2`** (end of stage B2): every TBD (B2) filled: the scorer's and the statistics' hashes,
   the per-model settings table, R-best and the image condition per provider, the prompt files'
@@ -572,7 +590,9 @@ is in `config/prereg1.json`.
   text, the raw `usage`, `cost_usd`, the harness commit, the package fingerprint (version, the ONNX
   sha256, `get_model_meta()`), and the pre-registration tags in force.
 - **Score:** per arm and page, the counts behind every metric (sub-tokens by truth and outcome,
-  insertions, characters for CER), so tables are sums and nothing is re-derived from text.
+  insertions, characters for CER), so tables are sums and nothing is re-derived from text; the
+  same counts on the words P-scan leaves uncertain; and each word's probability of being struck
+  where the arm gives one. An answer another stage sent names it (`reused_from`).
 
 Raw responses go to the Hugging Face dataset as `frontier/<run-id>/responses.jsonl`; scores and
 the audit labels go beside them.
