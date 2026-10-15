@@ -6,7 +6,8 @@
 
 Stages: smoke and smoke-batch (stage B1), pilot, ladder, ladder-tiled, paraphrases, flagship-check,
 repeats and ablation (B2), canary-1 to canary-4 (three at the start of a model's test window, one
-at its end), test, fable, qa and latency (B3), and b4.
+at its end), test, fable, qa and latency (B3), and b4. The repeats and the effort ablation, sent
+together, answer an identical request once (SHARED): the ablation's runs at high are the repeats'.
 """
 
 import functools
@@ -23,9 +24,11 @@ from bench.common import (
 from bench.stats import largest_remainder
 
 DEV_PAGES = CONFIG / "dev_pages.json"
-DRAWS = (("pilot", 30), ("ladder", 20), ("repeats", 20), ("ablation", 20), ("canary", 10))
+DRAWS = (("pilot", 30), ("ladder", 20), ("repeats", 20), ("canary", 10))
 FABLE_PAGES, QA_ITEMS, LATENCY_PAGES = 50, 40, 30
 SEQUENTIAL = {"smoke", "latency"}
+# every other stage sends its own: the ladder's R2 too, as R-best compares it with rungs sent then
+SHARED = ("repeats", "ablation")
 
 
 @dataclass(frozen=True)
@@ -69,7 +72,7 @@ def _split_draw(rng: random.Random, a: list[str], b: list[str], n: int) -> tuple
 
 def draw_dev() -> dict[str, list[str]]:
     """PREREG, Prompts: the pilot's 30 pages, half G0-dev and half G1-dev, then from those 30 the
-    ladder's, the repeats', the effort ablation's and the canary's, each split evenly."""
+    ladder's, the repeats' (the effort ablation's too) and the canary's, each split evenly."""
     rng = random.Random(seed("dev_pages"))
     g0 = [p["page_id"] for p in load_pages("G0", split="dev")]
     g1 = [p["page_id"] for p in load_pages("G1", split="dev")]
@@ -156,9 +159,10 @@ def items(stage: str) -> list[Item]:
     elif stage == "repeats":
         add(dev_pages()["repeats"], [Cell(k, r, "C2", repeat=n) for k in ladder
                                      for r in dict.fromkeys(("R0", best(k))) for n in (1, 2, 3)])  # fmt: skip
-    elif stage == "ablation":
-        add(dev_pages()["ablation"], [Cell(k, best(k), "C2", effort=e) for k in ladder
-                                      for e in ("high", "low")])  # fmt: skip
+    elif stage == "ablation":  # low effort against the repeats' three runs at high, reused
+        add(dev_pages()["repeats"], [Cell(k, best(k), "C2", **x) for k in ladder
+                                     for x in ({"repeat": 1}, {"repeat": 2}, {"repeat": 3},
+                                               {"effort": "low"})])  # fmt: skip
     elif stage.startswith("canary-"):
         n = int(stage.removeprefix("canary-"))
         add(dev_pages()["canary"], [Cell(k, "R0", "C2", repeat=n) for k in models])  # Fable too

@@ -1,5 +1,5 @@
 """The harness against the fake provider (PREREG.md, stage B1 step 9): caching, the model-ID
-check, resubmission, batches, the dry run and the free arms' cost."""
+check, resubmission, batches, shared answers, the dry run and the free arms' cost."""
 
 import math
 
@@ -255,8 +255,10 @@ def test_a_held_lock_refuses_a_second_run(run, tmp_path):
     run()
     (tmp_path / "pilot").mkdir()
     (tmp_path / "pilot" / ".lock").write_text("123")
-    with pytest.raises(RuntimeError, match="another run"):
-        harness.submit("pilot")
+    (tmp_path / ".shared.lock").write_text("123")  # the repeats and the ablation share one lock
+    for stage in ("pilot", "repeats", "ablation"):
+        with pytest.raises(RuntimeError, match="another run"):
+            harness.submit(stage)
     assert not fake.CALLS
 
 
@@ -376,6 +378,70 @@ def test_stale_inputs_are_refused_before_anything_is_sent(run, monkeypatch):
     with pytest.raises(ValueError, match="stale"):
         harness.submit("pilot")
     assert not fake.CALLS
+
+
+def test_the_ablation_reads_the_repeats_answers_to_identical_requests(run):
+    run()
+    assert harness.submit("repeats") == 1
+    assert harness.submit("ablation") == 0 and len(fake.CALLS) == 1  # the repeats' answer stands
+    assert harness.status("ablation") == {"fake": {"ok, from repeats": 1}}
+    (row,) = harness.score("ablation", partial=True)
+    assert row["reused_from"] == "repeats" and row["cost_usd"] == harness.spent() > 0
+    for stage in ("pilot", "ladder", "canary-1", "latency", "smoke"):  # each sends its own
+        assert harness.submit(stage) == 1
+    assert len(fake.CALLS) == 6
+
+
+def test_a_request_in_the_other_stages_batch_waits_for_it(run):
+    run(batch=True)
+    harness.submit("repeats")
+    assert harness.submit("ablation") == 0
+    assert harness.status("ablation") == {"fake": {"in batch (repeats)": 1}}
+    harness.collect("repeats")
+    assert harness.submit("ablation") == 0 and len(fake.CALLS) == 1
+
+
+def test_dry_run_prices_a_shared_request_once(run):
+    run()
+    harness.submit("smoke")
+    (atts,) = responses("smoke").values()
+    inp, out = harness.tokens(atts[0]["usage"])
+    one = (inp * 2.0 + out * 10.0) / 1e6
+    assert harness.dry_run(["repeats", "ablation"]) == pytest.approx(one)
+    assert harness.dry_run(["pilot", "ladder"]) == pytest.approx(2 * one)
+
+
+def test_a_shared_answer_comes_only_from_the_model_now_pinned(run):
+    run()
+    harness.submit("repeats")  # answered by fake-1
+    run(expect="fake-2")  # the provider moved on, and the pin with it
+    assert harness.submit("ablation") == 1  # fake-1's answer is not borrowed
+    (row,) = harness.score("ablation", partial=True)
+    assert "reused_from" not in row
+
+
+def test_a_requests_attempts_in_both_sharing_stages_count_toward_its_limit(run, monkeypatch):
+    run(fail_times=99, fail_error="APIConnectionError: down")
+    monkeypatch.setattr(harness, "TRIP", 3)  # the repeats stop after three errors in a row
+    with pytest.raises(harness.ProviderDown):
+        harness.submit("repeats")
+    assert harness.submit("ablation") == 1 and len(fake.CALLS) == 4  # one attempt was left
+    (atts,) = responses("ablation").values()
+    assert atts[0]["attempt"] == 4
+    assert harness.submit("repeats") == 0  # four attempts in all: a final failure
+    (row,) = harness.score("repeats", partial=True)
+    assert row["failed"] and row["status"] == "request_error" and row["reused_from"] == "ablation"
+
+
+def test_a_mismatch_in_one_sharing_stage_stops_the_other(run):
+    run(reported_model="fake-2")
+    with pytest.raises(harness.ModelMismatch):
+        harness.submit("repeats")
+    calls = (lambda: harness.submit("ablation"), lambda: harness.score("ablation", partial=True))
+    for again in calls:
+        with pytest.raises(harness.ModelMismatch, match=r"\(in repeats\)"):
+            again()
+    assert len(fake.CALLS) == 1
 
 
 def test_the_words_p_scan_leaves_uncertain_reach_every_arms_score(run, monkeypatch):

@@ -20,6 +20,12 @@ is recorded as `model_mismatch`, and the stage then refuses to submit, collect o
 `expect` is re-pinned to the model that served (its answers then count, unsent again). `submit`
 and `collect` hold a lock on the stage. The latency sample turns the SDKs' own retries off, so
 each timed call is one attempt.
+
+The repeats and the effort ablation share answers (`plans.SHARED`): a request one of them holds
+a final answer to from the model now pinned, or holds in a batch not yet collected, is not sent
+by the other, which reads that answer as its own (`reused_from` names the stage in its scores). A
+request's attempts in both count toward its four, they hold one lock, a model mismatch in one
+stops both, and a dry run prices a shared request once.
 """
 
 import functools
@@ -30,6 +36,7 @@ import threading
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict
+from pathlib import Path
 
 from bench import arms, plans, prompts, providers, render
 from bench.common import (
@@ -140,6 +147,42 @@ def attempts(stage: str) -> dict[str, list[dict]]:
     return out
 
 
+def _sharing(stage: str) -> tuple[str, ...]:
+    """The stage and those whose answers it shares (plans.SHARED), itself first."""
+    return (stage, *(s for s in plans.SHARED if s != stage)) if stage in plans.SHARED else (stage,)
+
+
+def _lock(stage: str) -> Path:
+    """The lock a stage's submit and collect hold: one for the stages sharing answers, so they
+    never send the same request at once."""
+    return RUNS / ".shared.lock" if stage in plans.SHARED else RUNS / stage / ".lock"
+
+
+def answers(stage: str) -> dict[str, list[dict]]:
+    """attempts(stage), shared: a request without a final answer here takes a sharing stage's
+    final one from the model now pinned (an identical request is answered once); failing that,
+    its attempts in every sharing stage are its history, so the attempt limit counts them all."""
+    out = attempts(stage)
+    others = [attempts(s) for s in _sharing(stage)[1:]]
+    models = config("models")
+    for cid in set().union(*others):
+        if is_final(out.get(cid)):
+            continue
+        theirs = [a[cid] for a in others if cid in a]
+        lent = [x for x in theirs if is_final(x) and _pinned(x, models)]
+        history = out.get(cid, []) + [row for x in theirs if not is_final(x) for row in x]
+        if lent or history:
+            out[cid] = lent[0] if lent else sorted(history, key=lambda r: r.get("recorded", ""))
+    return out
+
+
+def _pinned(atts: list[dict], models: dict) -> bool:
+    """Whether a final answer came from the model now pinned (a refusal naming none passes)."""
+    last = counted(atts)[-1]
+    expect = _expected(models.get(last["model"], {"expect": "TBD"}))
+    return last["reported_model"] in (None, expect)
+
+
 def counted(atts: list[dict] | None) -> list[dict]:
     """The attempts that count: a transient error is not one."""
     return [a for a in atts or () if a["status"] != "transient"]
@@ -156,30 +199,35 @@ def open_batches(stage: str) -> list[dict]:
     return [r for r in rows if "collected" not in r and r["batch_id"] not in closed]
 
 
-def in_flight(stage: str) -> set[str]:
-    """The requests in a batch not yet collected."""
-    return {cid for b in open_batches(stage) for cid in b["custom_ids"]}
+def in_flight(stage: str) -> dict[str, str]:
+    """The requests in a batch not yet collected, by this stage or one sharing its answers, each
+    with the stage whose batch holds it."""
+    return {cid: s for s in reversed(_sharing(stage)) for b in open_batches(s)
+            for cid in b["custom_ids"]}  # fmt: skip
 
 
 def pending(stage: str, reqs: list[Request]) -> list[Request]:
-    atts, flying = attempts(stage), in_flight(stage)
+    flying, atts = in_flight(stage), answers(stage)  # in that order: collect records, then closes
     return [r for r in reqs if not is_final(atts.get(r.custom_id)) and r.custom_id not in flying]
 
 
 def mismatched(stage: str) -> dict[str, list[str]]:
-    """Models with a recorded mismatch the current pin still disagrees with: re-pinning `expect`
-    to what was served clears them (their requests are then sent again)."""
+    """Models with a recorded mismatch the current pin still disagrees with, in this stage or one
+    sharing its answers: re-pinning `expect` to what was served clears them (their requests are
+    then sent again)."""
     models = config("models")
     out: dict[str, list[str]] = {}
-    for atts in attempts(stage).values():
-        for a in atts:
-            if a["status"] != "model_mismatch":
-                continue
-            expect = _expected(models[a["model"]])
-            if expect is not None and a["reported_model"] != expect:
-                out.setdefault(a["model"], []).append(
-                    f"reported {a['reported_model']!r}, expected {expect!r}"
-                )
+    for s in _sharing(stage):
+        for atts in attempts(s).values():
+            for a in atts:
+                if a["status"] != "model_mismatch":
+                    continue
+                expect = _expected(models[a["model"]])
+                if expect is not None and a["reported_model"] != expect:
+                    where = "" if s == stage else f" (in {s})"
+                    out.setdefault(a["model"], []).append(
+                        f"reported {a['reported_model']!r}, expected {expect!r}{where}"
+                    )
     return out
 
 
@@ -237,9 +285,10 @@ def record(stage: str, model: dict, reply: Reply, meta: dict, attempt: int, batc
     row = {
         "run_id": stage, **meta, "pinned_model": model["id"], "expected_model": expect,
         "reported_model": reply.reported_model, "started": reply.started,
-        "finished": reply.finished, "latency_s": reply.latency_s, "batch_id": batch_id,
-        "attempt": attempt, "status": status, "answer_status": answer, "text": reply.text,
-        "usage": reply.usage, "extra": reply.extra, "cost_usd": usd, **_run_meta(),
+        "finished": reply.finished, "recorded": now(), "latency_s": reply.latency_s,
+        "batch_id": batch_id, "attempt": attempt, "status": status, "answer_status": answer,
+        "text": reply.text, "usage": reply.usage, "extra": reply.extra, "cost_usd": usd,
+        **_run_meta(),
     }  # fmt: skip
     with _LOCK:
         append_jsonl(RUNS / stage / "responses.jsonl", row)
@@ -305,7 +354,7 @@ def submit(stage: str, models: list[str] | None = None, workers: int = 8) -> int
     """Send the stage's pending requests: batches per model where the stage batches it, else
     `workers` at a time (one at a time for the latency sample, which times each call)."""
     workers = 1 if stage == "latency" else workers
-    with lock(RUNS / stage / ".lock"):
+    with lock(_lock(stage)):
         _refuse_mismatches(stage)
         reqs, meta = build(stage, write=True)
         if unknown := sorted(set(models or ()) - {r.model for r in reqs}):
@@ -317,7 +366,7 @@ def submit(stage: str, models: list[str] | None = None, workers: int = 8) -> int
                 raise ValueError(
                     f"no pinned model ID to check for {', '.join(unpinned)} (models.toml)"
                 )
-        atts = attempts(stage)
+        atts = answers(stage)  # a request's attempts in every sharing stage count
         _run_meta()  # once, before any worker thread records
         down = []
         for model in dict.fromkeys(r.model for r in todo):
@@ -366,17 +415,17 @@ def collect(stage: str) -> int:
     submit; a model-ID mismatch stops the stage once the batch is recorded."""
     models = config("models")
     done = 0
-    with lock(RUNS / stage / ".lock"):
+    with lock(_lock(stage)):
         blocked = set(mismatched(stage))  # their batches wait; other models' are read
         for batch in open_batches(stage):
             model = {**models[batch["model"]], "key": batch["model"]}
             provider = providers.get(model)
             if batch["model"] in blocked or not provider.batch_done(batch["batch_id"]):
                 continue
-            atts = attempts(stage)
+            own, atts = attempts(stage), answers(stage)
             seen = {
                 a["custom_id"]
-                for rows in atts.values()
+                for rows in own.values()
                 for a in rows
                 if a["batch_id"] == batch["batch_id"]
             }
@@ -395,17 +444,23 @@ def collect(stage: str) -> int:
 
 
 def status(stage: str) -> dict[str, dict[str, int]]:
+    """Per model, its requests by state: final (by status, naming the stage an answer is shared
+    from), in a batch (naming another stage's), a model mismatch, or pending."""
     reqs, _ = build(stage)
-    atts, flying = attempts(stage), in_flight(stage)
+    flying, own, atts = in_flight(stage), attempts(stage), answers(stage)
     out: dict[str, dict[str, int]] = {}
     for r in reqs:
-        a = atts.get(r.custom_id)
-        if is_final(a):
-            state = counted(a)[-1]["status"]
-        elif r.custom_id in flying:
-            state = "in batch"
-        elif a and a[-1]["status"] == "model_mismatch":
+        mine, a = own.get(r.custom_id), atts.get(r.custom_id)
+        # this stage's last attempt, else the request's history's
+        tail = (mine or a or [{}])[-1].get("status")
+        if tail == "model_mismatch" and not is_final(mine):
             state = "model_mismatch"
+        elif is_final(a):
+            last = counted(a)[-1]
+            state = last["status"] + (f", from {last['run_id']}" if last["run_id"] != stage else "")
+        elif r.custom_id in flying:
+            holder = flying[r.custom_id]
+            state = "in batch" if holder == stage else f"in batch ({holder})"
         else:
             state = "pending"
         row = out.setdefault(r.model, {})
@@ -509,9 +564,14 @@ def dry_run(stages: list[str], smoke: bool = False) -> float:
     inp_seen, out_seen, searches_seen = _observed()
     sizes = render.manifest()
     total, by, missing = 0.0, {}, set()
+    shared: set[str] = set()  # SHARED stages send an identical request once: price it once
     for stage in stages:
-        (reqs, meta), atts = build(stage), attempts(stage)
+        (reqs, meta), atts = build(stage), answers(stage)
         for req in (r for r in reqs if not is_final(atts.get(r.custom_id))):
+            if stage in plans.SHARED:
+                if req.custom_id in shared:
+                    continue
+                shared.add(req.custom_id)
             m, p = meta[req.custom_id], price(req.model)
             px = tuple(sizes.get(m["page_id"], {}).get("c2_px", ()))
             try:
@@ -555,18 +615,19 @@ def dry_run(stages: list[str], smoke: bool = False) -> float:
 
 
 def outputs(stage: str) -> list[dict]:
-    """Every final answer of the stage as tokens (None for a failed page), parsed now with the
-    scorer as it stands, and its status as that parse reads it (an answer the scorer now reads
-    is `ok`, one it can't is a `parse_error`); then the free arms on the stage's pages: P-scan's
-    tokens carry its `cnn_prob`, and its output the model meta's band (`band`)."""
+    """Every final answer of the stage, a shared one included, as tokens (None for a failed page),
+    parsed now with the scorer as it stands, and its status as that parse reads it (an answer the
+    scorer now reads is `ok`, one it can't is a `parse_error`); then the free arms on the stage's
+    pages: P-scan's tokens carry its `cnn_prob`, and its output the model meta's band (`band`)."""
     _refuse_mismatches(stage)
     _, meta = build(stage)
-    atts = attempts(stage)
+    atts = answers(stage)
     out = []
     for cid, m in meta.items():
         if not is_final(a := atts.get(cid)):
             continue
         last = counted(a)[-1]
+        source = {"reused_from": last["run_id"]} if last["run_id"] != stage else {}
         tokens_, status = None, last["status"]
         if status in ("ok", "parse_error") and not m["rung"].startswith("QA-"):
             json_answer = m["rung"] in prompts.RUNGS and prompts.json_answer(m["rung"])
@@ -584,7 +645,7 @@ def outputs(stage: str) -> list[dict]:
             # a model's seconds per page come from the latency sample alone: elsewhere calls run
             # in parallel, batched or queued at Flex
             "latency_s": last["latency_s"] if stage == "latency" else None,
-            "tokens": tokens_, "text": last["text"],
+            "tokens": tokens_, "text": last["text"], **source,
         })  # fmt: skip
     cache, timed = arms.cached(), arms.cached(arms.LATENCY)
     rate = config("prices").get("cpu", {}).get("usd_per_vcpu_hour")
@@ -612,7 +673,7 @@ def unfinished(stage: str) -> list[str]:
     missing on its pages. Scoring around them would drop those pages from both sides of every
     comparison instead of scoring them as failures."""
     reqs, meta = build(stage)
-    atts, cache = attempts(stage), arms.cached()
+    atts, cache = answers(stage), arms.cached()
     todo = Counter(r.model for r in reqs if not is_final(atts.get(r.custom_id)))
     out = [f"{m}: {n} requests not final" for m, n in sorted(todo.items())]
     pages = dict.fromkeys(m["page_id"] for m in meta.values())

@@ -75,38 +75,16 @@
     "G1.epa-hd2027-nprm-reg-redline.p386",
     "G1.epa-hd2027-nprm-reg-redline.p48"
   ],
-  "ablation": [
+  "canary": [
     "G0.dev-000.p0",
-    "G0.dev-001.p0",
     "G0.dev-003.p0",
-    "G0.dev-006.p0",
-    "G0.dev-010.p0",
     "G0.dev-011.p0",
     "G0.dev-013.p0",
-    "G0.dev-014.p0",
-    "G0.dev-016.p0",
     "G0.dev-017.p0",
-    "G1.cppa-ccpa-revisions-2023.p3",
-    "G1.cppa-ccpa-revisions-2023.p57",
     "G1.epa-hd2027-nprm-reg-redline.p114",
-    "G1.epa-hd2027-nprm-reg-redline.p136",
-    "G1.epa-hd2027-nprm-reg-redline.p256",
-    "G1.epa-hd2027-nprm-reg-redline.p312",
-    "G1.epa-hd2027-nprm-reg-redline.p325",
-    "G1.epa-hd2027-nprm-reg-redline.p382",
-    "G1.epa-hd2027-nprm-reg-redline.p386",
-    "G1.epa-hd2027-nprm-reg-redline.p48"
-  ],
-  "canary": [
-    "G0.dev-003.p0",
-    "G0.dev-012.p0",
-    "G0.dev-013.p0",
-    "G0.dev-016.p0",
-    "G0.dev-018.p0",
-    "G1.epa-hd2027-nprm-reg-redline.p101",
     "G1.epa-hd2027-nprm-reg-redline.p146",
     "G1.epa-hd2027-nprm-reg-redline.p160",
-    "G1.epa-hd2027-nprm-reg-redline.p312",
-    "G1.epa-hd2027-nprm-reg-redline.p382"
+    "G1.epa-hd2027-nprm-reg-redline.p325",
+    "G1.epa-hd2027-nprm-reg-redline.p386"
   ]
 }

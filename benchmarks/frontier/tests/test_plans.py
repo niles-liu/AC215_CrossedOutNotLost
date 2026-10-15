@@ -28,7 +28,7 @@ def arms(monkeypatch):
     monkeypatch.setattr(plans, "config", config.__getitem__)
     monkeypatch.setattr(plans, "test_pages", lambda: [{"page_id": TEST, "set": "G0"}])
     monkeypatch.setattr(plans, "g5_pages", lambda: [{"page_id": SCAN, "set": "G5"}])
-    monkeypatch.setattr(plans, "dev_pages", lambda: {"ladder": [DEV]})
+    monkeypatch.setattr(plans, "dev_pages", lambda: {"ladder": [DEV], "repeats": [DEV]})
     monkeypatch.setattr(plans, "_splits", lambda: {TEST: "test", DEV: "dev", SCAN: "test"})
     monkeypatch.setattr(plans, "guard_test_pages", lambda pages: None)  # tested in test_arms
     monkeypatch.setattr(plans, "LATENCY_PAGES", 2)
@@ -102,3 +102,20 @@ def test_the_latency_sample_takes_every_test_set_in_proportion(monkeypatch):
     monkeypatch.setattr(plans, "guard_test_pages", lambda pages: None)
     drawn = [i.page_id for i in plans.items("latency")]
     assert [sum(p.startswith(f"{s}.") for p in drawn) for s in sizes] == [7, 10, 7, 6]
+
+
+def test_the_ablation_runs_low_effort_against_the_repeats_three_runs(arms):
+    high = {f"small-a:R4:C2:r{n}" for n in (1, 2, 3)}
+    assert arms("ablation") == high | {"small-a:R4:C2:low"}
+    assert high <= arms("repeats")  # the same requests: the ablation reuses their answers
+    assert plans.SHARED == ("repeats", "ablation")  # the ladder's R2 is sent with its rungs
+
+
+def test_the_dev_draw_takes_the_ladders_repeats_and_canarys_pages_from_the_pilots(monkeypatch):
+    pages = {s: [{"page_id": f"{s}.d.p{i}"} for i in range(40)] for s in ("G0", "G1")}
+    monkeypatch.setattr(plans, "load_pages", lambda s, split=None: pages[s])
+    monkeypatch.setattr(plans, "seed", lambda name: 1)
+    drawn = plans.draw_dev()
+    assert {k: len(v) for k, v in drawn.items()} == {"pilot": 30, "ladder": 20, "repeats": 20,
+                                                     "canary": 10}  # fmt: skip
+    assert all(set(v) <= set(drawn["pilot"]) for v in drawn.values())

@@ -1,9 +1,10 @@
 """Results (PREREG.md, Primary endpoints, Statistics, Prompts): the four endpoints, R-best and the
-flagship check, the results tables and the canary's drift check.
+flagship check, the effort ablation, the results tables and the canary's drift check.
 
     python -m bench report endpoints [test] [--without-failures]
     python -m bench report rbest [ladder]            # R-best, runner-up and image (ladder-tiled)
     python -m bench report flagship-check            # each flagship's R-best against its runner-up
+    python -m bench report ablation                  # low effort against the repeats' runs at high
     python -m bench report tables <stage>            # per arm and set, cluster, G0 stratum, the
                                                      # calibration and the cascade -> CSV
     python -m bench report canary                    # drift between each model's canary runs
@@ -307,6 +308,33 @@ def flagship_check(stage: str = "flagship-check") -> dict[str, dict]:
     return out
 
 
+def ablation(stage: str = "ablation") -> dict[str, dict]:
+    """PREREG, Models: per ladder model, R-best at low effort against the repeats' three runs at
+    high, on the pages all four scored: low's rates minus the high runs' pooled ones, beside the
+    high runs' range (low's own run-to-run spread is not measured)."""
+    rows = [r for r in scores(stage) if "struck" in r and r["set"] != STRICT]
+    out = {}
+    for k, m in config("models").items():
+        if m["role"] != "ladder":
+            continue
+        best = plans.choice(m["provider"], "rbest")
+        high, low = [f"{k}:{best}:C2:r{n}" for n in (1, 2, 3)], f"{k}:{best}:C2:low"
+        runs = {a: [r for r in rows if r["arm"] == a] for a in (*high, low)}
+        if not all(runs.values()):
+            continue
+        common = set.intersection(*({r["page_id"] for r in v} for v in runs.values()))
+        runs = {a: [r for r in v if r["page_id"] in common] for a, v in runs.items()}
+        each = [metrics(runs[a]) for a in high]
+        pooled, mine = metrics([r for a in high for r in runs[a]]), metrics(runs[low])
+        keys = KEEP[1:]
+        out[k] = {"rbest": best, "pages": len(common), "low": {x: mine[x] for x in keys},
+                  "high": {x: pooled[x] for x in keys},
+                  "high_range": {x: [min(e[x] for e in each), max(e[x] for e in each)]
+                                 for x in keys},
+                  "low_minus_high": {x: mine[x] - pooled[x] for x in keys}}  # fmt: skip
+    return out
+
+
 # ------------------------------------------------------------------------------------- tables
 
 
@@ -488,7 +516,9 @@ def _json(x) -> str:
 
 
 def register(sub) -> None:
-    p = sub.add_parser("report", help="endpoints, R-best, the flagship check, tables, the canary")
+    p = sub.add_parser(
+        "report", help="endpoints, R-best, the flagship check, the ablation, tables, the canary"
+    )
     cmd = p.add_subparsers(required=True, metavar="action")
     e = cmd.add_parser("endpoints")
     e.add_argument("stage", nargs="?", default="test")
@@ -497,6 +527,7 @@ def register(sub) -> None:
     for name, fn, default in (
         ("rbest", rbest, "ladder"),
         ("flagship-check", flagship_check, "flagship-check"),
+        ("ablation", ablation, "ablation"),
     ):
         c = cmd.add_parser(name)
         c.add_argument("stage", nargs="?", default=default)

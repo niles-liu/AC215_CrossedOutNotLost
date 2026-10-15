@@ -115,6 +115,24 @@ def test_an_empty_table_removes_the_csv_an_earlier_run_wrote(tmp_path):
     assert not path.exists()
 
 
+def test_the_ablation_reads_low_against_the_high_runs_pooled_and_their_range(monkeypatch):
+    def run(name: str, leaked: int) -> dict:
+        return {"arm": f"m:R4:C2:{name}", "page_id": "p1", "set": "G0", "struck": 100,
+                "struck_live": leaked, "struck_marked": 100 - leaked, "live": 100,
+                "live_live": 100}  # fmt: skip
+
+    rows = [run("r1", 10), run("r2", 20), run("r3", 30), run("low", 40)]
+    monkeypatch.setattr(report, "scores", lambda stage: rows)
+    models = {"m": {"role": "ladder", "provider": "a"}}
+    monkeypatch.setattr(report, "config", {"models": models}.__getitem__)
+    monkeypatch.setattr(report.plans, "choice", lambda provider, key: "R4")
+    out = report.ablation()["m"]
+    assert (out["pages"], out["low"]["leakage"]) == (1, 0.4)
+    assert out["high"]["leakage"] == pytest.approx(0.2)
+    assert out["high_range"]["leakage"] == [0.1, 0.3]
+    assert out["low_minus_high"]["leakage"] == pytest.approx(0.2)
+
+
 @pytest.mark.parametrize("end, drift", [
     ([1] * 10, False),  # as at the start
     ([1] * 9 + [2], False),  # outside the start runs' range, which alone is no drift
