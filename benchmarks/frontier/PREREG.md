@@ -27,7 +27,8 @@ its place in a primary endpoint.
   4 Argon `gemini-4-argon` and Gemini 3.8 Flash `gemini-3.8-flash`.
 - **OpenAI** through Azure OpenAI (Responses API, Flex tier): GPT-6 Astra `gpt-6-astra` and
   GPT-6 Sol `gpt-6-sol`, each pinned to the dated version its Azure deployment serves (Azure lists
-  `gpt-6-astra-2026-09-03` and `gpt-6-sol-2026-09-22`).
+  `gpt-6-astra-2026-09-03` and `gpt-6-sol-2026-09-22`), on Global Standard deployments with
+  automatic version upgrades off.
 - **xAI** (Chat Completions for images, Responses for C1, Batch API for Grok 4.3 only): Grok 4.7
   `grok-4.7` and Grok 4.3 `grok-4.3`. If Grok 4.3 fails a stage B1 smoke test (images in a batch,
   or a PDF attachment), `grok-4.20-0309-reasoning` replaces it before `prereg-1`.
@@ -76,8 +77,9 @@ response:
 - The output limit is 64,000 tokens, or the model's own maximum where that is lower (the smoke test
   shows it), thinking included everywhere except xAI, whose limit excludes reasoning tokens. A
   model that stops at the limit scores the page as a failure.
-- Region, data retention and Azure's content filter stay at the account's defaults, stated in the
-  write-up. A response Azure's content filter blocks counts as a refusal.
+- Region and data retention stay at the account's defaults, stated in the write-up. GPT-6's
+  deployments use Azure's content filter at its lowest blocking setting; a response it blocks
+  counts as a refusal.
 
 ## Primary endpoints and decisions
 
@@ -669,11 +671,16 @@ is tagged in `prereg-2` (TBD (B2)).
 - **The caps,** each on everything spent so far, the smoke tests included, plus what is in flight:
   stages B1–B2's, set by the author from the stage B2 dry run once the smoke tests have run,
   TBD (B1); and stages B1–B3's, set from the stage B3 dry run, no lower than the price of the cells
-  never dropped, TBD (B2). A reserve of $50 above the second is kept for G3's and G4's addenda and
-  stage B4, so stages B1–B3 can never spend it. A stage whose price, with what is spent and in
-  flight, passes its cap is not sent. If the stage B3 dry run passes the cap, cells are dropped in
-  this order until it fits: the flagships' C1 at R1 and R-best, their C1′, the Fable 5.1 subset, the
-  QA probe. No other cell is ever dropped.
+  never dropped, TBD (B2). A reserve of $80 above the second is kept for G3's and G4's addenda and
+  stage B4: no request of stages B1–B3 is sent into it, though answers costing more than their
+  price can run into it. A stage whose price, with what is spent and in flight, passes its cap is
+  not sent, and a model sent request by request stops once its next request's price no longer
+  fits in what the cap leaves after what is spent, what is in flight and the price of the models
+  still to go in the same submission; its other requests wait. Requests already out finish, and
+  what they cost over their price passes the cap rather than come out of the models still to go.
+  If the stage B3 dry run passes the cap, cells are dropped in this order until it fits: the
+  flagships' C1 at R1 and R-best, their C1′, the Fable 5.1 subset, the QA probe. No other cell is
+  ever dropped.
 - **Deviations** go in `DEVIATIONS.md`: the date, what changed, why, and the results both ways.
   Every score and report records the commit it ran at, the tags in force, and which files of
   `bench/`, `prompts/` and `config/` differ from `prereg-2` (the price list and the budget's

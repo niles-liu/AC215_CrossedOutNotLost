@@ -18,7 +18,7 @@ Stage B1, the build, revised after the plan review. No paid call has been made.
 | **G1** public redline corpus | 2 dev documents (477 pages) and 7 test documents (73 pages), furniture found per document; the confirmation check reproduces (55,171, 99.85%); the error-rate sample is drawn, for the annotators to label alongside the test run. |
 | **G2** US Congress bills | 45 test bills (6 strict), one struck page each, plus the strict bills' strike-free pages: 51 pages. G2-dev: 3 more bills, 6 pages. Coverage 98–100% on every kept page, and all 45,104 letters and digits agree with the strikes GPO drew; the 100-span check is the author's, at stage B2. |
 | **G5** BRESSAY | All 133 struck test pages and 10 strike-free, 143; R0 runs on a 50-page core (40 struck pages holding 239 struck sub-tokens, and the 10). Every transcription parses; the archive is pinned by Zenodo's md5 and its sha256. |
-| **G4** logbooks | Outline in PREREG (cell crops, about 10 dev and 50 test pages), paid from the $50 reserve, target MS3 (Thu 11/12); waits on the collection and its labels. |
+| **G4** logbooks | Outline in PREREG (cell crops, about 10 dev and 50 test pages), paid from the $80 reserve, target MS3 (Thu 11/12); waits on the collection and its labels. |
 | **Hosted OCR** | Planned: Datalab's D-track and D-plain, set up at stage B2. |
 | **Inputs** | C1, C1′, C2 and C2-tiled for all 681 pages of G0–G2, and C2 and C2-tiled for G5's 143, identical on a rebuild and tied to their sources' sha256; C3 waits for an addendum. |
 | **Free arms** | Run on all 504 dev pages with power throttling off: every page passes the `clean_text` check. P-scan takes about 11.3 CPU-seconds a page on one thread (a mean over the 504; about 6.8 s of wall time at default threads, over an earlier 30-page pilot list), the other arms a third of a second or less. The pilot's 34 pages, scored offline: [results/dev-free-arms/](results/dev-free-arms/). |
@@ -32,30 +32,26 @@ items only: delete each one when it is done. The build work is done.
 
 The author, before the smoke tests:
 
-1. **Spend limits** on every provider account (Anthropic's shows only in its Console; drafted in
-   `config/budget.toml`: $150 Anthropic, $150 Azure, $80 xAI), and a Google budget alert at twice
-   the net amount, since Google bills Gemini at twice the rates in `config/prices.toml` and credits
-   half back. Azure and Google alert rather than stop: `submit`'s cap check is the stop.
-2. **Azure, ideally:** the account's owner confirms the GPT-6 deployments are Global Standard,
-   which Flex needs (the smoke test shows it otherwise), and turns version upgrades off until the
-   run ends.
-3. **The reserve:** $50 for G3, G4 and stage B4 (`reserve_usd`). PLAN's token model puts them at
-   about $50–80 at 1.5k thinking tokens a request, so raise it before `prereg-1` if G4 should not
-   depend on the test run coming in under its cap.
+1. **A Google budget alert** at twice the net amount, with credits excluded: Google bills Gemini
+   at twice the rates in `config/prices.toml` and credits half back, and a budget counting
+   credits sees the trial credit cover the spend, and never fires. The other accounts' limits are
+   set (`config/budget.toml`); `harness dry-run b3` resizes them at `prereg-2`.
 
 At kickoff, in order:
 
-4. **The smoke tests,** on the author's go: `harness submit smoke` and `smoke-batch`, then
+2. **The smoke tests,** on the author's go: `harness submit smoke` and `smoke-batch`, then
    `harness collect smoke-batch`. Pin each `expect` to the most specific string the responses
    report (GPT-6's are pre-filled from Azure's list: a mismatch stops the smoke stage until
    re-pinned); settle what PREREG leaves to them (Gemini's `ultra_high` in a batch, Sol's
    `detail: original`, the ladder models' `low` effort, Grok 4.3's batch and PDF input, GPT-6's
    `c1_route`, any `max_output` below 64,000, Flex); and clear every `# B1 smoke test checks:`
    note, `harness.searches`'s included.
-5. **The stage B1–B2 cap:** `harness dry-run b2 --smoke` prices stage B2 from the smoke tests,
+3. **The stage B1–B2 cap:** `harness dry-run b2 --smoke` prices stage B2 from the smoke tests,
    every choice not yet made at its costliest; set `cap_b2_usd` from it. It overstates: PLAN's
-   token model puts stages B1–B2 at about $30–115.
-6. **`prereg-1`:** fill every `TBD (B1)` in PREREG.md (the cap, GPT-6's route, the G2 cutoff
+   token model puts stages B1–B2 at about $30–115. If the smoke tests think nearer 4k tokens a
+   request than 1.5k, raise `reserve_usd` to about $150, and the $80 in PREREG, PLAN and the G4
+   row above.
+4. **`prereg-1`:** fill every `TBD (B1)` in PREREG.md (the cap, GPT-6's route, the G2 cutoff
    once the IDs are pinned, the lists by reference to `config/prereg1.json`) and commit; then
    `plans freeze`, which refuses a dirty tree, a `TBD (B1)` left, an `expect` no smoke answer
    reported, a held-back seed that doesn't match, a cap that isn't a number or a drop order other
@@ -150,7 +146,9 @@ python -m bench audit g2                # the author's span check; `audit ingest
 python -m bench prompts hash            # every assembled prompt's sha256
 python -m bench harness dry-run b3      # the test run, priced from local files: set cap_b3_usd,
                                         # no lower than the cells never dropped (run it again
-                                        # with `dropped` set to the whole drop order to see them)
+                                        # with `dropped` set to the whole drop order to see them),
+                                        # and lift any account limit below its models' lines plus
+                                        # their reserve share (monthly: plus that month's spend)
 python -m bench plans freeze --stage 2  # config/prereg2.json, what prereg-2 tags (commit first);
                                         # commit it, then tag that commit prereg-2 and release:
                                         # stage B3 and the test pages wait for the tag
@@ -178,11 +176,14 @@ python -m bench g1 build && python -m bench harness score test  # apply them, re
   a spend limit leaves requests pending rather than failing them; five request or account errors in
   a row (an account error is a key, a quota or a spend limit) stop sending to that model, while a
   capacity limit waits longer and never stops it; a response reporting a model other than the pinned
-  one stops the stage until it is resolved. Past the cap at stage B3, add drop_order's next item to
-  `dropped` in `config/budget.toml`.
+  one stops the stage until it is resolved. A model sent request by request stops once the cap
+  leaves no room for its next request (`CapReached`); only the models after it in the same
+  `submit` keep their price, so send a stage whole, and one stage at a time. Past the cap at
+  stage B3, add drop_order's next item to `dropped` in `config/budget.toml`.
 - **GPT-6 at Flex.** GPT-6's requests go at Azure's Flex tier, sent like sequential requests
   (`--workers`). Flex turns requests away when busy; they stay pending for the next `submit`, so
-  run GPT-6 first in stage B3, and off-peak (nights, weekends). Once five days of a model's window
+  run GPT-6 first in stage B3 (a whole `harness submit test` sends every batch first, then GPT-6
+  ahead of Grok 4.7), and off-peak (nights, weekends). Once five days of a model's window
   have passed, `harness submit test --standard-tier` sends what is left at the standard tier,
   billed as served (and priced so against the cap).
 - **A version change mid-run.** After a re-pin, `score` refuses a stage holding answers from two

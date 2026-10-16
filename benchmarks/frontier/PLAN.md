@@ -426,8 +426,9 @@ caps) in `PREREG.md`, Operations.
   busy signal waits longer and never stops a run; five request or account errors in a row do. API
   keys come from the environment or the repo's git-ignored `.env`, never a committed file.
 - The cap is enforced in code: `submit` prices what it is about to send, adds what is spent and
-  in flight, and refuses past the cap in force. Azure and Google alert on spend rather than stop
-  it, so the cap is the stop; the account limits are the second line.
+  in flight, and refuses past the cap in force; a model sent request by request is also stopped
+  mid-stage once the cap leaves no room for its next request. Azure and Google alert on spend
+  rather than stop it, so the cap is the stop; the account limits are the second line.
 - A model version that changes mid-run is caught by the model-ID check; its test requests are sent
   again under the new version if the cap allows, else it is reported by version, outside the
   tested families.
@@ -502,8 +503,9 @@ several times longer than markdown.
   costliest), and stages B1–B3's at `prereg-2`, from a dry run of the test run once R-best and the
   image condition are chosen, no lower than the cells never dropped. If it doesn't fit, the
   flagships' C1 at R1 and R-best go first, then their C1′, the Fable 5.1 subset and the QA probe.
-- **A reserve of $50** above both caps is kept for G3 (about $5), G4 (about $35–60) and stage B4,
-  so the test run can never spend the app's own case.
+- **A reserve of $80** above both caps is kept for G3 (about $5), G4 (about $35–60) and stage B4
+  (about $14), their most at 1.5k thinking tokens a request, so the test run can't send into the
+  app's own case; about $150 if the smoke tests think nearer 4k.
 - The hosted OCR arms: about $10, inside Datalab's free tier. Stage B7 is priced when it comes.
 
 ## Order
