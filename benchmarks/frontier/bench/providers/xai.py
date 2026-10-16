@@ -2,8 +2,8 @@
 API for Grok 4.3 (PREREG.md, Models), with the OpenAI SDK at api.x.ai.
 
 A PDF goes up through the Files API and is referenced by ID. xAI's docs describe a search tool over
-it, but in stage B1 the model read the page itself: it transcribed an image-only PDF, with no
-search call. The file is deleted once the answer is in: after a sequential call, or, for a batch,
+it, but in stage B1 the model read the page itself: it transcribed an image-only PDF with no search
+call, and searched once only when R6's worked examples brought several PDFs. The file is deleted once the answer is in: after a sequential call, or, for a batch,
 when its results are read, whichever process reads them (a batch's files carry its ID in their
 names). The Batch API is xAI's own (create a batch, add requests, page through results), called
 through the SDK's low-level `get` and `post`; it answers a Responses request in Chat Completions

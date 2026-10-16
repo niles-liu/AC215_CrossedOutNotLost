@@ -7,9 +7,10 @@
 # provider caches on its own; `cache_write` is the multiplier on the input price for input a
 # provider bills for writing to its cache, as Azure does GPT-6's, which writes nearly all of it
 # (stage B1). `per_search` is xAI's charge per `attachment_search` call, the search tool its docs
-# give a PDF (stage B1 saw none). `until` is a promotional price's last day: past it, submits and
-# dry runs stop until the price is updated. `list_input` and `list_output` are the price after
-# it, at which the tables also report each arm's cost (PREREG.md, Operations: Cost).
+# give a PDF (stage B1 saw one, on R6's several PDFs). `until` is a promotional price's last day:
+# past it, submits and dry runs stop until the price is updated. `list_input` and `list_output`
+# are the price after it, at which the tables also report each arm's cost (PREREG.md,
+# Operations: Cost).
 
 [opus-5-5]
 input = 4.0

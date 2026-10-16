@@ -689,7 +689,8 @@ def cache_writes(usage: dict) -> int:
 
 
 def searches(usage: dict) -> int:
-    """xAI's billed document searches on C1, by either usage field it reports (none in stage B1)."""
+    """xAI's billed document searches on C1, by either usage field it reports (stage B1: none on
+    one PDF, one on R6's several)."""
     return usage.get("num_sources_used") or usage.get("num_server_side_tools_used") or 0
 
 
