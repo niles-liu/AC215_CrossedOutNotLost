@@ -236,15 +236,20 @@ out. Everything else is exploratory.
 - **C1 PDF upload,** each provider's native document input: the route a developer gets, whatever it
   passes the model. By the providers' docs, Claude and GPT-6 receive page images plus the extracted
   text (GPT-6's image at `detail: high`) and Gemini an image plus the embedded text (at
-  `media_resolution: high`), both below their C2 settings, while xAI treats a PDF as a text format
-  and gives the model a search tool over it, not the page, so xAI's PDF route runs at R0 only. A
-  first Azure probe gave GPT-6 a born-digital PDF as text only, with no page image; the stage B1
-  smoke test checks GPT-6's and xAI's with an image-only PDF, and Gemini's usage counts text and
-  image tokens apart: Gemini 3.8 Flash gets the page image and no text. Each model's route is
-  recorded as `c1_route`. Where a route passes text alone, C1's extra leakage is by construction,
-  and endpoint 4 says so. The open vision models (stage B7) have no document input, so no C1.
-  Every model runs C1 at R0; only the flagships run it at R1 and R-best, since C1 matters for
-  born-digital pages, where P-native is free and expected to win.
+  `media_resolution: high`), both below their C2 settings, while xAI gives the model a search
+  tool over the file. The stage B1 smoke test checked all but Claude's:
+  - GPT-6 transcribes an image-only PDF and marks a born-digital page's underlines, so it gets
+    the page image as well as the text.
+  - Gemini's usage counts text and image tokens apart: Gemini 4 Argon gets both, Gemini 3.8
+    Flash the page image alone.
+  - Grok transcribes an image-only PDF with no search call, and counts no more input tokens for a
+    born-digital page than for an image-only one, so it gets the page image alone.
+
+  Each model's route is recorded as `c1_route`. Where a route passes text alone, C1's extra
+  leakage is by construction, and endpoint 4 says so; no model's does. The open vision models
+  (stage B7) have no document input, so no C1. Every model runs C1 at R0; only the flagships run
+  it at R1 and R-best, since C1 matters for born-digital pages, where P-native is free and
+  expected to win.
 - **C1′ Image plus text:** the C2 image with the page's extracted text as a text block, the same for
   every provider, at R0, for the flagships. It isolates the text layer for Q3.
 - **C2 Page image:** 200 dpi, identical bytes for every model.

@@ -69,8 +69,8 @@ def test_every_model_runs_r0_r1_and_r_best_on_c2_and_r0_on_c1(arms):
 def test_c1_beyond_r0_and_c1p_are_the_flagships_and_c1p_skips_g1(arms, monkeypatch):
     sent = arms("test", TEST)
     assert {a for a in sent if ":C1" in a and ":R0:C1" not in a} == {
-        "flag-a:R1:C1", "flag-a:R4:C1", "flag-b:R1:C1", "flag-b:R5:C1",
-    }  # fmt: skip  # xAI's PDF route is a text search: R0 alone, and no other model past R0
+        "flag-a:R1:C1", "flag-a:R4:C1", "flag-b:R1:C1", "flag-b:R5:C1", "grok:R1:C1", "grok:R6:C1",
+    }  # fmt: skip  # no model but a flagship past R0
     assert {a for a in sent if a.endswith(":C1p")} == {
         "flag-a:R0:C1p", "flag-b:R0:C1p", "grok:R0:C1p",
     }  # fmt: skip
@@ -132,7 +132,8 @@ def test_the_smoke_test_sends_every_route_once_and_b4_reads_p_scan_on_g0_and_g2(
     # an image-only PDF shows whether xAI's and GPT-6's PDF routes pass the page or its text
     assert {a for a in smoke if a.endswith(":C1-scan")} == {"grok:R0:C1-scan", "gpt:R0:C1-scan"}
     # R6's examples with a PDF, which a flagship's C1 at its rung may send in the test run
-    assert {a for a in smoke if a.endswith(":R6:C1")} == {"flag-a:R6:C1", "flag-b:R6:C1"}
+    assert {a for a in smoke if a.endswith(":R6:C1")} == {"flag-a:R6:C1", "flag-b:R6:C1",
+                                                           "grok:R6:C1"}  # fmt: skip
     assert arms("b4") == {"flag-a:M+P:C2", "flag-b:M+P:C2", "grok:M+P:C2"}
 
 

@@ -251,9 +251,9 @@ def items(stage: str, guard: bool = True) -> list[Item]:
             cells += [Cell(k, "R0", "C1-scan")] * (prov[k] in ("xai", "openai"))
             cells += [Cell(k, "R0", "C2", effort="low")] * (role[k] == "ladder")  # the ablation's
             cells += [Cell(k, "M+P", "C2")] * (role[k] == "flagship")
-            # a flagship's C1 at its rung (xAI's apart), R6's worked examples with a PDF: priced
-            # from nothing else, as no other stage before the test run sends it
-            cells += [Cell(k, "R6", "C1")] * (role[k] == "flagship" and prov[k] != "xai")
+            # a flagship's C1 at its rung, R6's worked examples with a PDF: priced from nothing
+            # else, as no other stage before the test run sends it
+            cells += [Cell(k, "R6", "C1")] * (role[k] == "flagship")
             add([page], cells)
     elif stage == "smoke-batch":  # PREREG, stage B1 step 1: an image and a PDF, batched or at Flex
         add(dev_pages()["pilot"][:1], [Cell(k, "R0", i) for k in models
@@ -296,8 +296,8 @@ def items(stage: str, guard: bool = True) -> list[Item]:
             r, flagship = best(k), role[k] == "flagship"
             cells = [Cell(k, x, "C2") for x in dict.fromkeys(("R0", "R1", r))] + tiled(k)
             cells.append(Cell(k, "R0", "C1"))
-            # a flagship's C1 at R1 and R-best, except xAI's PDF route, a text search: R0 only
-            if flagship and prov[k] != "xai" and "test:C1 marks" not in drop:
+            # a flagship's C1 at R1 and R-best
+            if flagship and "test:C1 marks" not in drop:
                 cells += [Cell(k, x, "C1") for x in dict.fromkeys(("R1", r))]
             add(every, cells)
             if flagship and "test:C1prime" not in drop:

@@ -237,8 +237,8 @@ A seeded generator, `bench/g0.py`.
   `changed="deleted"`, and the PDF prints that text struck through.
 - **Selection:** reported versions carrying struck text and published after the cutoff date: the
   latest training cutoff any model in the run states (its release date where it states none; a
-  cutoff given as a month is that month's last day), TBD (B1) once the IDs are pinned: 2026-06-30
-  for the IDs above, from the Claude models' June 2026 (each model's cutoff and its source are in
+  cutoff given as a month is that month's last day): 2026-06-30 for the IDs above, pinned in
+  stage B1, from the Claude models' June 2026 (each model's cutoff and its source are in
   `config/models.toml`). Bills introduced after the cutoff come first, then the most recently
   introduced others, until the slice is full; every result is also shown on the strict subset,
   the bills introduced after the cutoff (the set `G2-strict`, outside the Holm families). A House
@@ -352,10 +352,12 @@ for an addendum, logged like a deviation, that fixes their route, settings and c
   through the provider's own document input. Stage B1 checks GPT-6's and xAI's input with an
   image-only PDF beside the born-digital page, and what it finds is reported beside that
   provider's C1 and fixed in `prereg-1` as the model's `c1_route`: page images and text
-  (`image+text`) for Anthropic's models, by their docs, and for Gemini 4 Argon, whose usage counts
-  both; the page image alone (`image`) for Gemini 3.8 Flash, whose usage counts no text from a
-  PDF; the text alone (`text`) for xAI's, which gives the model a search tool over it; GPT-6's
-  TBD (B1). The open vision models (stage B7) have no C1.
+  (`image+text`) for Anthropic's models, by their docs, for Gemini 4 Argon, whose usage counts
+  both, and for GPT-6, which reads an image-only PDF and marks the underlines of a born-digital
+  page, which its text layer does not hold; the page image alone (`image`) for Gemini 3.8 Flash,
+  whose usage counts no text from a PDF, and for xAI's, which read an image-only PDF with no
+  search call and count no more input tokens for a born-digital page than for it. The open vision
+  models (stage B7) have no C1.
 - **C1′ image plus text:** the C2 image, then a text block holding the page's `page.get_text()`.
 - **C2 page image:** `page.get_pixmap(dpi=200)`, RGB PNG, annotations rendered: about
   1700 × 2200 px for US Letter. The same bytes for every model; the effective pixel size each
@@ -374,12 +376,11 @@ for an addendum, logged like a deviation, that fixes their route, settings and c
 
 **Cells.** On G0–G2's test pages, every model but Fable 5.1 (which runs its own subset) runs R0,
 R1 and R-best on C2, R-best also on C2-tiled where its provider chose it, and R0 on C1. The
-flagships also run R1 and R-best on C1 (Grok 4.7 apart: xAI's PDF route is a text search), C1′ at
-R0 on G0's and G2's pages, and R1's three paraphrases on G2's C2 pages. On G5, the same models run
-R0 on its core and R-best on every page, on C2, and on C2-tiled where the provider chose it. A
-model without C1 skips the C1 cells. A flagship's R-best is its own rung (see
-[Prompts](#prompts)), and endpoint 3 reads it on the provider's chosen image condition, C2 or
-C2-tiled.
+flagships also run R1 and R-best on C1, C1′ at R0 on G0's and G2's pages, and R1's three
+paraphrases on G2's C2 pages. On G5, the same models run R0 on its core and R-best on every page,
+on C2, and on C2-tiled where the provider chose it. A model without C1 skips the C1 cells. A
+flagship's R-best is its own rung (see [Prompts](#prompts)), and endpoint 3 reads it on the
+provider's chosen image condition, C2 or C2-tiled.
 
 ## Prompts
 

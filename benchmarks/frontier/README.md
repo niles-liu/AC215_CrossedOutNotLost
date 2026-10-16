@@ -4,16 +4,16 @@ Can frontier models find struck-through text as well as `pdf-strikethrough-detec
 cost? With G4, the logbook cells, it is also the SOW's prompted-VLM baseline, and its per-type
 tables (accuracy, cost, speed) are what the app's routing default is chosen from. The reasons are
 in [PLAN.md](PLAN.md) and the binding rules in [PREREG.md](PREREG.md); this page has where the
-work stands, what is left before kickoff, and how to run it. PLAN.md and PREREG.md go public at
+work stands, what is left before the pilot, and how to run it. PLAN.md and PREREG.md go public at
 `prereg-1`, so course, milestone and SOW wording stays here and in ROADMAP.
 
 ## Where it stands, as of 2026-10-16
 
-Stage B1, the build, is done; the smoke tests ran on 10/16 ($6.07), all but xAI's.
+Stage B1's build and smoke tests are done (10/16, about $7 spent).
 
 | Material | Status |
 |---|---|
-| **Models** | Pinned in `config/models.toml` with their stated cutoffs and C1 routes; the latest cutoff is June 2026 (Claude), so G2's is 2026-06-30. The smoke tests confirmed every model's ID but Grok 4.3's, `ultra_high`, Sol's `detail: original`, `low` effort and Flex (images and PDFs). They also found that Vertex runs batches only in the `us` multi-region for this project, that Gemini 3.8 Flash reads a PDF as its page image alone, and that Azure bills GPT-6's cache writes at 1.25 times the input price. |
+| **Models** | Pinned in `config/models.toml` with their stated cutoffs and C1 routes, every ID confirmed by the smoke tests; the latest cutoff is June 2026 (Claude), so G2's is 2026-06-30. The smoke tests also found that this project's Vertex batches run only in the `us` multi-region, that GPT-6 gets a PDF's page image and text while Gemini 3.8 Flash and the Groks get the page image alone, and that Azure bills GPT-6's cache writes at 1.25 times the input price. |
 | **G0** synthetic redlines | 21 dev and 53 test pages; every quota met, byte-identical on a rebuild; P-native finds every E1–E4 strike on G0-dev, the declared limitations apart. |
 | **G1** public redline corpus | 2 dev documents (477 pages) and 7 test documents (73 pages), furniture found per document; the confirmation check reproduces (55,171, 99.85%); the error-rate sample is drawn, for the annotators to label alongside the test run. |
 | **G2** US Congress bills | 45 test bills (6 strict), one struck page each, plus the strict bills' strike-free pages: 51 pages. G2-dev: 3 more bills, 6 pages. Coverage 98–100% on every kept page, and all 45,104 letters and digits agree with the strikes GPO drew; the 100-span check is the author's, at stage B2. |
@@ -25,39 +25,28 @@ Stage B1, the build, is done; the smoke tests ran on 10/16 ($6.07), all but xAI'
 | **Prompts** | R0–R6 drafted with three paraphrases each (the JSON rungs offer `struck` and `clean` only); R6's examples from `G0.dev-002.p0`, which no dev list draws; the dev lists drawn (34, 24, 20 and 10 pages). |
 | **Code** | Every module in [Layout](#layout), with 360 tests, lint- and format-clean. |
 
-## Before kickoff
+## Before the pilot
 
-Kickoff starts the paid steps: the smoke tests, the `prereg-1` tag, then the stage B2 pilot. Open
-items only: delete each one when it is done. Commit before the smoke tests: every response records
-the commit it ran at, marked dirty when anything under this folder is uncommitted.
+Open items only: delete each one when it is done. Commit before any paid step: every response
+records the commit it ran at, marked dirty when anything under this folder is uncommitted.
 
-At kickoff, in order:
+In order:
 
-1. **The rest of the smoke tests.** The xAI team was out of prepaid credit and had zero data
-   retention on; both were fixed on 10/16.
-   - **Re-send what is pending,** with `harness submit smoke` and `smoke-batch`, then
-     `collect smoke-batch`:
-     - the Groks;
-     - Gemini's two batches, whose `bench_line` labels Vertex refused while they looked like
-       numbers;
-     - GPT-6's image-only PDF (`C1-scan`), which settles its `c1_route`.
-   - **Settle the open checks:** pin Grok 4.3's `expect`, and clear the `# B1 smoke test checks:`
-     notes in `xai.py` and `harness.searches`.
-2. **The stage B1–B2 cap:** `harness dry-run b2 --smoke` prices stage B2 from the smoke tests,
+1. **The stage B1–B2 cap:** `harness dry-run b2 --smoke` prices stage B2 from the smoke tests,
    every choice not yet made at its costliest; set `cap_b2_usd` from it. It overstates: PLAN's
    token model puts stages B1–B2 at about $30–115. If the smoke tests think nearer 4k tokens a
    request than 1.5k, raise `reserve_usd` to about $150, and the $80 in PREREG, PLAN and the G4
    row above.
-3. **`prereg-1`:** settle who labels the test audit and G1's error-rate sample, which PREREG
+2. **`prereg-1`:** settle who labels the test audit and G1's error-rate sample, which PREREG
    fixes (two annotators as written, the author, or an addendum after the run); fill every
-   `TBD (B1)` in PREREG.md (the cap, GPT-6's route, the G2 cutoff once the IDs are pinned, the
-   lists by reference to `config/prereg1.json`) and commit; then `plans freeze`, which refuses a
-   dirty tree, a `TBD (B1)` left, an `expect` no smoke answer reported, a held-back seed that
-   doesn't match, a cap that isn't a number or a drop order other than PREREG's; then commit
-   `config/prereg1.json` and tag that commit `prereg-1` here (the harness refuses a tag on a
-   commit without it, and stage B2 without the tag). Release PREREG.md, PLAN.md,
-   `corpus_manifest.json` and `config/prereg1.json` in the package's public repo, links to this
-   README as plain text, and upload them to Zenodo (PLAN.md, Pre-registration). Then the pilot.
+   `TBD (B1)` left in PREREG.md (the cap, and the lists by reference to `config/prereg1.json`)
+   and commit; then `plans freeze`, which refuses a dirty tree, a `TBD (B1)` left, an `expect` no
+   smoke answer reported, a held-back seed that doesn't match, a cap that isn't a number or a
+   drop order other than PREREG's; then commit `config/prereg1.json` and tag that commit
+   `prereg-1` here (the harness refuses a tag on a commit without it, and stage B2 without the
+   tag). Release PREREG.md, PLAN.md, `corpus_manifest.json` and `config/prereg1.json` in the
+   package's public repo, links to this README as plain text, and upload them to Zenodo (PLAN.md,
+   Pre-registration). Then the pilot.
 
 Needed later, with lead time: the annotators, if PREREG keeps them, named with their consent by
 the start of stage B3 (they label the G1 sample alongside the test run, then the test audit); and
