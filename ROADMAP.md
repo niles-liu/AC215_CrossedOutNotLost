@@ -50,10 +50,9 @@ MS2:
   the Dockerfile and the k8s probes already expect.
 - Add `pdf-strikethrough-detect` to `pyproject.toml`.
 - Zero-shot baseline Z0: the released package on logbook cells; the first experiment log.
-- Frontier benchmark stage B1 (its only API cost: about $5–10 of smoke tests), then the first
-  pre-registration tag (`benchmarks/frontier/PLAN.md`). What is left before the first paid stage:
-  [Before kickoff](benchmarks/frontier/README.md#before-kickoff). Already in hand for MS2, offline
-  and free: [the package zero-shot on 34 printed dev pages](benchmarks/frontier/results/dev-free-arms/),
+- Frontier benchmark: stage B1 is done (10/16: smoke tests about $7, the first pre-registration
+  published); next is the pilot ([Next](benchmarks/frontier/README.md#next)). Already in hand for
+  MS2, offline and free: [the package zero-shot on 34 printed dev pages](benchmarks/frontier/results/dev-free-arms/),
   scored by the benchmark's harness. These are printed pages, not the SOW's logbook baselines.
 
 MS3:
