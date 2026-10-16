@@ -349,11 +349,13 @@ for an addendum, logged like a deviation, that fixes their route, settings and c
 
 **Model inputs**, all built by `render.py` and hashed:
 - **C1 PDF upload:** the page as a single-page PDF (PyMuPDF `insert_pdf`, annotations kept), sent
-  through the provider's own document input. Stage B1 checks GPT-6's input with a born-digital page
-  and xAI's with an image-only PDF, and what it finds is reported beside that provider's C1 and
-  fixed in `prereg-1` as the model's `c1_route`: page images and text (`image+text`) for
-  Anthropic's and Google's models, by their docs; the text alone (`text`) for xAI's, which gives
-  the model a search tool over it; GPT-6's TBD (B1). The open vision models (stage B7) have no C1.
+  through the provider's own document input. Stage B1 checks GPT-6's and xAI's input with an
+  image-only PDF beside the born-digital page, and what it finds is reported beside that
+  provider's C1 and fixed in `prereg-1` as the model's `c1_route`: page images and text
+  (`image+text`) for Anthropic's models, by their docs, and for Gemini 4 Argon, whose usage counts
+  both; the page image alone (`image`) for Gemini 3.8 Flash, whose usage counts no text from a
+  PDF; the text alone (`text`) for xAI's, which gives the model a search tool over it; GPT-6's
+  TBD (B1). The open vision models (stage B7) have no C1.
 - **C1′ image plus text:** the C2 image, then a text block holding the page's `page.get_text()`.
 - **C2 page image:** `page.get_pixmap(dpi=200)`, RGB PNG, annotations rendered: about
   1700 × 2200 px for US Letter. The same bytes for every model; the effective pixel size each

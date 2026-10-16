@@ -9,11 +9,11 @@ work stands, what is left before kickoff, and how to run it. PLAN.md and PREREG.
 
 ## Where it stands, as of 2026-10-16
 
-Stage B1, the build, is done. No paid call has been made.
+Stage B1, the build, is done; the smoke tests ran on 10/16 ($6.07), all but xAI's.
 
 | Material | Status |
 |---|---|
-| **Models** | Pinned in `config/models.toml` with their stated cutoffs and C1 routes (GPT-6's waits for the smoke test); the latest cutoff is June 2026 (Claude), so G2's is 2026-06-30. |
+| **Models** | Pinned in `config/models.toml` with their stated cutoffs and C1 routes; the latest cutoff is June 2026 (Claude), so G2's is 2026-06-30. The smoke tests confirmed every model's ID but Grok 4.3's, `ultra_high`, Sol's `detail: original`, `low` effort and Flex (images and PDFs). They also found that Vertex runs batches only in the `us` multi-region for this project, that Gemini 3.8 Flash reads a PDF as its page image alone, and that Azure bills GPT-6's cache writes at 1.25 times the input price. |
 | **G0** synthetic redlines | 21 dev and 53 test pages; every quota met, byte-identical on a rebuild; P-native finds every E1–E4 strike on G0-dev, the declared limitations apart. |
 | **G1** public redline corpus | 2 dev documents (477 pages) and 7 test documents (73 pages), furniture found per document; the confirmation check reproduces (55,171, 99.85%); the error-rate sample is drawn, for the annotators to label alongside the test run. |
 | **G2** US Congress bills | 45 test bills (6 strict), one struck page each, plus the strict bills' strike-free pages: 51 pages. G2-dev: 3 more bills, 6 pages. Coverage 98–100% on every kept page, and all 45,104 letters and digits agree with the strikes GPO drew; the 100-span check is the author's, at stage B2. |
@@ -23,7 +23,7 @@ Stage B1, the build, is done. No paid call has been made.
 | **Inputs** | C1, C1′, C2 and C2-tiled for all 681 pages of G0–G2, and C2 and C2-tiled for G5's 143, identical on a rebuild and tied to their sources' sha256; C3 waits for an addendum. |
 | **Free arms** | Run on all 504 dev pages with power throttling off: every page passes the `clean_text` check. P-scan takes about 11.3 CPU-seconds a page on one thread (a mean over the 504; about 6.8 s of wall time at default threads, over an earlier 30-page pilot list), the other arms a third of a second or less. The pilot's 34 pages, scored offline: [results/dev-free-arms/](results/dev-free-arms/). |
 | **Prompts** | R0–R6 drafted with three paraphrases each (the JSON rungs offer `struck` and `clean` only); R6's examples from `G0.dev-002.p0`, which no dev list draws; the dev lists drawn (34, 24, 20 and 10 pages). |
-| **Code** | Every module in [Layout](#layout), with 356 tests, lint- and format-clean. |
+| **Code** | Every module in [Layout](#layout), with 360 tests, lint- and format-clean. |
 
 ## Before kickoff
 
@@ -33,13 +33,16 @@ the commit it ran at, marked dirty when anything under this folder is uncommitte
 
 At kickoff, in order:
 
-1. **The smoke tests,** on the author's go: `harness submit smoke` and `smoke-batch`, then
-   `harness collect smoke-batch`. Pin each `expect` to the most specific string the responses
-   report (GPT-6's are pre-filled from Azure's list: a mismatch stops the smoke stage until
-   re-pinned); settle what PREREG leaves to them (Gemini's `ultra_high` in a batch, Sol's
-   `detail: original`, the ladder models' `low` effort, Grok 4.3's batch and PDF input, GPT-6's
-   `c1_route`, any `max_output` below 64,000, Flex); and clear every `# B1 smoke test checks:`
-   note, `harness.searches`'s included.
+1. **The rest of the smoke tests.** The xAI team was out of prepaid credit and had zero data
+   retention on; both were fixed on 10/16.
+   - **Re-send what is pending,** with `harness submit smoke` and `smoke-batch`, then
+     `collect smoke-batch`:
+     - the Groks;
+     - Gemini's two batches, whose `bench_line` labels Vertex refused while they looked like
+       numbers;
+     - GPT-6's image-only PDF (`C1-scan`), which settles its `c1_route`.
+   - **Settle the open checks:** pin Grok 4.3's `expect`, and clear the `# B1 smoke test checks:`
+     notes in `xai.py` and `harness.searches`.
 2. **The stage B1–B2 cap:** `harness dry-run b2 --smoke` prices stage B2 from the smoke tests,
    every choice not yet made at its costliest; set `cap_b2_usd` from it. It overstates: PLAN's
    token model puts stages B1–B2 at about $30–115. If the smoke tests think nearer 4k tokens a

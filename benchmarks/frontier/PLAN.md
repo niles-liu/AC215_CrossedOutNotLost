@@ -239,11 +239,12 @@ out. Everything else is exploratory.
   `media_resolution: high`), both below their C2 settings, while xAI treats a PDF as a text format
   and gives the model a search tool over it, not the page, so xAI's PDF route runs at R0 only. A
   first Azure probe gave GPT-6 a born-digital PDF as text only, with no page image; the stage B1
-  smoke test checks GPT-6's and xAI's, and each model's route is recorded as `c1_route`. Where a
-  route passes text alone, C1's extra leakage is by construction, and endpoint 4 says so. The open
-  vision models (stage B7) have no document input, so no C1. Every model runs C1 at R0; only the
-  flagships run it at R1 and R-best, since C1 matters for born-digital pages, where P-native is
-  free and expected to win.
+  smoke test checks GPT-6's and xAI's with an image-only PDF, and Gemini's usage counts text and
+  image tokens apart: Gemini 3.8 Flash gets the page image and no text. Each model's route is
+  recorded as `c1_route`. Where a route passes text alone, C1's extra leakage is by construction,
+  and endpoint 4 says so. The open vision models (stage B7) have no document input, so no C1.
+  Every model runs C1 at R0; only the flagships run it at R1 and R-best, since C1 matters for
+  born-digital pages, where P-native is free and expected to win.
 - **C1′ Image plus text:** the C2 image with the page's extracted text as a text block, the same for
   every provider, at R0, for the flagships. It isolates the text layer for Q3.
 - **C2 Page image:** 200 dpi, identical bytes for every model.

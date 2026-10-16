@@ -247,7 +247,8 @@ def items(stage: str, guard: bool = True) -> list[Item]:
         for k in models:
             cells = [Cell(k, "R0", i) for i in ("C2", "C1", "C1p", "C2-tiled")]
             cells += [Cell(k, "R6", "C2"), Cell(k, "R6", "C2-tiled")]
-            cells += [Cell(k, "R0", "C1-scan")] * (prov[k] == "xai")
+            # an image-only PDF: whether the model reads a PDF's pages or its text alone
+            cells += [Cell(k, "R0", "C1-scan")] * (prov[k] in ("xai", "openai"))
             cells += [Cell(k, "R0", "C2", effort="low")] * (role[k] == "ladder")  # the ablation's
             cells += [Cell(k, "M+P", "C2")] * (role[k] == "flagship")
             # a flagship's C1 at its rung (xAI's apart), R6's worked examples with a PDF: priced

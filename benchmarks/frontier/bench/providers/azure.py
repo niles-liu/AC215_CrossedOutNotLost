@@ -145,8 +145,8 @@ class Azure:
         }
         if req.system is not None:
             body["instructions"] = req.system
-        # B1 smoke test checks: Flex takes images and PDFs and answers with service_tier "flex".
-        # "default" is the standard tier, even on a deployment set to Priority.
+        # Flex takes images and PDFs and answers with service_tier "flex" (stage B1). "default" is
+        # the standard tier, even on a deployment set to Priority.
         return body | {
             "max_output_tokens": req.max_tokens,
             "reasoning": {"effort": req.effort},

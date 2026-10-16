@@ -126,8 +126,11 @@ def test_the_flagship_runs_its_own_rung_and_the_ladder_its_providers(arms):
 
 def test_the_smoke_test_sends_every_route_once_and_b4_reads_p_scan_on_g0_and_g2(arms, monkeypatch):
     monkeypatch.setattr(plans, "dev_pages", lambda: {"pilot": [DEV]})
+    plans.config("models")["gpt"] = {"role": "ladder", "provider": "openai"}
     smoke = arms("smoke")
     assert "flag-a:M+P:C2" in smoke and not any("P→M" in a for a in smoke)  # P→M is deferred
+    # an image-only PDF shows whether xAI's and GPT-6's PDF routes pass the page or its text
+    assert {a for a in smoke if a.endswith(":C1-scan")} == {"grok:R0:C1-scan", "gpt:R0:C1-scan"}
     # R6's examples with a PDF, which a flagship's C1 at its rung may send in the test run
     assert {a for a in smoke if a.endswith(":R6:C1")} == {"flag-a:R6:C1", "flag-b:R6:C1"}
     assert arms("b4") == {"flag-a:M+P:C2", "flag-b:M+P:C2", "grok:M+P:C2"}
