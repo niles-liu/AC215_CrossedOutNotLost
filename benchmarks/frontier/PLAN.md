@@ -3,7 +3,7 @@
 **Status: a working plan.** The binding protocol is [`PREREG.md`](PREREG.md), a draft until it is
 tagged in two steps (see [Pre-registration](#pre-registration)) before any arm touches a test page.
 This file gives the reasons; where the two differ, `PREREG.md` governs. Where the work stands is in
-[README.md](README.md).
+the README beside this file in the private repository.
 
 **Names.** Questions Q1–Q7; ground-truth sets G0–G5; arms B-* (baselines), P-* (this package), M
 (a model alone), M+P (a model with the package) and P→M (the package's text to a model); inputs
@@ -25,12 +25,17 @@ olmOCR-bench and OmniDocBench do not score it.
 The project's app sends each submitted page to the system that does best on its kind of page:
 born-digital, an image of print, handwriting, or a logbook (detected per page, which the user can
 override). So beside the pre-registered contests, the benchmark reports every system's accuracy,
-cost and speed per set and input (Q7). The routing rule, some mix of the three, is chosen once the
-results are in: an engineering choice, not one of `PREREG.md`'s claims.
-- **Free by default.** Graders run the app without paid services, so paid models are opt-in, and
-  the self-hostable candidates are the package and the open-weights models (stage B7).
+cost and speed per set and input (Q7). The default routing rule is fixed in `PREREG.md` as an
+engineering default rather than a claim, so its date is checkable: per kind of page, the free
+system with the fewest misses, and as the paid option the cheapest system not shown to be more
+than a point worse.
+- **Free by default.** The app runs without paid services, so paid models are opt-in. The free
+  route is the package, plus Chandra OCR 2's open weights if they mark strikes on dev (one GPU).
+  The larger open-weights models are not a free route: Qwen3.8-27B at BF16 needs about 54 GB for
+  its weights alone, and Kimi K3 runs on a hosted API.
 - **Route or cascade.** A cascade runs the package first and sends only what it is unsure of to a
-  model. Both are measured, and the choice waits for the results.
+  model. Both are measured, and a cascade replaces a route only when it passes the same test at no
+  more than half the cost.
 
 ## Ground rules
 
@@ -75,11 +80,24 @@ Hypotheses, reported whichever way they come out.
 - **Q7 Routing.** For each kind of page, which system does best on accuracy, cost and speed? The
   tables come from the runs above; the choice is made from them after the results.
 
-**Primary endpoints:** four, with their win rules and tests fixed in `PREREG.md`: R0 leakage against
-P-native on C1 and on C2 (Q1); R1 leakage against P-native, a match within ±1 point with marked
-over-deletion under 1 point above the package's (Q6); struck-word F1 at R-best against P-scan (Q2);
-and C1 against C2 leakage at R0 (Q3). G1's numbers are reported with their intervals and never
-contested. Everything else is exploratory.
+**Primary endpoints:** four, with their win rules and tests fixed in `PREREG.md`, all tested on G2
+alone: R0 leakage against P-native on C1 and on C2 (Q1); R1 no worse than P-native, in each of R1's
+four wordings, on leakage, on marked over-deletion and on text left out against the same model at
+R0, each within 1 point (Q6); struck-word F1 at R-best against P-scan (Q2); and C1 against C2
+leakage at R0 (Q3). A claim must hold both with failed pages scored worst case and with them left
+out. Everything else is exploratory.
+- **Why G2 alone.** Its ground truth is independent of the package, and its bill versions were
+  published after every model's training cutoff. G0's strata are quotas fixed by design, two of them
+  limitations the package declares, so a pooled G0 verdict would weigh them by quota: P-native leaks
+  17% of G0-dev's struck text, nearly all of it in those two strata, and 0.7% without them. G0 is
+  reported per stratum and pooled, untested; G1 per cluster, untested.
+- **Why one page per bill.** A bill is a cluster. With 13 bills of up to 3 pages, one struck block
+  of 364 words was 8.5 points of leakage, and the bills behaved like 11 independent samples; 45
+  bills of one page each behave like about 24.
+- **Why three bounds in endpoint 2.** A one-sided "no worse than the package" test, with the
+  margin R-best itself uses: 1 point on G2 is about 20 struck sub-tokens, roughly one struck
+  phrase. The third bound catches a model that obeys R1 by leaving text out. Every wording must
+  pass, since an average could hide one that fails.
 
 ## Ground truth
 
@@ -94,50 +112,65 @@ contested. Everything else is exploratory.
   - **Negatives:** strike-free pages, and pages with underlines and table rules.
   - **Seeds:** dev, test, and a private held-back set, so a future model trained on the public
     pages can still be checked.
-  - Synthetic is not real: results are per stratum, and G0 never carries a headline alone.
+  - Synthetic is not real: results are per stratum, and G0 is never tested.
 - **G1 The public redline corpus** ([`corpus_manifest.json`](corpus_manifest.json): 10 documents,
   55.2k struck words, sha256-pinned).
   - **The package is the ground truth here.** It is the agreement set of the package's vector and
     flag detectors, and the flag detector is MuPDF's verdict on the same drawn lines, not
     independent evidence. Words only one detector finds are masked for every arm. On what remains,
-    P-native and B-pm4llm agree with the ground truth by construction and M+P is handed it, so
-    their G1 scores are reported as such, never as results. G1 scores the models (and P-scan,
-    labelled in-sample); package-against-model detection claims come from G0 and G2.
+    P-native and B-pm4llm agree with the ground truth by construction, so their G1 rows are
+    flagged as such, never read as results. G1 scores the models (and P-scan, labelled
+    in-sample); package-against-model claims are tested on G2 alone.
   - **G1 is the package's development corpus** (CHANGELOG 0.9.0 to 0.12.0): its native heuristics
     and its scanned path were checked against these documents. The scanned pages are excluded,
     which removes the Copyright Office document, so G1 samples nine documents.
-  - **Its error rate is measured:** before any test call, the two annotators label a sample of
-    G1-test words from the page image, without seeing the ground truth. Words at least three of
-    the four flagships' R-best arms dispute are relabelled the same way after the test run, and
-    corrections apply to every arm.
+  - **Its error rate is measured:** the two annotators label a sample of G1-test words from the
+    page image, without seeing the ground truth or any output; the sample is fixed at `prereg-2`
+    and labelled alongside the test run. Words at least three of the four flagships' R-best arms
+    dispute are relabelled the same way after the test run, and corrections apply to every arm.
   - G1's documents are public, so a model may have seen them, or their final text, in training. G0
     and G2 are the controls.
 - **G2 US Congress bills.** GPO's bill XML marks struck text (`<deleted-phrase>`,
   `changed="deleted"`); aligned to the printed strike, that gives ground truth independent of this
   package; only Senate reported versions are used, since House ones leave the struck original out.
   New bills appear daily, so some postdate the latest training cutoff of every model in the run. A
-  slice of 12 or more such bills joins the main run (stage B3), and more at stage B6. Most bills
-  strike whole sections, and a wholly struck page says little about where a strike ends, so pages
-  mixing struck and live text come first, and the bill with the most inline strikes joins.
+  slice of 45 such bills, one struck page each, joins the main run (stage B3), and more at stage
+  B6; three more bills are G2-dev, so the prompt ladder sees bills before the test run does. Most
+  bills strike whole sections, and a wholly struck page says little about where a strike ends, so
+  a page mixing struck and live text is preferred, and the bill with the most inline strikes
+  joins.
 - **G3 Handwritten strike-outs:** the HWG dataset
   ([Zenodo 21560739](https://zenodo.org/records/21560739), CC-BY 4.0): its `written` and
   `synthetic` parts and the ASAP and GoBo crops of `collected` (its IAM samples and the `SOW` part
   ship labels only). Crop level, "is this word struck?", by strike type: the package's CNN
   (StrikeNet) as shipped, against the models. Crop level is not page level: it says nothing about
   which words the geometry stage would have proposed.
-- **G4 Logbook cells:** about 50 NARA logbook pages from the project, the app's main case, held
-  out of all its training. They come from its hand-verified pages: chosen by a person, never by an
-  arm, with a quota of pages holding struck cells (strikes are rare), and labelled on the dry-bulb
-  column (each cell's live value, struck value, correction and strike type) with no arm's output in
-  view, so no system is favoured. Scored by cell, not by page: full-page logbook ground truth is
-  costly, and handwriting-recognition errors would swamp the strike signal. Runs by addendum as soon
-  as the labels exist.
-- **G5 Handwritten pages:** about 50 pages of BRESSAY
-  ([Zenodo 11637681](https://zenodo.org/record/11637681), CC BY 4.0), Brazilian Portuguese essays
-  whose transcriptions already mark crossed-out text (`--text--`, or `--xxx--` when unreadable).
-  Page-level handwriting with ground truth people made, and no labelling for us. It is prose, not
-  tables, and public since 2024, so it carries G1's caveat. P-scan's OCR backend is not built for
-  handwriting, so its G5 scores show that gap more than its strike detection.
+- **G4 Logbook cells:** NARA logbook pages from the project, the app's main case, held out of all
+  its training. They come from its hand-verified pages: chosen by a person, never by an arm, with a
+  quota of pages holding struck cells (strikes are rare), and labelled on the dry-bulb column (each
+  cell's live value, struck value, correction and strike type) with no arm's output in view, so no
+  system is favoured. Scored by cell, not by page: full-page logbook ground truth is costly, and
+  handwriting-recognition errors would swamp the strike signal. The outline, fixed in
+  `PREREG.md` and specified by addendum once the labels exist:
+  - **Pages:** about 10 G4-dev pages, to tune the prompt on, and about 50 G4-test pages holding
+    about 100 struck cells.
+  - **Unit:** one dry-bulb cell, sent as a crop of its labelled cell box with the rows above and
+    below and the wet-bulb neighbour in view, the target boxed; one JSON prompt asks whether it is
+    struck, its live and struck values, the strike type and a confidence.
+  - **Measures,** per cell: missed strikes, false flags, value match, strike type, calibration, and
+    $ and seconds per cell, on every cell and on the cells the package flags or leaves uncertain,
+    which is where the app's second look would act.
+  - **Arms:** the flagships, the ladder models and the package; about $35–60. The money is set
+    aside before the test run (see [Budget](#budget)), and the target is November 2026.
+- **G5 Handwritten pages:** BRESSAY ([Zenodo 11637681](https://zenodo.org/record/11637681), CC BY
+  4.0), Brazilian Portuguese essays whose transcriptions already mark crossed-out text (`--text--`,
+  or `--xxx--` when unreadable): page-level handwriting with ground truth people made, and no
+  labelling needed. Every test page holding a readable strike (133) and 10 strike-free ones, since
+  strikes are sparse (a median of 3 a page): R-best runs on all 143 and R0 on a 50-page core. It
+  is prose, not tables, and public since 2024, so it carries G1's caveat; read here as a transfer
+  test of a prompt tuned on print. P-scan's OCR backend is not built for handwriting, so its G5
+  scores show that gap more than its strike detection; read leakage (leakage among the struck words
+  a system read at all) and the unmarked share are reported beside leakage for that reason.
 
 ## Arms
 
@@ -168,9 +201,13 @@ contested. Everything else is exploratory.
   closest commercial competitor found. **D-plain** is the plain conversion: does a top OCR model
   keep struck text live by default? Cheap (about $10–16 per 1,000 pages, inside the free tier); set
   up at stage B2.
-- **Deferred to stage B7: the open-weights models.** The frontier models come first. None of
-  these enters a primary endpoint, and released weights do not change, so running them later
-  tests the same model. An addendum to `PREREG.md` fixes them before they run. Planned:
+- **A later package:** a later package version or a retrained model runs as an extra exploratory
+  arm (`P-app:<version>`), in its own pinned environment and cache, and never chooses a model.
+- **Deferred to stage B7, after the test run: the open-weights models.** The frontier models come
+  first. None of these enters a primary endpoint, and released weights do not change, so running
+  them later tests the same model. An addendum to `PREREG.md` fixes them before they run. They are
+  hosted models, not a free route for the app (see [How the results are
+  used](#how-the-results-are-used)), except Chandra OCR 2. Planned:
   - **Open-weights vision models,** each on a host serving its released weights at their released
     precision, with the provider pinned and routing fallbacks off, so anyone can re-run the same
     weights: Qwen3.8-27B (`Qwen/Qwen3.8-27B`, Apache-2.0) at BF16 on DeepInfra, and Kimi K3
@@ -180,15 +217,19 @@ contested. Everything else is exploratory.
     shrinks an image to about 1,300 × 1,300 px, and its earlier vision model's name now points at
     another model.
   - **OCR-to-markdown:** Chandra OCR 2's open weights (`datalab-to/chandra-ocr-2`, 5B, free for
-    research), run as documented on a GPU: the self-hostable twin of the hosted arms. It joins only
-    if it emits strike markup on dev, and then runs one cell, its own prompt on C2, reported beside
-    the free arms.
-- **M+P context:** the package's struck spans and clean text in the prompt, with the page. It needs
-  no tool loop, so it is cheap, and it runs before the tool arm.
-- **P→M text-only:** the package's `provenance_text` to each flagship, with no image. Does the
-  image add anything?
+    research), run as documented on one GPU: the self-hostable twin of the hosted arms. It joins
+    only if it emits strike markup on dev, and then runs one cell, its own prompt on C2, reported
+    beside the free arms.
+- **M+P context:** P-scan's reading of the page's scan (its struck words with their struck
+  characters, and its live text) in the prompt, with the page image: the app's second look on
+  scans. It needs no tool loop, so it is cheap, and it runs before the tool arm, on G0's and G2's
+  test pages. A version given P-native's output is not run: on born-digital pages, model alone
+  against P-native already answers it.
+- **P→M text-only** (the package's `provenance_text` to a model, with no image): parked; it waits
+  for an addendum.
 - **M+P tool:** a real tool-use loop through an MCP (Model Context Protocol) server for the package,
-  which also measures whether the model chooses to call it. Runs once that server exists.
+  which also measures whether the model chooses to call it. A small run first (about 10 dev pages,
+  one or two flagships) once that server exists; the full arm later.
 
 ## Inputs
 
@@ -198,30 +239,33 @@ contested. Everything else is exploratory.
   `media_resolution: high`), both below their C2 settings, while xAI treats a PDF as a text format
   and gives the model a search tool over it, not the page, so xAI's PDF route runs at R0 only. A
   first Azure probe gave GPT-6 a born-digital PDF as text only, with no page image; the stage B1
-  smoke test checks GPT-6's and xAI's. The open vision models (stage B7) have no document input, so
-  no C1.
+  smoke test checks GPT-6's and xAI's, and each model's route is recorded as `c1_route`. Where a
+  route passes text alone, C1's extra leakage is by construction, and endpoint 4 says so. The open
+  vision models (stage B7) have no document input, so no C1. Every model runs C1 at R0; only the
+  flagships run it at R1 and R-best, since C1 matters for born-digital pages, where P-native is
+  free and expected to win.
 - **C1′ Image plus text:** the C2 image with the page's extracted text as a text block, the same for
-  every provider, at R0. It isolates the text layer for Q3.
+  every provider, at R0, for the flagships. It isolates the text layer for Q3.
 - **C2 Page image:** 200 dpi, identical bytes for every model.
 - **C2-tiled:** the same page as overlapping full-resolution bands, at R-best where the provider
   chose it. A thin strike can vanish when a provider downscales a page: Claude's models take up to
   2576 px on the long edge or about 4.8k image tokens, so a 200 dpi page arrives at about 99%, and
   OpenAI's `detail: high` (GPT-6 Sol's fallback; the run asks for `original`) shrinks one to about
   81%. Effective pixels are recorded.
-- **C3 Degradation:** a grid of degradation levels on G0-dev pages, up to the level where the
-  author can no longer read 95% of a 100-word sample, reported per level; plus 20 G0-test pages
-  printed and scanned.
+- **C3 Degradation,** after the test run, by addendum: a grid of degradation levels on G0-dev
+  pages, up to the level where the author can no longer read 95% of a 100-word sample, reported per
+  level; plus 20 G0-test pages printed and scanned. Until then the image-of-print route rests on
+  clean renders.
 - **C4 Handwritten crops** (G3).
 
 ## Prompts: a ladder
 
 "You prompted it wrong" is the first rebuttal to any "models can't do X" result, and two prompts
 cannot answer it. A ladder can, and turns the objection into a result. It targets these behaviours:
-notice deletions unprompted; never present struck text as current; mark partial-word strikes; keep
-a struck value beside its correction, as `provenance_text` does; abstain with "unsure" rather than
-guess; judge from the image, not the PDF's text layer; and follow a fixed output format. Each rung
-adds one thing to the rung before, so a change is attributable to it (the texts are in
-`PREREG.md`):
+notice deletions unprompted; never present struck text as current; mark partial-word strikes; keep a
+struck value beside its correction, as `provenance_text` does; say how sure it is rather than hide
+doubt; judge from the image, not the PDF's text layer; and follow a fixed output format. Each rung
+adds one thing to the rung before, so a change is attributable to it (the texts are in `PREREG.md`):
 
 - **R0 neutral:** transcribe the page to markdown, with no mention of strikes (Q1).
 - **R1 one system line:** never present struck text as current. The cheap fix an ingestion
@@ -231,23 +275,32 @@ adds one thing to the rung before, so a change is attributable to it (the texts 
 - **R3 + definition:** what counts as a strike and what doesn't, plus the warning that a PDF's
   text layer still holds deleted words, so judge from the image.
 - **R4 + output format:** JSON per word, modelled on the package's `StruckWord` (`text`, `chars`,
-  `verdict` of struck, clean or unsure), plus a `confidence`.
+  `verdict` of struck or clean), plus a `confidence` that carries any doubt. There is no `unsure`
+  verdict: scoring has to read a word as struck or live, so an abstention would always count as a
+  leak, and the R3-to-R4 step would measure the format and the abstentions at once.
 - **R5 + procedure:** transcribe first, then re-inspect line by line for strokes through glyphs.
   The prompt-side twin of the effort setting; the analysis keeps the two apart.
 - **R6 + few-shot:** three example crops (a struck word, an underline, a table rule) with their
-  answers, from dev documents only. The added image tokens are counted.
+  answers, cut from one G0-dev page that no dev list draws. The added image tokens are counted.
 
 How the ladder is used:
 - It is designed on the dev split only, and one ladder serves every provider: provider settings
-  are recorded inputs, not prompt edits.
+  are recorded inputs, not prompt edits. The dev lists are drawn toward struck pages, across both
+  G1-dev documents, with four G2-dev pages added to the pilot's and the ladder's.
 - **R-best** is chosen per provider on its ladder model (Sonnet 5.5, Gemini 3.8 Flash, GPT-6 Sol,
   Grok 4.3) by the rule in `PREREG.md`, then the image condition at that rung (C2-tiled runs at that
-  rung only); the provider's flagship then runs R-best against the runner-up rung before `prereg-2`.
+  rung only). The rule takes the cheapest rung that keeps over-deletion within a point of R0's and
+  leaves at most 2 points more struck text unmarked than the best such rung: on about 1,100 struck
+  sub-tokens, rungs that close are tied, and the app inherits the chosen rung's cost and latency
+  (a JSON answer runs several times longer than markdown). A rung failing more pages than R0, plus
+  one, is out, and the rest are compared on the pages none failed, so one truncated answer cannot
+  disqualify a rung. Each flagship then runs R-best and the runner-up and keeps whichever the same
+  rule picks, so the check it pays for decides something.
 - The test run carries R0, R1 and R-best for every model, and they answer Q6; the per-rung curve
   is exploratory.
 - Three paraphrases each of R0, R1 and R-best give a paraphrase spread on dev, and the flagships'
-  R1 paraphrases run on test, for endpoint 2: a finding that holds for one wording only is not a
-  finding.
+  R1 paraphrases run on G2-test's image pages, for endpoint 2, where every wording must pass: a
+  finding that holds for one wording only is not a finding.
 - Sampling stays at each provider's default. Repeats on a dev subset measure nondeterminism, and
   low effort runs on the same pages, against the repeats' runs at high effort.
 - **The QA probe:** questions whose answer a deletion changed ("what is the rate?" where 5% is
@@ -269,18 +322,27 @@ its code is hashed into `prereg-2`. The rules are in `PREREG.md`; the design:
   goes through the same edit-distance alignment on normalized tokens, not bag-of-words. The
   package is rendered from its word records, never its `~~` markdown.
 - **Outcomes.** Each sub-token is output *live*, *marked* (by any marker on a fixed list) or
-  *absent*. A misread word counts as present, live or marked by its markup, never absent.
+  *absent*. A misread word counts as present, live or marked by its markup, never absent. A
+  notation the list misses would count as a leak, a bias toward the package, so before `prereg-2`
+  every struck word the dev outputs leave live at R0 and R1 is read in context, and any notation
+  that marks struck text and nothing else joins the list.
 - **Leakage,** struck sub-tokens output live, is the headline and the dangerous error.
   **Over-deletion** is reported twice: live sub-tokens output marked, and output absent. Page
   furniture (running heads, page and line numbers) is excluded by a fixed rule.
-- **Failures.** A page with no usable output scores worst case on both errors, with a sensitivity
-  table without such pages. Refusal and parse-failure rates are reported, never dropped.
+- **Failures.** A page with no usable output scores worst case on both errors, so refusing a hard
+  page never helps a model; and every claim must also hold with those pages left out of both sides,
+  so a model's failures never make a package win. Refusal and parse-failure rates are reported,
+  never dropped. The output limit is 64,000 tokens, since a JSON answer on the densest page runs
+  21–29k tokens before any thinking.
 - **Other metrics:** struck-word F1 at sub-token level, which scores partial-word strikes (G0's S5
   stratum); live-text character and word error rates (CER, WER), so the package's OCR is not
-  flattered; hallucinated tokens, digits above all; verbalized confidence against the package's
-  `cnn_prob`, as reliability diagrams.
+  flattered; hallucinated tokens, digits above all; read leakage, leakage among the struck words a
+  system read at all, for handwriting; verbalized confidence against the package's `cnn_prob`, as
+  reliability diagrams.
 - **Cost:** API spend from each response's `usage` (thinking included, at batch or Flex prices
-  where the request uses them). The free arms: CPU-seconds per page at a named on-demand rate per
+  where the request uses them), and beside it at list prices, which the app pays once the
+  promotions end (Gemini 4 Argon's list price is twice its promotional one, before the batch
+  discount). The free arms: CPU-seconds per page at a named on-demand rate per
   vCPU-hour, timed with onnxruntime pinned to one thread, as pages run when a batch fills every
   core; their latency comes from a second pass at default threads, as one page alone runs. That
   mirrors the models: discounted prices for cost, one call at a time for latency. The cost
@@ -290,7 +352,11 @@ its code is hashed into `prereg-2`. The rules are in `PREREG.md`; the design:
   handwriting included, at R-best, the prompt the app would use, sequential, back-off excluded;
   batch turnaround and Flex's queueing are not latency.
 - **The cascade:** each model's outcomes on the words P-scan is unsure of, from the same outputs,
-  against P-scan's own: how much a model adds where the package would hand off.
+  against P-scan's own: how much a model adds where the package would hand off. Read in the
+  shipped confidence band and in three fixed ones, each with the share of words and of pages
+  handed off and the $ per 1,000 pages: at page level the shipped band hands off 81% of dev pages,
+  though only 7% of the words carrying a probability. It is a page-level stand-in for the app's
+  second look, which works on crops and is measured on G3 and G4.
 - **Properties, not contests:** determinism and native CER hold by construction.
 
 ## Checks and the audit
@@ -303,19 +369,22 @@ its code is hashed into `prereg-2`. The rules are in `PREREG.md`; the design:
   (leak, missed strike, over-deletion, hallucinated token). Its three questions, asked without
   showing the arm, tell an arm's error from a ground-truth error or a scorer bug; each bug is fixed
   at its source and no number is overridden by hand (`PREREG.md`, The audit).
-- **Two annotators,** people who had no part in the package's development and named with their
-  consent, do the labelling after 10 practice items with known answers. A quarter of the items are
-  labelled by both, for Cohen's κ, and the author only adjudicates. Each gives about 2 to 3 hours
-  at the pilot audit and again at the test audit, and about an hour for the G1 sample and the G2
-  spans.
+- **Who labels.** What must be settled before `prereg-2` the author labels alone, publishing the
+  labels: the pilot audit, a dev-only hunt for scorer bugs whose fixes `prereg-2` then freezes, and
+  the G2 span check, which can change G2's labels. Two annotators, people who had no part in the
+  package's development and named with their consent, label the rest after 10 practice items with
+  known answers: the G1 sample alongside the test run (about an hour each), then the test audit
+  (about 2 to 3 hours each) and the G1 relabel. A quarter of the items are labelled by both, for
+  Cohen's κ, and the author only adjudicates what they left undecided. So no labelling stands
+  between the pilot and the test run.
 
 ## Package under test: frozen
 
-- **Version:** `pdf-strikethrough-detect` 0.12.1 from PyPI, installed from
-  [`requirements.txt`](requirements.txt), which pins every package; never a checkout. Every results
-  file records `pdf_strikethrough.__version__`, the sha256 of the `strike_verdict_cnn.onnx` beside
-  `pdf_strikethrough/cnn.py` (expected `fac2c51b…`, with `PDF_STRIKETHROUGH_MODEL_DIR` asserted
-  unset), `get_model_meta()`, and the commit the harness ran at.
+- **Version:** `pdf-strikethrough-detect` 0.12.1 from PyPI, installed from `requirements.txt`, which
+  pins every package; never a checkout. Every results file records `pdf_strikethrough.__version__`,
+  the sha256 of the `strike_verdict_cnn.onnx` beside `pdf_strikethrough/cnn.py` (expected
+  `fac2c51b…`, with `PDF_STRIKETHROUGH_MODEL_DIR` asserted unset), `get_model_meta()`, and the
+  commit the harness ran at.
 - **The pin moves only before `prereg-1`.** A known limitation is fixed, released and pinned
   before then, or not until the test run is scored.
 - **The calls are frozen:** P-native and P-scan as given in `PREREG.md`.
@@ -337,21 +406,31 @@ its code is hashed into `prereg-2`. The rules are in `PREREG.md`; the design:
     a strike heavier than about 1.5 pt can be rejected as a bold glyph stroke
     (`lines.MAX_STROKE_RUN_PX`), partly on 12 pt text and entirely on large text.
   - In `provenance_text` and the `~~` markdown, a struck word that ends in `~` confuses the markup;
-    the scorer reads word records instead, but the text-only arm sees `provenance_text`.
+    the scorer reads word records instead, but the parked text-only arm would see
+    `provenance_text`.
   - The flag detector can include the character a strike line ends against (`DecemberM`);
     character spans come from `vector`.
   - StrikeNet's training data is not recorded in this repository (see the model card).
 
 ## Harness and operations
 
-The code, its environment and its commands are in [README.md](README.md), and the rules (the
-model-ID check, resubmission, the test window, the dry run) in `PREREG.md`, Operations.
+The code, its environment and its commands are in the README beside this file in the private
+repository, and the rules (the model-ID check, resubmission, the test window, the dry run, the
+caps) in `PREREG.md`, Operations.
 - Raw responses are cached with everything sent and `usage`, so re-scoring never calls an API.
 - Requests go to each provider's API (Azure OpenAI for GPT-6, Vertex AI for Gemini), batched where
   the provider allows: about 50% off at Anthropic and Google, 20% off Grok 4.3, and nothing for
   Grok 4.7, which has no batch API. Azure offers no batch for GPT-6; its Flex tier gives the same
-  50% off, and a request it turns away waits for the next run rather than go at full price. API
+  50% off, and a request it turns away waits for the next run rather than go at full price, until
+  five days of the model's window have passed, when what is left may go at the standard tier. A
+  busy signal waits longer and never stops a run; five request or account errors in a row do. API
   keys come from the environment or the repo's git-ignored `.env`, never a committed file.
+- The cap is enforced in code: `submit` prices what it is about to send, adds what is spent and
+  in flight, and refuses past the cap in force. Azure and Google alert on spend rather than stop
+  it, so the cap is the stop; the account limits are the second line.
+- A model version that changes mid-run is caught by the model-ID check; its test requests are sent
+  again under the new version if the cap allows, else it is reported by version, outside the
+  tested families.
 - RapidOCR downloads its OCR models on first use; their sha256s go with every free-arm record, and
   the files are mirrored.
 - Cached responses go to the Hugging Face dataset
@@ -365,12 +444,12 @@ model-ID check, resubmission, the test window, the dry run) in `PREREG.md`, Oper
 A pre-registration counts only if its date can be checked, and a commit's date is whatever its
 author sets. So `PREREG.md` is tagged and archived twice: `prereg-1` before the pilot (end of
 stage B1), and `prereg-2` before any arm touches a test page (end of stage B2). What each fixes is
-in `PREREG.md`. The tags go in the package's public repository, which gets `PREREG.md` (and, at
-`prereg-1`, the frozen lists) at each tag; everything else stays in this private repository until
-it moves. Each tag:
+in `PREREG.md`. The tags go in the package's public repository, which gets `PREREG.md` and what
+`plans freeze` wrote at each tag (`config/prereg1.json`, then `config/prereg2.json`), and at
+`prereg-1` also this file and `corpus_manifest.json`; everything else stays in the private
+repository until it moves. Each tag:
 
-1. Commit `PREREG.md`, and the lists `plans freeze` wrote to `config/prereg1.json`, to the
-   package repository's `main` through a PR, and merge it.
+1. Commit those files to the package repository's `main` through a PR, and merge it.
 2. Publish a GitHub Release on that commit:
    `gh release create prereg-1 --target <full commit sha> --title "Frontier benchmark pre-registration 1" --notes "PREREG.md sha256 <digest>" --latest=false`.
    With immutable releases on, the tag cannot move to another commit, and GitHub records when the
@@ -379,12 +458,16 @@ it moves. Each tag:
 3. The same files go to Zenodo by hand, as a new version of one record at each tag: Zenodo mints a
    DOI and keeps a dated copy outside the author's GitHub account, and the record cites the
    release.
-4. Tag this repository's commit the same (`git tag prereg-1`, then push the tag). The harness
-   reads the tags in force from here, records them with every response, and opens the test pages
-   only once `prereg-2` exists.
+4. Tag this repository's commit the same, the commit holding the lists (`git tag prereg-1`, then
+   push the tag). The harness reads the tags in force from here, records them with every
+   response, refuses a tag on a commit without its lists, sends stage B2 only once `prereg-1`
+   exists, and stage B3 and the test pages only once `prereg-2` does.
 
-Every results file records both tags. A change after a tag is a logged deviation, with the results
-shown both ways.
+`plans freeze` refuses while the code differs from its commit, so the commit it names is the code
+that ran; `prereg-2` adds the sha256 of every code, prompt and config file and of every test
+page's ground truth, so the public files pin the private code. Every response records the tags,
+and every score and report also records the commit and which files have changed since
+`prereg-2`. A change after a tag is a logged deviation, with the results shown both ways.
 
 ## Data and licences
 
@@ -397,55 +480,66 @@ held-back seed set is not.
 
 ## Budget
 
-Rough; the dry run prices each stage before it runs.
-- The pilot: 30 dev pages × 4 models × R2, about $8.
-- The prompt ladder on dev: about 20 pages × 7 rungs × 4 ladder models on C2, then R-best on
-  C2-tiled, plus paraphrases, $20–25.
-- The main run: 177 test pages (53 G0, 73 G1, 51 G2) at roughly $0.17 per page for the seven
-  Anthropic, Google and OpenAI models together, with markdown-length answers. That is about $29 per
-  prompt × input cell, so R0, R1 and R-best on C1 and C2 come to about $175, or $88 at batch and
-  Flex prices. C1′ at R0, C2-tiled where chosen and the flagships' R1 paraphrases add about $45–60
-  at those prices. xAI's two models, their PDF route at R0 only, add about $35–50, nearly all
-  unbatched.
-- G5: about 50 pages at R0 and R-best, $15–25. The hosted OCR arms: about $10, inside Datalab's
-  free tier.
-- The Fable 5.1 subset, the QA probe, the latency sample (unbatched, R-best only) and C3: about
-  $25–45. The handwritten crops about $5; repeats and effort ablations $15–25.
-- All in for stages B2, B3 and B5: about $270–340, against the cap in `PREREG.md`; the trims to C1′,
-  C2-tiled and the paraphrases pay for G5. If R-best is a JSON rung (R4–R6), output tokens rise
-  several-fold. Stages B4 and B7 are priced when they come.
+Rough, from a token model of every request the plan sends, at batch and Flex prices; the dry run
+prices each stage from the usage actually seen before it runs. Every model runs at high effort, so
+thinking tokens, billed as output, swing the total most; so does R-best, since a JSON answer is
+several times longer than markdown.
+
+| Stages | No thinking, R-best markdown on C2 | 1.5k thinking tokens a request | 1.5k, JSON R-best on C2-tiled | 4k, R6 on C2-tiled |
+|---|---|---|---|---|
+| B1, the smoke tests | $5 | $7 | $7 | $10 |
+| B2, the pilot, the ladder and the checks | $25 | $40 | $79 | $106 |
+| B3, the test run | $132 | $273 | $777 | $1,078 |
+| B1–B3 | $161 | $320 | $863 | $1,193 |
+| B1–B3's cells never dropped | $130 | $248 | $725 | $984 |
+| B4, M+P on G0 and G2 | $7 | $14 | $14 | $26 |
+
+- **The test run** is about 10,200 requests: 177 test pages of G0–G2 (53 G0, 73 G1, 51 G2) and
+  G5's 143, with the flagships' R1 paraphrases on G2 alone. GPT-6 Astra is about two fifths of
+  the total.
+- **Two caps,** so the money is fixed when it can be known: stages B1–B2's at `prereg-1`, from a
+  dry run priced off the smoke tests (which overstates, pricing every choice not yet made at its
+  costliest), and stages B1–B3's at `prereg-2`, from a dry run of the test run once R-best and the
+  image condition are chosen, no lower than the cells never dropped. If it doesn't fit, the
+  flagships' C1 at R1 and R-best go first, then their C1′, the Fable 5.1 subset and the QA probe.
+- **A reserve of $50** above both caps is kept for G3 (about $5), G4 (about $35–60) and stage B4,
+  so the test run can never spend the app's own case.
+- The hosted OCR arms: about $10, inside Datalab's free tier. Stage B7 is priced when it comes.
 
 ## Order
 
 - **B0** Draft `PREREG.md`.
 - **B1** Pin the models and smoke-test each one. Build and check the ground truth (G5 included), the
   inputs, the free arms (on dev only), the scorer, the statistics, the harness with its dry run,
-  and the audit tool. Freeze the data, and tag `prereg-1`.
-- **B2** The pilot on dev (about $8): hand-audit, fix the scorer. The prompt ladder on dev, then
-  R-best on C2-tiled ($20–25): choose R-best and the image condition per provider, and check R-best
-  on the flagships. The G1 error-rate sample and the G2 span check. Set up the hosted OCR arms (an
-  account, the adapter, a smoke test). Tag `prereg-2`.
+  and the audit tool. Set stages B1–B2's cap from the smoke-priced dry run, freeze the data, and
+  tag `prereg-1`.
+- **B2** The pilot on dev: the author's audit triage, then scorer fixes. The prompt ladder on dev,
+  then R-best on C2-tiled: choose R-best and the image condition per provider, and each
+  flagship's rung. The notation check and the G2 span check. Set up the hosted OCR arms (an
+  account, the adapter, a smoke test). Set stages B1–B3's cap from the test run's dry run, and
+  tag `prereg-2`.
 - **B3** The test run, batched where the provider allows (GPT-6 at Flex), with the G2 slice and
   G5: every arm, the flagships' R1 paraphrases, the Fable 5.1 subset, the QA probe, the
-  interactive latency sample, the test-run audit, confidence intervals, the results table, a
-  leakage-against-cost scatter ($ per 1,000 pages on a log axis), and a gallery of each arm's
-  worst failures, such as a model quoting a deleted clause as in force.
-- **B4** The M+P context and text-only arms.
-- **B5** G3, the handwritten crops, and C3.
-- **B6** More of G2, and the M+P tool arm. G4's logbooks run by addendum as soon as their labels
-  exist.
-- **B7** The open-weights models, at any point after stage B3; for the app, they are the
-  self-hostable candidates.
+  interactive latency sample, the G1 error-rate sample's labels, the test-run audit, confidence
+  intervals, the results table, a leakage-against-cost scatter ($ per 1,000 pages on a log axis),
+  and a gallery of each arm's worst failures, such as a model quoting a deleted clause as in force.
+- **B4** The M+P context arm, on P-scan's reading of each scan.
+- **B5** G3, the handwritten crops, once the crop input exists, and G4's logbook cells once their
+  labels exist (targeted for November 2026), each by addendum.
+- **B6** More of G2, and the M+P tool arm, a small run first.
+- **B7** After the test run: the open-weights models, C3's degradation grid and the printed-and-
+  scanned pages, and P→M, each by addendum.
 
 ## Threats to validity, stated in the write-up
 
 - G1's ground truth is the package's own detectors, and G1 is its development corpus. Mitigated by
-  masking, the independent error-rate sample, scoring package-against-model contests on G0 and G2
-  only, and labelling P-scan's G1 results in-sample.
-- The package's author designs the benchmark. Mitigated by the pre-registration tags and archive,
-  the independent annotators, G0's fixed strata, and public responses and labels.
-- Synthetic pages and scans are cleaner than real ones; the printed-and-scanned G0 pages and G2 are
-  the checks.
+  masking, the independent error-rate sample, testing package-against-model contests on G2 only,
+  and labelling P-scan's G1 results in-sample.
+- The package's author designs the benchmark, and alone labels the pilot audit and the G2 span
+  check. Mitigated by the pre-registration tags and archive, the independent annotators on
+  everything after `prereg-2`, the published labels, G0's fixed strata, and public responses.
+- Synthetic pages and renders are cleaner than real scans; G2's printed bills and G5's scans are
+  the checks until the printed-and-scanned pages run.
 - Contamination: G0 and G2 are the controls, and a held-back G0 seed set covers future models.
   G5 is public, like G1; G4's labels exist nowhere public.
 - Provider downscaling: effective pixels are recorded, and C2-tiled is the countermeasure.
@@ -455,7 +549,9 @@ Rough; the dry run prices each stage before it runs.
   recorded; each model's test requests run within a week, between canaries.
 - Prompt sensitivity: a seven-rung ladder chosen on dev, plus the paraphrase spread.
 - Scorer bugs: golden tests, the hash in `prereg-2`, and the audits.
-- Annotation: two annotators from outside the package's development do the labelling, with a
-  quarter of the items double-labelled for κ; the author only adjudicates.
-- Small samples: exact sign-flip tests and bootstrap intervals over clusters, per-cluster
-  results, and "insufficient data" cells.
+- Annotation: two annotators from outside the package's development label the test audit and the
+  G1 sample, with a quarter of the items double-labelled for κ; the author only adjudicates what
+  they left undecided.
+- Small samples: exact sign-flip tests over 45 G2 bills of one page each, bootstrap intervals over
+  clusters, per-cluster results, no intervals where there are too few clusters to read one (G1,
+  G2-strict), and "insufficient data" cells.
