@@ -1,24 +1,30 @@
 # Chosen on dev at stage B2 and fixed in prereg-2 (PREREG.md, Prompts): per provider, R-best,
-# the runner-up rung, and the image condition (C2 or C2-tiled) at R-best. `python -m bench report
-# rbest` applies the rule to the ladder's scores: R-best first, then, once ladder-tiled has run
-# R-best on C2-tiled, the image condition. A runner-up of "none" means no second rung qualified.
+# the runner-up rung and the image condition (C2 or C2-tiled) at R-best, from `python -m bench
+# report rbest` (R-best first; once ladder-tiled has run R-best on C2-tiled, the image condition);
+# then `flagship`, the rung the provider's flagship runs as its R-best (R-best or the runner-up),
+# from `python -m bench report flagship-check`. A runner-up of "none" means no second rung
+# qualified, and the flagship then keeps R-best.
 
 [anthropic]
 rbest = "TBD (B2)"
 runner_up = "TBD (B2)"
 image = "TBD (B2)"
+flagship = "TBD (B2)"
 
 [google]
 rbest = "TBD (B2)"
 runner_up = "TBD (B2)"
 image = "TBD (B2)"
+flagship = "TBD (B2)"
 
 [openai]
 rbest = "TBD (B2)"
 runner_up = "TBD (B2)"
 image = "TBD (B2)"
+flagship = "TBD (B2)"
 
 [xai]
 rbest = "TBD (B2)"
 runner_up = "TBD (B2)"
 image = "TBD (B2)"
+flagship = "TBD (B2)"

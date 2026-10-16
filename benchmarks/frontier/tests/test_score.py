@@ -293,10 +293,33 @@ def test_two_output_tokens_split_from_one_word():
     assert counts["inserted"] == 0 and counts["wer_num"] == 0
 
 
+@pytest.mark.parametrize("text, want", [
+    ("The ~fifth~ clause", "marked"),  # GFM's single-tilde strikethrough
+    ("The ~fifth clause~", "marked"),  # spaces inside are fine
+    ("The ~ fifth ~ clause", "live"),  # not flanking: text
+    ("The \\~fifth~ clause", "live"),  # escaped
+    ("The ~fifth\nclause~", "live"),  # never across a line
+    ("The ~~fifth~ clause", "live"),  # part of a `~~`, unpaired
+    ("~The~ ~~fifth~~ clause", "marked"),  # beside a double pair, each read once
+])  # fmt: skip
+def test_single_tildes_mark_as_gfm_reads_them(text, want):
+    assert outcomes(STRUCK, text)[1] == ("fifth", want)
+
+
+def test_single_tildes_mark_only_what_they_wrap():
+    pg = page(("5%", [[0, 2]]), "3%")
+    assert outcomes(pg, "~5%~ 3%") == [("5%", "marked"), ("3%", "live")]
+    assert outcomes(pg, "~5%~3%") == [("5%", "marked"), ("3%", "live")]  # one token, split
+
+
 def test_a_tilde_code_fence_is_not_a_strike():
     assert outcomes(STRUCK, "~~~markdown\nThe fifth clause\n~~~") == [
         ("The", "live"), ("fifth", "live"), ("clause", "live"),
     ]  # fmt: skip
+    for fence in ("~~~~", "~~~~~", "````"):  # a longer fence, as CommonMark allows
+        assert outcomes(STRUCK, f"{fence}\nThe fifth clause\n{fence}") == [
+            ("The", "live"), ("fifth", "live"), ("clause", "live"),
+        ], fence  # fmt: skip
 
 
 def test_a_decomposed_accent_composes():

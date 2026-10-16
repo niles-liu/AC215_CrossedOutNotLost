@@ -1,11 +1,18 @@
 """The hand audit (PREREG.md, The audit): items to a self-contained HTML page per annotator, labels
 back in as CSV, Cohen's κ; also G1's error-rate sample and relabel, and G2's span check.
 
-    python -m bench audit build pilot|test    # runs/<stage>/audit/
+    python -m bench audit build pilot|test    # runs/<stage>/audit/ (the pilot's: the author's)
     python -m bench audit g1                  # G1's 400-word error-rate sample -> runs/g1-audit/
-    python -m bench audit g2                  # G2's 100-span check -> runs/g2-audit/
+    python -m bench audit g2                  # G2's 100-span check -> runs/g2-audit/ (the author's)
     python -m bench audit relabel             # after the test run -> runs/test/g1-relabel/
-    python -m bench audit ingest <dir> A.csv B.csv [--adjudicated FILE]
+    python -m bench audit notations <stage>...  # dev outputs at R0 and R1 around every leak
+    python -m bench audit ingest <dir> A.csv [B.csv] [--adjudicated FILE]
+
+The author labels what must be settled before prereg-2, each on one page with no practice items
+and no κ, the labels published: the pilot audit, a triage of dev outputs that hunts scorer bugs
+before the scorer is frozen, and G2's span check, which can change G2's labels. The annotators
+label the test audit, the G1 sample and the relabel; the G1 sample is labelled once prereg-2 has
+fixed its sha256, from the crop alone, before they see any result.
 
 Ingesting the relabel writes `data/gt/G1-corrections.jsonl` once every item is decided; then
 `g1 build` applies it and `harness score test` rescores every arm.
@@ -24,13 +31,16 @@ import html
 import io
 import json
 import random
-from collections import defaultdict
+from collections import Counter, defaultdict
+from datetime import UTC, datetime
 from pathlib import Path
 
 from PIL import Image, ImageDraw
 
 from bench import g1, harness, plans, render
-from bench.common import GT, RUNS, config, load_pages, read_jsonl, seed, write_jsonl
+from bench.common import (
+    GT, PREREG2, RUNS, config, load_pages, read_jsonl, seed, sha256_file, write_jsonl,
+)  # fmt: skip
 from bench.score import normalize, score_page
 from bench.stats import cohen_kappa, kappa_ci, largest_remainder, wilson
 
@@ -123,11 +133,13 @@ def disagreements(stage: str, arms: list[str] | None = None) -> dict[tuple[str, 
 
 
 def _primary_arms() -> list[str]:
-    """The package's arms and each flagship's R0 C1, R0 C2, R1 C2 and R-best cells."""
+    """The package's arms and each flagship's R0 C1, R0 C2, R1 C2 and R-best cells (its own
+    rung, by the flagship check)."""
     out = ["P-native", "P-scan"]
     for k, m in config("models").items():
         if m["role"] == "flagship":
-            best, image = plans.choice(m["provider"], "rbest"), plans.choice(m["provider"], "image")
+            best = plans.choice(m["provider"], "flagship")
+            image = plans.choice(m["provider"], "image")
             out += [f"{k}:R0:C1", f"{k}:R0:C2", f"{k}:R1:C2", f"{k}:{best}:{image}"]
     return out
 
@@ -271,27 +283,29 @@ def _practice() -> list[dict]:
 
 
 def write_pages(out: Path, title: str, items: list[dict], q1_only: bool = False,
-                shared: float = SHARED) -> None:  # fmt: skip
+                shared: float = SHARED, who: str = "AB") -> None:  # fmt: skip
     """Split the items between annotators A and B, a random 25% (seed 20261016) labelled by both,
     numbered in a second shuffle so the shared ones don't stand out; write each one's page
-    (practice items first) and the key, which holds the arm and must not reach them."""
+    (practice items first) and the key, which holds the arm and must not reach them. With `who`
+    "A", one page holds every item and no practice item: the author's, for the pilot triage and
+    G2's span check."""
     rng = random.Random(seed("double_label"))
     order = rng.sample(items, len(items))
-    n_shared = round(shared * len(items))
+    n_shared = round(shared * len(items)) if len(who) == 2 else 0
     for k, item in enumerate(order):
-        item["annotators"] = "AB" if k < n_shared else "AB"[k % 2]
+        item["annotators"] = who if k < n_shared or len(who) == 1 else who[k % 2]
     order = rng.sample(order, len(order))
     for k, item in enumerate(order):
         item["item_id"] = f"i{k + 1:03d}"
     pages = {p["page_id"]: p for p in load_pages("G0", "G1", "G2")}
-    practice = _practice()
+    practice = _practice() if len(who) == 2 else []
     render.require_current([pages[i["page_id"]] for i in practice + order])
     out.mkdir(parents=True, exist_ok=True)
-    for who in "AB":
-        mine = practice + [i for i in order if who in i["annotators"]]
+    for annotator in who:
+        mine = practice + [i for i in order if annotator in i["annotators"]]
         body = "".join(_item_html(i, pages, q1_only=q1_only) for i in mine)
-        page = PAGE.format(title=html.escape(title), who=who, gap=GAP, items=body)
-        (out / f"{who}.html").write_text(page, encoding="utf-8")
+        page = PAGE.format(title=html.escape(title), who=annotator, gap=GAP, items=body)
+        (out / f"{annotator}.html").write_text(page, encoding="utf-8")
     write_jsonl(out / "key.jsonl", practice + order)
     print(f"{len(items)} items ({n_shared} shared) and {len(practice)} practice items -> {out}")
 
@@ -300,15 +314,22 @@ def write_pages(out: Path, title: str, items: list[dict], q1_only: bool = False,
 
 
 def g1_items() -> list[dict]:
+    """G1's error-rate sample, once prereg-2 has fixed it (PREREG, The audit): labelled alongside
+    the test run, so its sha256 must be the one tagged first."""
+    path = GT / "G1-error-sample.jsonl"
+    frozen = json.loads(PREREG2.read_text(encoding="utf-8")) if PREREG2.exists() else {}
+    if frozen.get("g1_error_sample") != sha256_file(path):
+        raise ValueError(f"{path.name} differs from what {PREREG2.name} fixes, or prereg-2 has "
+                         "not fixed it yet: freeze it first")  # fmt: skip
     return [{"page_id": r["page_id"], "words": [r["word"]], "kind": f"g1-{r['kind']}"}
-            for r in read_jsonl(GT / "G1-error-sample.jsonl")]  # fmt: skip
+            for r in read_jsonl(path)]  # fmt: skip
 
 
 def relabel_items(stage: str = "test") -> list[dict]:
     """PREREG, G1's error rate: the G1-test words on which at least three of the four flagships'
     R-best arms disagree with the ground truth (a struck word output live, a live word output
     marked or absent), for both annotators."""
-    best = {f"{k}:{plans.choice(m['provider'], 'rbest')}:{plans.choice(m['provider'], 'image')}"
+    best = {f"{k}:{plans.choice(m['provider'], 'flagship')}:{plans.choice(m['provider'], 'image')}"
             for k, m in config("models").items() if m["role"] == "flagship"}  # fmt: skip
     pages = {p["page_id"]: p for p in load_pages("G1", split="test")}
     against: dict[tuple[str, int], set[str]] = defaultdict(set)  # word -> the arms disputing it
@@ -336,7 +357,7 @@ def g2_items(n: int = 100) -> list[dict]:
     where there is one. Every span at such a struck-live boundary is drawn, the rest at random
     (seed 20261021). Words that normalize to nothing (`‘‘;`) carry no label and are passed over."""
     boundary, inner = [], []
-    for p in load_pages("G2"):
+    for p in load_pages("G2", split="test"):
         words = p["words"]
         body = [i for i, w in enumerate(words) if not w["furniture"] and normalize(w["text"])[0]]
 
@@ -364,6 +385,48 @@ def g2_items(n: int = 100) -> list[dict]:
     q = ("Is every blue-boxed word struck through (in whole or in part), and no orange-boxed word "
          "struck?")  # fmt: skip
     return [{**s, "question": q, "options": ("yes", "no", "cannot tell")} for s in picks]
+
+
+def notations(stages: list[str], width: int = 4) -> str:
+    """PREREG, Scoring: before prereg-2, every struck sub-token scored live in the dev outputs at
+    R0 and R1 (each stage named: the ladder, the paraphrases, the repeats), with the output
+    around it in the audit's neutral rendering, to runs/<first stage>/notations.csv; and the
+    tokens that sit beside those words most often, the way a notation the scorer doesn't read
+    would show (`[struck: 5%]`, `5% (deleted)`). A notation that marks struck text, and wraps no
+    live text on dev, joins the scorer's marker list before its hash is frozen."""
+    pages = {p["page_id"]: p for p in load_pages("G0", "G1", "G2", split="dev")}
+    rows, beside = [], Counter()
+    for stage in stages:
+        for o in harness.outputs(stage):
+            if (
+                o["tokens"] is None
+                or o.get("rung") not in ("R0", "R1")
+                or o["page_id"] not in pages
+            ):
+                continue
+            res = score_page(pages[o["page_id"]], o["tokens"], details=True)
+            if res["failed"]:  # no usable output: scored worst case, no notation to read
+                continue
+            for r in res["details"]:
+                if not (r["struck"] and r["outcome"] == "live"):
+                    continue
+                near = [k for t in r["tokens"] for k in range(t - width, t + width + 1)
+                        if 0 <= k < len(o["tokens"]) and k not in r["tokens"]]  # fmt: skip
+                beside.update(o["tokens"][k].text for k in dict.fromkeys(near)
+                              if not any(c.isalnum() for c in o["tokens"][k].text)
+                              or o["tokens"][k].text[:1] in "[(<{~-")  # fmt: skip
+                rows.append({"stage": stage, "arm": o["arm"], "page_id": o["page_id"],
+                             "word": r["word"], "output": _render(o["tokens"], r["tokens"],
+                                                                  width=width)})  # fmt: skip
+    if not rows:
+        return "no struck word scored live at R0 or R1 in " + ", ".join(stages)
+    path = RUNS / stages[0] / "notations.csv"
+    with path.open("w", newline="", encoding="utf-8-sig") as f:
+        w = csv.DictWriter(f, fieldnames=list(rows[0]))
+        w.writeheader()
+        w.writerows(rows)
+    common = ", ".join(f"{t!r} {n}" for t, n in beside.most_common(25))
+    return f"{len(rows)} struck words left live -> {path}\nbeside them most often: {common}"
 
 
 # ----------------------------------------------------------------------------------- labels
@@ -395,8 +458,9 @@ def ingest(folder: Path, files: list[Path], adjudicated: Path | None = None) -> 
     question 2 (ground-truth errors) or 3 (scorer bugs) for the other annotator to check; G2's
     spans answered "no"; G1's error rates with Wilson intervals ("cannot tell" left out, and
     counted); and, once every relabel item is decided, G1's corrections. An item is decided by
-    the author's adjudication (a CSV of item_id, q1, chars), else by every annotator it went to
-    giving the same answer."""
+    every annotator it went to giving the same answer; the author's adjudication (a CSV of
+    item_id, q1, chars) decides the rest alone, and a row naming an item already decided is
+    refused (PREREG, The audit)."""
     key = {k["item_id"]: k for k in read_jsonl(folder / "key.jsonl")}
     labels = _read(files)
     final = {}
@@ -409,16 +473,26 @@ def ingest(folder: Path, files: list[Path], adjudicated: Path | None = None) -> 
     real = [i for i in key if not i.startswith("practice")]
     given = {i: [labels.get(i, {}).get(w) for w in key[i].get("annotators", "AB")] for i in real}
     q1 = [i for i in real if key[i]["kind"] != "hallucination"]
+    if unknown := sorted(set(final) - set(q1)):
+        raise ValueError(f"the adjudication names items with no question 1 to decide: {unknown}")
     shared = [i for i in q1 if len(given[i]) == 2 and all(r and r["q1"] for r in given[i])]
     a, b = [labels[i]["A"]["q1"] for i in shared], [labels[i]["B"]["q1"] for i in shared]
 
-    def decided(i: str) -> tuple[str, str] | None:
-        if final.get(i, {}).get("q1"):
-            return _answer(final[i], key[i]["kind"] == "g1-relabel")
+    def agreed(i: str) -> tuple[str, str] | None:
         if not all(r and r["q1"] for r in given[i]):
             return None
         answers = {_answer(r, key[i]["kind"] == "g1-relabel") for r in given[i]}
         return answers.pop() if len(answers) == 1 else None
+
+    if overruled := sorted(i for i in final if i in key and i in q1 and agreed(i) is not None):
+        raise ValueError(
+            f"the adjudication names items the annotators already decided: {overruled}"
+        )
+
+    def decided(i: str) -> tuple[str, str] | None:
+        if final.get(i, {}).get("q1"):
+            return _answer(final[i], key[i]["kind"] == "g1-relabel")
+        return agreed(i)
 
     def no(q: str) -> list[str]:
         return sorted(i for i in real if any(r and r[q] == "no" for r in given[i]))
@@ -439,6 +513,7 @@ def ingest(folder: Path, files: list[Path], adjudicated: Path | None = None) -> 
         "scorer_no": no("q3"),
         "g2_span_no": sorted(i for i in no("q1") if key[i]["kind"] == "g2-span"),
         "unresolved": sorted(i for i, v in labelled.items() if v is None),
+        "ingested": datetime.now(UTC).isoformat(),  # when these labels came in (PREREG, The audit)
     }  # fmt: skip
     for kind, wrong in (("g1-struck", "not struck"), ("g1-live", "struck")):
         known = [v[0] for i, v in labelled.items() if key[i]["kind"] == kind and v]
@@ -468,16 +543,24 @@ def register(sub) -> None:
     cmd = p.add_subparsers(required=True, metavar="action")
     b = cmd.add_parser("build", help="sample a stage's disagreements into annotator pages")
     b.add_argument("stage", choices=["pilot", "test"])
-    b.set_defaults(
-        func=lambda a: write_pages(RUNS / a.stage / "audit", f"Audit: {a.stage}", sample(a.stage))
+    b.set_defaults(func=lambda a: write_pages(
+        RUNS / a.stage / "audit", f"Audit: {a.stage}", sample(a.stage),
+        who="A" if a.stage == "pilot" else "AB",  # the pilot: the author's triage
+    ))  # fmt: skip
+    n = cmd.add_parser(
+        "notations", help="dev outputs at R0 and R1 around every struck word left live"
     )
+    n.add_argument("stage", nargs="+")
+    n.set_defaults(func=lambda a: print(notations(a.stage)))
     cmd.add_parser("g1").set_defaults(
         func=lambda a: write_pages(
             RUNS / "g1-audit", "G1 error-rate sample", g1_items(), q1_only=True
         )
     )
-    cmd.add_parser("g2").set_defaults(
-        func=lambda a: write_pages(RUNS / "g2-audit", "G2 span check", g2_items(), q1_only=True)
+    cmd.add_parser("g2").set_defaults(  # the author's, before prereg-2 freezes G2's labels
+        func=lambda a: write_pages(
+            RUNS / "g2-audit", "G2 span check", g2_items(), q1_only=True, who="A"
+        )  # fmt: skip
     )
     r = cmd.add_parser("relabel", help="after the test run: words three flagships dispute")
     r.set_defaults(

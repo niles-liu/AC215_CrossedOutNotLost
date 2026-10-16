@@ -31,14 +31,18 @@ import pymupdf
 from PIL import Image
 
 from bench.common import (
+    GT,
     INPUTS,
     PREREG1,
+    PREREG2,
     ROOT,
     SETS,
     load_pages,
     read_jsonl,
     sha256_bytes,
     sha256_file,
+    tag_holds,
+    tags_in_force,
     write_jsonl,
 )
 
@@ -163,13 +167,29 @@ def path(page_id: str, name: str) -> Path:
 
 def check_frozen(pages: list[dict]) -> None:
     """Once `plans freeze` has written what prereg-1 tags, refuse a test page it doesn't list, or
-    whose sources (the PDF, and G2's XML or G5's transcription) are not the ones it froze
-    (PREREG.md, What each tag fixes)."""
+    whose sources (the PDF, and G2's XML or G5's transcription) are not the ones it froze; once
+    `plans freeze --stage 2` has written what prereg-2 tags, refuse a test page whose ground truth
+    differs from the one it froze, G1's relabelled pages apart (PREREG.md, What each tag fixes).
+    A tag without its lists is refused too, never passed over, and so is a tag on a commit that
+    doesn't hold them: they are committed first, then tagged."""
+    tags = tags_in_force()
     if not PREREG1.exists():
+        if tags:
+            raise FileNotFoundError(f"{PREREG1.name} is missing, though prereg-1 is tagged")
         return
     frozen = json.loads(PREREG1.read_text(encoding="utf-8"))
+    if not PREREG2.exists() and "prereg-2" in tags:
+        raise FileNotFoundError(f"{PREREG2.name} is missing, though prereg-2 is tagged")
+    for tag, lists in (("prereg-1", PREREG1), ("prereg-2", PREREG2)):
+        if tag in tags and not tag_holds(tag, f"config/{lists.name}"):
+            raise FileNotFoundError(f"the {tag} tag's commit doesn't hold config/{lists.name}: "
+                                    "commit it, then tag that commit")  # fmt: skip
+    truth = json.loads(PREREG2.read_text(encoding="utf-8"))["ground_truth"] if (
+        PREREG2.exists()
+    ) else None  # fmt: skip
+    relabelled = {c["page_id"] for c in read_jsonl(GT / "G1-corrections.jsonl")}
 
-    def ok(p: dict) -> bool:
+    def sources(p: dict) -> bool:
         if p["set"] == "G2":
             return p["page_id"] in frozen["g2_pages"] and (
                 frozen["g2_bills"].get(p["doc"]) == [p["pdf_sha256"], p["xml_sha256"]]
@@ -178,17 +198,26 @@ def check_frozen(pages: list[dict]) -> None:
             return frozen.get("g5_pages", {}).get(p["page_id"]) == [
                 p["pdf_sha256"], p["transcription_sha256"],
             ]  # fmt: skip
-        if p["split"] != "test":
-            return True
         if p["set"] == "G1":
             return p["page_id"] in frozen["g1_test_pages"] and (
                 frozen["g1_documents"].get(p["doc"]) == p["pdf_sha256"]
             )
         return frozen["g0_test"].get(p["pdf"]) == p["pdf_sha256"]
 
-    if bad := [p["page_id"] for p in pages if not ok(p)]:
+    def labels(p: dict) -> bool:
+        if truth is None or p["page_id"] in relabelled:
+            return True
+        return truth.get(p["page_id"]) == sha256_bytes(
+            json.dumps(p, sort_keys=True, ensure_ascii=False).encode()
+        )
+
+    tests = [p for p in pages if p["split"] == "test"]
+    if bad := [p["page_id"] for p in tests if not sources(p)]:
         raise ValueError(f"{len(bad)} test pages differ from {PREREG1.name} (first {bad[0]}): "
                          "run `plans freeze` again before prereg-1, or log a deviation after it")  # fmt: skip
+    if bad := [p["page_id"] for p in tests if not labels(p)]:
+        raise ValueError(f"{len(bad)} test pages' ground truth differs from {PREREG2.name} "
+                         f"(first {bad[0]}): log a deviation, with the results both ways")  # fmt: skip
 
 
 def require_current(pages: list[dict]) -> None:

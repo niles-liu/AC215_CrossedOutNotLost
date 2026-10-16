@@ -22,8 +22,8 @@ from bench.providers.azure import responses_outcome
 
 ERRORS = (openai.APIError, httpx2.HTTPError)
 BASE_URL = "https://api.x.ai/v1"
-# A 32,000-token answer after long reasoning can outlast the SDK's 10-minute default.
-TIMEOUT_S = 1800
+# A 64,000-token answer after long reasoning can outlast the SDK's 10-minute default.
+TIMEOUT_S = 3600
 ADD_LIMIT_BYTES = 20_000_000  # per add-requests call; xAI caps a payload at 25 MB
 
 

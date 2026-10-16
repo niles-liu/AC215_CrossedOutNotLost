@@ -1,6 +1,7 @@
 """G1's furniture rule and page kinds, and G2's alignment: struck spans, a word hyphenated across
 a page break, and a struck run the substitute repeats."""
 
+import datetime
 import json
 
 import pymupdf
@@ -60,7 +61,7 @@ def test_a_strike_short_of_a_words_edge_punctuation_is_not_partial():
     assert g1._partial(page("semi-monthly", [0, 5])) and g1._partial(page("Board", [0, 3]))
 
 
-def test_g2_takes_partly_struck_pages_before_wholly_struck_ones():
+def test_g2_takes_one_partly_struck_page_per_bill_and_a_strike_free_one_on_request():
     def page(n, struck, live, coverage=1.0):
         words = [word("gone", 0.1, 0.5, [0, 0], struck=[[0, 4]]) for _ in range(struck)]
         words += [word("kept", 0.1, 0.6, [1, 0]) for _ in range(live)]
@@ -68,9 +69,37 @@ def test_g2_takes_partly_struck_pages_before_wholly_struck_ones():
 
     pages = [page(0, 0, 9), page(1, 10, 0), page(2, 10, 0), page(3, 5, 5), page(4, 0, 9),
              page(5, 10, 0), page(6, 9, 1), page(7, 5, 5, coverage=0.9)]  # fmt: skip
-    # 3 and 6 hold at least 10% live words; 1 is the first wholly struck; 7 is under 98% coverage
-    assert [p["page"] for p in g2.pick(pages)] == [0, 1, 3, 6]
-    assert g2.pick([page(0, 0, 9)]) == []  # no struck page, no pages
+    # 3 is the first holding at least 10% live words; 7 is under 98% coverage
+    assert [p["page"] for p in g2.pick(pages)] == [3]
+    assert [p["page"] for p in g2.pick(pages, free=True)] == [0, 3]  # a strict or dev bill
+    wholly = [page(0, 0, 9), page(1, 10, 0), page(2, 10, 0)]  # none 10% live: the first struck
+    assert [p["page"] for p in g2.pick(wholly, free=True)] == [0, 1]
+    assert g2.pick([page(0, 0, 9)], free=True) == []  # no struck page, no pages
+
+
+def test_g2_test_takes_45_bills_the_inline_bill_last_then_three_for_dev(monkeypatch):
+    # b00–b30 introduced after the cutoff (strict, newest first), then b59 down to b31
+    bills = [{"package": f"b{i:02d}", "bill": f"b{i:02d}", "issued": "2026-08-01",
+              "introduced": f"2026-07-{i + 1:02d}" if i < 31 else None, "struck_phrases": 0}
+             for i in range(60)]  # fmt: skip
+    bills[32]["struck_phrases"] = 9  # the most inline strikes, second to last in the order
+    monkeypatch.setattr(g2, "read_jsonl", lambda path: bills)
+    monkeypatch.setattr(g2, "cutoff", lambda: datetime.date(2026, 6, 30))
+    tried = []
+
+    def one(r, split):
+        tried.append((r["package"], split))
+        usable = r["package"] != "b28"  # one bill gives no usable page: skipped, not counted
+        return ([{"cluster": r["bill"], "split": split}] if usable else []), []
+
+    monkeypatch.setattr(g2, "_bill", one)
+    pages, _ = g2.build()
+    test = [p["cluster"] for p in pages if p["split"] == "test"]
+    dev = [p["cluster"] for p in pages if p["split"] == "dev"]
+    # 30 usable strict bills and b59–b46 make 44; the inline bill takes the 45th place
+    assert len(test) == g2.N_BILLS and test[-1] == "b32" and "b28" not in test
+    assert dev == ["b45", "b44", "b43"]  # the bills after G2-test's, in order
+    assert [b for b, s in tried if s == "dev"] == dev
 
 
 def test_a_wholly_struck_word_is_struck_to_its_edges():

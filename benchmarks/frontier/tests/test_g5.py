@@ -38,13 +38,18 @@ def test_unreadable_and_illegible_words_are_masked_as_unread():
     assert glued == [(UNREAD, [[0, 1]], True), (UNREAD, [[0, 1]], True), (UNREAD, [], True)]
 
 
-def test_the_draw_takes_struck_pages_until_both_floors_then_the_strike_free_ones():
+def test_g5_holds_every_struck_page_and_its_core_takes_them_until_both_floors():
     free = [f"f{i}" for i in range(20)]
     for per_page, want in ((10, 40), (4, 50), (2, 60)):  # 60 pages hold only 120: all of them
         struck = {f"s{i:02d}": per_page for i in range(60)}
-        drawn = g5.draw(struck, free)
-        assert sum(p.startswith("s") for p in drawn) == want
-        assert sum(p.startswith("f") for p in drawn) == g5.N_FREE and drawn == sorted(drawn)
+        drawn, core = g5.draw(struck, free)
+        assert sum(p.startswith("s") for p in drawn) == 60 and drawn == sorted(drawn)
+        assert sum(p.startswith("s") for p in core) == want
+        clean = [p for p in drawn if p.startswith("f")]
+        assert len(clean) == g5.N_FREE and set(clean) <= core  # the strike-free pages are core
+    _, a = g5.draw(dict.fromkeys(map(str, range(60)), 4), free)
+    _, b = g5.draw(dict.fromkeys(map(str, range(60)), 4), free)
+    assert a == b  # seeded
 
 
 def test_a_strike_split_by_a_line_break_and_the_line_index():

@@ -6,7 +6,8 @@
 # every request here is. Cached input is billed at the full input price, an overestimate where a
 # provider caches on its own. `per_search` is xAI's charge per `attachment_search` call, the tool
 # its PDF route reads the file with. `until` is a promotional price's last day: past it, submits
-# and dry runs stop until the price is updated.
+# and dry runs stop until the price is updated. `list_input` and `list_output` are the price after
+# it, at which the tables also report each arm's cost (PREREG.md, Operations: Cost).
 
 [opus-5-5]
 input = 4.0
@@ -43,6 +44,8 @@ input = 2.0
 output = 10.0
 batch = 0.5
 until = "2026-11-30"
+list_input = 4.0
+list_output = 20.0
 date = "2026-10-15"
 source = "cloud.google.com/vertex-ai/generative-ai/pricing: Gemini 4 Argon, Global; Standard and Batch / Flex tables"
 
@@ -53,8 +56,10 @@ input = 0.75
 output = 3.75
 batch = 0.5
 until = "2026-12-31"
+list_input = 1.50
+list_output = 7.50
 date = "2026-10-15"
-source = "cloud.google.com/vertex-ai/generative-ai/pricing: Gemini 3.8 Flash, Global; Flex/Batch table"
+source = "cloud.google.com/vertex-ai/generative-ai/pricing: Gemini 3.8 Flash, Global; Standard and Batch / Flex tables"
 
 [gpt-6-astra]
 input = 10.0

@@ -1,11 +1,12 @@
 """Running a stage (PREREG.md, Operations): requests, the response cache, batches, the model-ID
 check, resubmission, the dry run and scoring.
 
-    python -m bench harness dry-run <stage>... [--smoke]
-    python -m bench harness submit <stage> [--model M ...] [--workers N]
+    python -m bench harness dry-run <stage or group>... [--smoke]   # groups: b2, b3
+    python -m bench harness submit <stage> [--model M ...] [--workers N] [--standard-tier]
+                                           [--resend-versions]
     python -m bench harness collect <stage>
     python -m bench harness status <stage>
-    python -m bench harness score <stage>
+    python -m bench harness score <stage> [--partial] [--split-versions]
 
 A stage's requests are rebuilt from `plans.py` every time, each keyed by a hash of everything
 sent; `submit` lists them in `runs/<stage>/requests.jsonl`. Every attempt is appended to
@@ -15,10 +16,18 @@ already has a final answer: `ok`, a refusal, an output-limit stop, an answer tha
 
 Two things are not attempts and leave a request pending: a `transient` error (rate limit,
 authentication, quota or spend limit), and a request in a batch not yet collected. Five request
-errors in a row stop sending to a model. A response reporting a model other than the pinned one
+or account errors in a row (an account error being one waiting won't fix: a key, a quota, a
+spend limit) stop sending to a model; a capacity limit (a 429 asking the client to wait, as Flex
+gives when busy) waits longer instead, and never counts toward that stop. `submit` refuses stage
+B2 before the prereg-1 tag and stage B3 before prereg-2 (TAG_NEEDED), and a stage whose price,
+with what is spent and what is in flight, passes the cap in force (`plans.cap`), the smoke tests
+apart. A response reporting a model other than the pinned one
 is recorded as `model_mismatch`, and the stage then refuses to submit, collect or score until
-`expect` is re-pinned to the model that served (its answers then count, unsent again). `submit`
-and `collect` hold a lock on the stage. The latency sample turns the SDKs' own retries off, so
+`expect` is re-pinned to the model that served (its answers then count, unsent again). A stage
+holding answers from two versions of a model is then refused at scoring: `submit
+--resend-versions` sends its test requests the earlier version answered again, within the cap,
+or `score --split-versions` reports each version apart (PREREG, Operations). `submit` and
+`collect` hold a lock on the stage. The latency sample turns the SDKs' own retries off, so
 each timed call is one attempt.
 
 The repeats and the effort ablation share answers (`plans.SHARED`): a request one of them holds
@@ -35,17 +44,19 @@ import statistics
 import threading
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import asdict
-from datetime import date
+from dataclasses import asdict, replace
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from bench import arms, plans, prompts, providers, render
 from bench.common import (
-    GT, ROOT, RUNS, SETS, append_jsonl, config, harness_commit, load_pages, lock, read_jsonl,
-    sha256_bytes, tags_in_force, write_jsonl,
+    GT, ROOT, RUNS, SETS, append_jsonl, config, harness_commit, load_pages, lock, provenance,
+    read_jsonl, sha256_bytes, tags_in_force, write_jsonl,
 )  # fmt: skip
 from bench.providers import OUTPUT_LIMIT, Reply, Request, now
-from bench.score import ParseError, normalize, parse, score_page, tokens_from_words, uncertain
+from bench.score import (
+    CASCADE_GRID, ParseError, normalize, parse, score_page, tokens_from_words, uncertain_bands,
+)  # fmt: skip
 
 MAX_ATTEMPTS = 4
 FINAL = {"ok", "refusal", "length", "parse_error"}
@@ -54,9 +65,24 @@ TRANSIENT = re.compile(
     r"|quota|billing|credit balance|spend(?:ing)? limit|usage limit",
     re.I,
 )
-TRIP = 5  # request errors in a row that stop sending to a model
+# a transient error waiting won't fix, which counts toward TRIP as a request error does; never a
+# bare "quota", which Azure's ordinary rate limit names (a link to its quota-increase form)
+ACCOUNT = re.compile(
+    r"Authentication|PermissionDenied|InsufficientQuota|insufficient_quota"
+    r"|exceeded your current quota|\b(?:401|402|403)\b|billing|credit balance"
+    r"|spend(?:ing)? limit|usage limit",
+    re.I,
+)
+TRIP = 5  # request errors (or account errors) in a row that stop sending to a model
 MAX_TRANSIENT = 3  # transient retries per request per run
 BACKOFF_S = 1.0  # the wait before resubmission n is BACKOFF_S * 2**n, at most a minute
+CAPACITY_BACKOFF = 15  # after a capacity limit, 15 times as long, at most CAPACITY_WAIT_S
+CAPACITY_WAIT_S = 300
+FLEX_GRACE = timedelta(days=5)  # into a model's window, a test request may leave Flex
+TEST_STAGES = ("test", "fable", "qa", "latency")  # a model's test requests, between its canaries
+# the tag each group of stages waits for: the pilot comes after prereg-1, and stage B3's canaries,
+# which open each model's window, after prereg-2 (the smoke tests come before either)
+TAG_NEEDED = {"b2": "prereg-1", "b3": "prereg-2", "later": "prereg-2"}
 BATCH_BYTES, BATCH_REQUESTS = 100_000_000, 10_000  # per batch: under every provider's limit
 
 
@@ -94,15 +120,19 @@ def settings(model: dict, cell: plans.Cell) -> dict:
     keys = ("image_detail", "media_resolution")
     return {
         "effort": cell.effort,
-        "max_tokens": OUTPUT_LIMIT,
+        "max_tokens": min(OUTPUT_LIMIT, model.get("max_output", OUTPUT_LIMIT)),
         **{k: model[k] for k in keys if k in model},
     }
 
 
-def build(stage: str, write: bool = False) -> tuple[list[Request], dict[str, dict]]:
-    """The stage's requests and, per custom ID, what the response records carry about it."""
+def build(
+    stage: str, write: bool = False, guard: bool = True
+) -> tuple[list[Request], dict[str, dict]]:
+    """The stage's requests and, per custom ID, what the response records carry about it. `guard`
+    False builds test pages' requests before prereg-2, for the dry run alone: from local files,
+    nothing sent."""
     models = config("models")
-    reqs, meta, items = [], {}, plans.items(stage)
+    reqs, meta, items = [], {}, plans.items(stage, guard=guard)
     wanted = {i.page_id for i in items}
     render.require_current([p for p in load_pages(*SETS) if p["page_id"] in wanted])
     for item in items:
@@ -122,7 +152,8 @@ def build(stage: str, write: bool = False) -> tuple[list[Request], dict[str, dic
         # the latency sample times one call each: no SDK retry, and no back-off, inside it
         retries = 0 if stage == "latency" else 2
         reqs.append(Request(cid, cell.model, model, system, parts, effort=cell.effort,
-                            service_tier=sets.get("service_tier"), retries=retries))  # fmt: skip
+                            max_tokens=sets["max_tokens"], service_tier=sets.get("service_tier"),
+                            retries=retries))  # fmt: skip
         meta[cid] = {
             "custom_id": cid, "arm": cell.arm, "page_id": item.page_id, "qa_id": item.qa_id,
             **asdict(cell), "mode": how, "settings": sets,
@@ -159,16 +190,30 @@ def _lock(stage: str) -> Path:
     return RUNS / ".shared.lock" if stage in plans.SHARED else RUNS / stage / ".lock"
 
 
+def current(atts: list[dict] | None) -> list[dict]:
+    """A request's attempts since the last final answer that more attempts followed: a request
+    sent again under a new version (`submit --resend-versions`) starts afresh, pending until its
+    new answer is final, so an answer's attempts and cost are its own."""
+    rows = list(atts or ())
+    start = 0
+    for i in range(1, len(rows)):
+        if is_final(rows[start:i]):
+            start = i
+    return rows[start:]
+
+
 def answers(stage: str) -> dict[str, list[dict]]:
-    """attempts(stage), shared: a request without a final answer here takes a sharing stage's
-    final one (an identical request is answered once); failing that, its attempts in every
-    sharing stage are its history, so the attempt limit counts them all. In the sharing stages an
-    answer counts only while its model is the one pinned, a stage's own included, so after a
-    re-pin both send again rather than set one model's answers against another's."""
+    """attempts(stage), each request's `current` ones, shared: a request without a final answer
+    here takes a sharing stage's final one (an identical request is answered once); failing that,
+    its attempts in every sharing stage are its history, so the attempt limit counts them all. In
+    the sharing stages an answer counts only while its model is the one pinned, a stage's own
+    included, so after a re-pin both send again rather than set one model's answers against
+    another's."""
     if stage not in plans.SHARED:
-        return attempts(stage)
+        return {cid: current(rows) for cid, rows in attempts(stage).items()}
     models = config("models")
-    out, *others = (_pinned(attempts(s), models) for s in _sharing(stage))
+    out, *others = ({cid: current(rows) for cid, rows in _pinned(attempts(s), models).items()}
+                    for s in _sharing(stage))  # fmt: skip
     for cid in set().union(*others):
         if is_final(out.get(cid)):
             continue
@@ -224,8 +269,24 @@ def in_flight(stage: str) -> dict[str, str]:
             for cid in b["custom_ids"]}  # fmt: skip
 
 
-def pending(stage: str, reqs: list[Request]) -> list[Request]:
+def _stale(atts: list[dict] | None, models: dict) -> bool:
+    """A final answer from a version no longer pinned: what `submit --resend-versions` sends again,
+    its attempts counted afresh. Anything else keeps its attempts, the old pin's included."""
+    return is_final(atts) and not _now_pinned(counted(atts)[-1], models)
+
+
+def _resent(atts: dict[str, list[dict]]) -> dict[str, list[dict]]:
+    """`answers` as `submit --resend-versions` reads them: a stale answer as no attempt yet."""
+    models = config("models")
+    return {cid: [] if _stale(rows, models) else rows for cid, rows in atts.items()}
+
+
+def pending(stage: str, reqs: list[Request], resend: bool = False) -> list[Request]:
+    """The requests without a final answer, or in a batch not yet collected; with `resend`, an
+    answer from a version no longer pinned is not final either (`submit`)."""
     flying, atts = in_flight(stage), answers(stage)  # in that order: collect records, then closes
+    if resend:
+        atts = _resent(atts)
     return [r for r in reqs if not is_final(atts.get(r.custom_id)) and r.custom_id not in flying]
 
 
@@ -319,7 +380,9 @@ def record(stage: str, model: dict, reply: Reply, meta: dict, attempt: int, batc
 def _send(stage: str, provider, req: Request, meta: dict, done: int, stop, trip: dict) -> None:
     """One request, resubmitted after a request error until it has had four attempts, and after a
     transient error up to MAX_TRANSIENT times this run (then it waits for the next run). The wait
-    doubles with every retry and ends early when the run stops."""
+    doubles with every retry, a capacity limit's from a longer start, and ends early when the run
+    stops. Request errors and account errors count toward TRIP; a capacity limit neither counts
+    nor clears the count."""
     n, waits = done, 0
     while not stop.is_set():
         row = record(stage, req.model_config, provider.send(req), meta, n + 1)
@@ -329,14 +392,17 @@ def _send(stage: str, provider, req: Request, meta: dict, done: int, stop, trip:
             raise ModelMismatch(
                 f"{meta['arm']}: reported {row['reported_model']!r}, expected {row['expected_model']!r}"
             )
+        capacity = status == "transient" and not ACCOUNT.search(str(row["extra"].get("error", "")))
         with _LOCK:
-            trip["n"] = trip["n"] + 1 if status in ("request_error", "transient") else 0
+            if status in ("request_error", "transient") and not capacity:
+                trip["n"] += 1
+            elif not capacity:
+                trip["n"] = 0
             tripped = trip["n"] >= TRIP
         if tripped:
             stop.set()
-            raise ProviderDown(
-                f"{req.model}: {TRIP} request errors in a row; last: {row['extra'].get('error')}"
-            )
+            raise ProviderDown(f"{req.model}: {TRIP} request or account errors in a row; last: "
+                               f"{row['extra'].get('error')}")  # fmt: skip
         n += status != "transient"
         waits += 1
         if (
@@ -345,7 +411,8 @@ def _send(stage: str, provider, req: Request, meta: dict, done: int, stop, trip:
             or waits > MAX_TRANSIENT
         ):
             return
-        stop.wait(min(BACKOFF_S * 2**waits, 60))
+        wait = BACKOFF_S * 2**waits
+        stop.wait(min(wait * CAPACITY_BACKOFF, CAPACITY_WAIT_S) if capacity else min(wait, 60))
 
 
 def _size(req: Request) -> int:
@@ -368,10 +435,21 @@ def _chunks(reqs: list[Request]) -> list[list[Request]]:
     return out + [cur] * bool(cur)
 
 
-def submit(stage: str, models: list[str] | None = None, workers: int = 8) -> int:
+def submit(stage: str, models: list[str] | None = None, workers: int = 8,
+           standard_tier: bool = False, resend_versions: bool = False) -> int:  # fmt: skip
     """Send the stage's pending requests: batches per model where the stage batches it, else
     `workers` at a time (one at a time for the latency sample, which times each call). A stage
-    sharing answers sends the others' pending requests with its own, page by page."""
+    sharing answers sends the others' pending requests with its own, page by page. Refused past
+    the cap in force. With `standard_tier`, a test request bound for Flex goes at the standard tier
+    instead, once its model is 5 days into its window (PREREG, Operations): the request is the
+    same, so its answer is cached as Flex's would be, and billed as served. With
+    `resend_versions`, a test request answered by a version of its model no longer pinned is sent
+    again, its attempts counted afresh (PREREG, Operations: Model IDs); never a canary's, whose
+    start runs the end run is compared with."""
+    if (need := TAG_NEEDED.get(plans.group(stage))) and need not in tags_in_force():
+        raise PermissionError(f"{stage} waits for the {need} tag (PREREG.md, What each tag fixes)")
+    if resend_versions and stage not in TEST_STAGES:
+        raise ValueError(f"only test requests are sent again under a new version, not {stage}'s")
     workers = 1 if stage == "latency" else workers
     with lock(_lock(stage)):
         _refuse_mismatches(stage)
@@ -384,8 +462,15 @@ def submit(stage: str, models: list[str] | None = None, workers: int = 8) -> int
             reqs.sort(key=lambda r: meta[r.custom_id]["page_id"])  # stable: cells keep their order
         if unknown := sorted(set(models or ()) - {r.model for r in reqs}):
             raise ValueError(f"{stage} sends nothing to {', '.join(unknown)}")
-        todo = [r for r in pending(stage, reqs) if models is None or r.model in models]
+        todo = [r for r in pending(stage, reqs, resend_versions)
+                if models is None or r.model in models]  # fmt: skip
         _refuse_expired({r.model for r in todo})
+        if standard_tier:
+            _refuse_early_standard(stage, {r.model for r in todo if r.service_tier == "flex"})
+            meta = {c: m | {"sent_tier": "standard"} if m["mode"] == "flex" else m
+                    for c, m in meta.items()}  # fmt: skip
+            todo = [replace(r, service_tier=None) if r.service_tier == "flex" else r for r in todo]
+        _check_cap(stage, [meta[r.custom_id] for r in todo])
         if not stage.startswith("smoke"):
             unpinned = sorted({r.model for r in todo if r.model_config["expect"].startswith("TBD")})
             if unpinned:
@@ -393,6 +478,8 @@ def submit(stage: str, models: list[str] | None = None, workers: int = 8) -> int
                     f"no pinned model ID to check for {', '.join(unpinned)} (models.toml)"
                 )
         atts = answers(stage)  # a request's attempts in every sharing stage count
+        if resend_versions:  # a stale answer's re-send counts its attempts afresh
+            atts = _resent(atts)
         _run_meta()  # once, before any worker thread records
         down = []
         for model in dict.fromkeys(r.model for r in todo):
@@ -433,6 +520,24 @@ def submit(stage: str, models: list[str] | None = None, workers: int = 8) -> int
         if down:
             raise ProviderDown("; ".join(down))
     return len(todo)
+
+
+def _refuse_early_standard(stage: str, models: set[str]) -> None:
+    """The standard-tier fallback (PREREG, Operations): only for a test request, and only once its
+    model is FLEX_GRACE into its window, counted from its first start canary."""
+    if not models:
+        return
+    if stage not in TEST_STAGES:
+        raise ValueError(f"only a test request may leave Flex, not {stage}'s")
+    first: dict[str, datetime] = {}
+    for n in (1, 2, 3):
+        for r in read_jsonl(RUNS / f"canary-{n}" / "responses.jsonl"):
+            if r["model"] in models and (when := r.get("started") or r.get("recorded")):
+                t = datetime.fromisoformat(when)
+                first[r["model"]] = min(first.get(r["model"], t), t)
+    now_ = datetime.now(UTC)
+    if early := sorted(m for m in models if m not in first or now_ - first[m] < FLEX_GRACE):
+        raise ValueError(f"not {FLEX_GRACE.days} days into the window yet: {', '.join(early)}")
 
 
 def collect(stage: str) -> int:
@@ -477,17 +582,17 @@ def status(stage: str) -> dict[str, dict[str, int]]:
     flying, own, atts = in_flight(stage), attempts(stage), answers(stage)
     out: dict[str, dict[str, int]] = {}
     for r in reqs:
-        mine, a = own.get(r.custom_id), atts.get(r.custom_id)
+        mine, a = current(own.get(r.custom_id)), atts.get(r.custom_id)
         # this stage's last attempt, else the request's history's
         tail = (mine or a or [{}])[-1].get("status")
         if tail == "model_mismatch" and not is_final(mine):
             state = "model_mismatch"
+        elif r.custom_id in flying:  # a re-send in a batch is out, whatever answered before
+            holder = flying[r.custom_id]
+            state = "in batch" if holder == stage else f"in batch ({holder})"
         elif is_final(a):
             last = counted(a)[-1]
             state = last["status"] + (f", from {last['run_id']}" if last["run_id"] != stage else "")
-        elif r.custom_id in flying:
-            holder = flying[r.custom_id]
-            state = "in batch" if holder == stage else f"in batch ({holder})"
         else:
             state = "pending"
         row = out.setdefault(r.model, {})
@@ -547,15 +652,26 @@ def _usd(p: dict, inp: float, out: float, discount: str | None, n_searches: floa
     return tokens_usd + p.get("per_search", 0.0) * n_searches
 
 
-def cost(model: str, usage: dict, discount: str | None = None) -> float | None:
-    """USD for one answer; `discount` is `batch` or `flex`, its multiplier in prices.toml."""
+def cost(
+    model: str, usage: dict, discount: str | None = None, at_list: bool = False
+) -> float | None:
+    """USD for one answer; `discount` is `batch` or `flex`, its multiplier in prices.toml. With
+    `at_list`, at the list price once a promotion ends (`list_input`, `list_output`), where a
+    model has one."""
     p = price(model)
     if p is None or not usage:
         return None
+    if at_list:
+        p = p | {
+            "input": p.get("list_input", p["input"]),
+            "output": p.get("list_output", p["output"]),
+        }
     return _usd(p, *tokens(usage), discount, searches(usage))
 
 
 BILLED = {"ok", "refusal", "length", "parse_error", "model_mismatch"}
+PDF_INPUTS = ("C1", "C1-scan")  # where xAI bills its document searches
+GROUP_ORDER = ("b2", "b3", "later")
 
 
 def spent() -> float:
@@ -591,64 +707,123 @@ def _p95(xs: list[float]) -> float:
     return statistics.quantiles(xs, n=20, method="inclusive")[-1] if len(xs) > 1 else float(xs[0])
 
 
-def dry_run(stages: list[str], smoke: bool = False) -> float:
-    """Price every request of the stages without a final answer, pending or in a batch, before
-    more is spent (PREREG, Operations): input tokens from Anthropic's token counting, else the
-    median seen for the same route and image size; output and thinking at the 95th percentile
-    seen per model and rung (per model with `smoke`, the smoke test having run few rungs),
-    doubled with `smoke`; a PDF's searches at the 95th percentile seen on its input. A request it
-    can't price is an error, as the total would be too low, and so is a total that passes the
-    cap with what is already spent. A sharing stage is priced with the others, as it sends
-    their requests too."""
-    stages = list(dict.fromkeys(x for s in stages for x in _sharing(s)))
+def _priced(rows: list[tuple[str, dict]], smoke: bool = False) -> tuple[dict, set]:
+    """USD for requests, each given by its stage and its meta, from the usage seen so far: input
+    tokens at the median seen for the same model, route and image size (few-shot requests
+    apart); output and thinking at the 95th percentile seen per model and rung (per model with
+    `smoke`, the smoke test having run few rungs, and doubled); a PDF's searches at the 95th
+    percentile seen on its input. Nothing is sent, not even to count tokens. Returns USD per
+    (stage, model) and the cells it can't price."""
     inp_seen, out_seen, searches_seen = _observed()
     sizes = render.manifest()
-    total, by, missing = 0.0, {}, set()
+    by: dict[tuple, float] = {}
+    missing: set[str] = set()
+    for stage, m in rows:
+        model, p = m["model"], price(m["model"])
+        px = tuple(sizes.get(m["page_id"], {}).get("c2_px", ()))
+        few = m["fewshot"]
+        ins = inp_seen.get((model, m["input"], px, few), inp_seen.get((model, m["input"], few)))
+        outs = (out_seen.get((model,)) if smoke
+                else out_seen.get((model, m["rung"]), out_seen.get((model,))))  # fmt: skip
+        pdf = m["input"] in PDF_INPUTS and p and p.get("per_search")
+        found = searches_seen.get((model, m["input"])) if pdf else [0]
+        if p is None or not ins or not outs or not found:
+            missing.add(f"{model}:{m['rung']}:{m['input']}" + ("" if p else " (no price)"))
+            continue
+        # a Flex request sent at the standard tier (`submit --standard-tier`) bills at full price
+        flex_sent = m["mode"] == "flex" and m.get("sent_tier") != "standard"
+        discount = "batch" if m["mode"] == "batch" else "flex" if flex_sent else None
+        out = _p95(outs) * (2 if smoke else 1)
+        usd = _usd(p, statistics.median(ins), out, discount, _p95(found))
+        by[(stage, model)] = by.get((stage, model), 0.0) + usd
+    return by, missing
+
+
+def _in_flight_meta() -> list[tuple[str, dict]]:
+    """Every request in a batch not yet collected, in any stage, with that stage: billed once
+    collected, so `spent` doesn't count it yet."""
+    return [(path.parent.name, b["meta"][cid]) for path in sorted(RUNS.glob("*/batches.jsonl"))
+            for b in open_batches(path.parent.name) for cid in b["custom_ids"]
+            if cid in b["meta"]]  # fmt: skip
+
+
+def _cap_for(stages: list[str]) -> tuple[float | None, str | None]:
+    """The cap in force over `stages`: their latest group's (plans.cap), and that group; None and
+    None for the smoke tests alone."""
+    groups = [plans.group(s) for s in stages if plans.group(s) != "b1"]
+    if not groups:
+        return None, None
+    top = max(groups, key=GROUP_ORDER.index)
+    return plans.cap(next(s for s in stages if plans.group(s) == top), config("budget")), top
+
+
+def _check_cap(stage: str, metas: list[dict]) -> None:
+    """`submit`'s guard (PREREG, Operations): the stage's requests about to go, priced as the dry
+    run prices them, plus what is in flight in any stage, plus what is spent, within the cap in
+    force; the smoke tests apart. A request it can't price, or a cap not yet set, refuses too."""
+    if plans.group(stage) == "b1" or not metas:
+        return
+    limit = plans.cap(stage, config("budget"))
+    if limit is None:
+        raise ValueError(f"{stage}: its group's cap is not set yet (config/budget.toml)")
+    by, missing = _priced([(stage, m) for m in metas] + _in_flight_meta())
+    if missing:
+        raise ValueError(f"{stage}: can't price {', '.join(sorted(missing))}, so nothing is sent")
+    so_far, ahead = spent(), sum(by.values())
+    if so_far + ahead > limit:
+        raise ValueError(f"{stage}: ${ahead:.2f} to send or in flight, with ${so_far:.2f} spent, "
+                         f"passes the ${limit:.2f} cap; see `harness dry-run`")  # fmt: skip
+
+
+def dry_run(stages: list[str], smoke: bool = False) -> float:
+    """Price every request of the stages without a final answer, pending or in a batch, before
+    more is spent (PREREG, Operations), and what other stages hold in batches not yet collected,
+    by `_priced`: nothing is sent, so test pages can be priced before prereg-2. `b2` and `b3`
+    name their groups (plans.GROUPS). A choice not yet made is priced at its costliest
+    (plans.COSTLIEST), so stage B2 is priced before R-best is chosen. A request it can't price is
+    an error, as the total would be too low, and so is a total that passes the cap in force with
+    what is spent and in flight; a cap still TBD is reported, not checked. A sharing stage is
+    priced with the others, as it sends their requests too. Returns the stages' total."""
+    names = [x for s in stages for x in plans.GROUPS.get(s, (s,))]
+    stages = list(dict.fromkeys(y for x in names for y in _sharing(x)))
+    rows: list[tuple[str, dict]] = []
     shared: set[str] = set()  # SHARED stages send an identical request once: price it once
-    for stage in stages:
-        (reqs, meta), atts = build(stage), answers(stage)
-        _refuse_expired({r.model for r in reqs})
-        for req in (r for r in reqs if not is_final(atts.get(r.custom_id))):
-            if stage in plans.SHARED:
-                if req.custom_id in shared:
-                    continue
-                shared.add(req.custom_id)
-            m, p = meta[req.custom_id], price(req.model)
-            px = tuple(sizes.get(m["page_id"], {}).get("c2_px", ()))
-            try:
-                exact = providers.get(req.model_config).count_tokens(req)
-            except Exception:  # counting is a convenience; seen usage stands in
-                exact = None
-            ins = [exact] if exact is not None else inp_seen.get(
-                (req.model, m["input"], px, m["fewshot"]), inp_seen.get((req.model, m["input"], m["fewshot"]))
-            )  # fmt: skip
-            outs = (
-                out_seen.get((req.model,))
-                if smoke
-                else out_seen.get((req.model, m["rung"]), out_seen.get((req.model,)))
-            )
-            pdf = any(part.kind == "pdf" for part in req.parts) and p and p.get("per_search")
-            found = searches_seen.get((req.model, m["input"])) if pdf else [0]
-            if p is None or not ins or not outs or not found:
-                missing.add(f"{req.model}:{m['rung']}:{m['input']}" + ("" if p else " (no price)"))
-                continue
-            discount = m["mode"] if m["mode"] in ("batch", "flex") else None
-            o = _p95(outs) * (2 if smoke else 1)
-            usd = _usd(p, statistics.median(ins), o, discount, _p95(found))
-            total += usd
-            by[(stage, req.model)] = by.get((stage, req.model), 0.0) + usd
+    with plans.costliest_choices() as assumed:
+        for stage in stages:
+            (reqs, meta), atts = build(stage, guard=False), answers(stage)
+            flying = in_flight(stage)  # not yet billed, a re-send's old answer whatever
+            _refuse_expired({r.model for r in reqs})
+            for req in (r for r in reqs
+                        if not is_final(atts.get(r.custom_id)) or r.custom_id in flying):  # fmt: skip
+                if stage in plans.SHARED:
+                    if req.custom_id in shared:
+                        continue
+                    shared.add(req.custom_id)
+                rows.append((stage, meta[req.custom_id]))
+    elsewhere = [x for x in _in_flight_meta() if x[0] not in stages]
+    by, missing = _priced(rows + elsewhere, smoke)
     for (stage, model), usd in sorted(by.items()):
-        print(f"  {stage:<16} {model:<18} ${usd:>9.2f}")
-    so_far = spent()
-    print(f"total ${total:.2f}, with ${so_far:.2f} already spent")
+        print(f"  {stage:<16} {model:<18} ${usd:>9.2f}" + ("" if stage in stages else " in flight"))
+    total = sum(v for (s, _), v in by.items() if s in stages)
+    flying, so_far = sum(by.values()) - total, spent()
+    print(
+        f"total ${total:.2f}, with ${flying:.2f} in other stages' batches and ${so_far:.2f} spent"
+    )
+    if assumed:
+        print("  priced at their costliest, not yet chosen: "
+              + ", ".join(f"{p}'s {k} as {plans.COSTLIEST[k]}" for p, k in sorted(assumed)))  # fmt: skip
     if missing:
         raise ValueError(
             f"can't price (no price, or no usage seen yet): {', '.join(sorted(missing))}"
         )
-    cap = config("budget")["cap_usd"]
-    if isinstance(cap, (int, float)) and so_far + total > cap:
-        raise ValueError(f"${so_far + total:.2f} in all passes the ${cap:.2f} cap: add "
-                         "drop_order's next item to `dropped` in config/budget.toml")  # fmt: skip
+    limit, top = _cap_for(stages)
+    if top is not None and limit is None:
+        print(f"  no cap is set yet for {top} (config/budget.toml)")
+    elif limit is not None and so_far + flying + total > limit:
+        hint = (
+            ": add drop_order's next item to `dropped` in config/budget.toml" if top == "b3" else ""
+        )
+        raise ValueError(f"${so_far + flying + total:.2f} in all passes the ${limit:.2f} cap{hint}")
     return total
 
 
@@ -664,10 +839,10 @@ def outputs(stage: str) -> list[dict]:
     P-scan."""
     _refuse_mismatches(stage)
     _, meta = build(stage)
-    atts = answers(stage)
+    flying, atts = in_flight(stage), answers(stage)
     out = []
     for cid, m in meta.items():
-        if not is_final(a := atts.get(cid)):
+        if not is_final(a := atts.get(cid)) or cid in flying:  # a re-send out: not yet answered
             continue
         last = counted(a)[-1]
         source = {"reused_from": last["run_id"]} if last["run_id"] != stage else {}
@@ -684,7 +859,10 @@ def outputs(stage: str) -> list[dict]:
             "arm": m["arm"], "page_id": m["page_id"], "model": m["model"], "rung": m["rung"],
             "input": m["input"], "qa_id": m["qa_id"], "status": status,
             "attempts": len(counted(a)), "cost_usd": sum(x["cost_usd"] or 0 for x in a),
+            "cost_list_usd": sum(_list_cost(x) or 0 for x in a),
             "priced": all(x["cost_usd"] is not None for x in a if x["status"] in BILLED),
+            "reported_model": last.get("reported_model"),
+            "expected_model": last.get("expected_model"),  # the pin it was sent under
             # a model's seconds per page come from the latency sample alone: elsewhere calls run
             # in parallel, batched or queued at Flex
             "latency_s": last["latency_s"] if stage == "latency" else None,
@@ -705,11 +883,42 @@ def outputs(stage: str) -> list[dict]:
                 meta_ = (rec.get("package") or {}).get("model_meta") or {}
                 band = {"band": [meta_["p_lo"], meta_["p_hi"]]} if "p_lo" in meta_ else {}
                 out.append({"arm": arm, "page_id": pid, "model": arm, "status": "ok",
-                            "cpu_s": cpu, "cost_usd": usd, "priced": usd is not None,
+                            "cpu_s": cpu, "cost_usd": usd, "cost_list_usd": usd,
+                            "priced": usd is not None,
                             "latency_s": timed.get((arm, pid), {}).get("wall_s"),
                             "tokens": toks, "probabilities": arm == "P-scan",
                             **(band if arm == "P-scan" else {})})  # fmt: skip
     return out
+
+
+def _list_cost(row: dict) -> float | None:
+    """An attempt's cost at list price, by the route that served it (`cost`, `at_list`)."""
+    via = "batch" if row.get("batch_id") else None
+    if not via and (row.get("extra") or {}).get("service_tier") == "flex":
+        via = "flex"
+    return cost(row["model"], row.get("usage") or {}, via, at_list=True)
+
+
+def _versions(outs: list[dict], split: bool) -> None:
+    """Refuse answers from more than one version of a model in one stage (PREREG, Operations),
+    or with `split`, name each answer from a version other than the one now pinned as its own
+    arm, `<arm>@<version>`. An answer naming no model (a failure, a filtered prompt) belongs to
+    the version pinned when it was sent."""
+    models = config("models")
+    seen: dict[str, set[str]] = {}
+    for o in outs:
+        if o.get("reported_model"):
+            seen.setdefault(o["model"], set()).add(o["reported_model"])
+    mixed = {m: sorted(v) for m, v in seen.items() if len(v) > 1}
+    if mixed and not split:
+        raise ValueError(f"answers from more than one version of a model: {mixed}; send its "
+                         "test requests again under the version now pinned (submit "
+                         "--resend-versions), or score with --split-versions to report them by "
+                         "version")  # fmt: skip
+    for o in outs:
+        version = o.get("reported_model") or o.get("expected_model")
+        if o["model"] in mixed and version != _expected(models[o["model"]]):
+            o["arm"] = f"{o['arm']}@{version}"
 
 
 def unfinished(stage: str) -> list[str]:
@@ -717,8 +926,10 @@ def unfinished(stage: str) -> list[str]:
     missing on its pages. Scoring around them would drop those pages from both sides of every
     comparison instead of scoring them as failures."""
     reqs, meta = build(stage)
-    atts, cache = answers(stage), arms.cached()
-    todo = Counter(r.model for r in reqs if not is_final(atts.get(r.custom_id)))
+    flying, atts, cache = in_flight(stage), answers(stage), arms.cached()
+    # a request in a batch not yet collected is not final, a re-send's old answer whatever
+    todo = Counter(r.model for r in reqs
+                   if not is_final(atts.get(r.custom_id)) or r.custom_id in flying)  # fmt: skip
     out = [f"{m}: {n} requests not final" for m, n in sorted(todo.items())]
     pages = dict.fromkeys(m["page_id"] for m in meta.values())
     missing = Counter(a for p in pages for a in arms.ARMS
@@ -726,9 +937,11 @@ def unfinished(stage: str) -> list[str]:
     return out + [f"{a}: {n} pages not run" for a, n in sorted(missing.items())]
 
 
-def score(stage: str, partial: bool = False) -> list[dict]:
+def score(stage: str, partial: bool = False, split_versions: bool = False) -> list[dict]:
     """Score every final answer of the stage, and the free arms on the stage's pages. An
-    incomplete stage is refused unless `partial` (while iterating on dev)."""
+    incomplete stage is refused unless `partial` (while iterating on dev), and so is one where a
+    model's answers report more than one version, unless `split_versions` (`_versions`). The
+    commit, the tags and what changed since prereg-2 go to the stage's provenance.json."""
     _refuse_mismatches(stage)
     if (gaps := unfinished(stage)) and not partial:
         raise ValueError(
@@ -736,9 +949,14 @@ def score(stage: str, partial: bool = False) -> list[dict]:
         )
     pages = {p["page_id"]: p for p in load_pages(*SETS)}
     outs = outputs(stage)
-    # the cascade's words: per page, those P-scan leaves uncertain (PREREG, Scoring)
-    unsure = {o["page_id"]: uncertain(pages[o["page_id"]], o["tokens"], *o["band"])
-              for o in outs if o["arm"] == "P-scan" and "band" in o}  # fmt: skip
+    _versions(outs, split_versions)
+    # the cascade's words: per page, those P-scan leaves uncertain (PREREG, Scoring), in the model
+    # meta's band and in each of the grid's
+    unsure = {}
+    for o in (o for o in outs if o["arm"] == "P-scan" and "band" in o):
+        bands = {"uncertain": tuple(o["band"]),
+                 **{f"uncertain {lo:.2f}-{hi:.2f}": (lo, hi) for lo, hi in CASCADE_GRID}}  # fmt: skip
+        unsure[o["page_id"]] = uncertain_bands(pages[o["page_id"]], o["tokens"], bands)
     rows = []
     for o in outs:
         page = pages[o["page_id"]]
@@ -750,11 +968,14 @@ def score(stage: str, partial: bool = False) -> list[dict]:
         if o.get("qa_id"):
             rows.append({**base, "answer": qa_outcome(o["qa_id"], o)})
         else:
-            subsets = {"uncertain": unsure[page["page_id"]]} if page["page_id"] in unsure else None
+            subsets = unsure.get(page["page_id"])
             given = o["probabilities"]
             rows.append({**base, **score_page(page, o["tokens"], subsets=subsets,
                                               probabilities=given)})  # fmt: skip
     write_jsonl(RUNS / stage / "scores.jsonl", rows)
+    made = provenance() | {"scored": now(), "partial": partial}
+    (RUNS / stage / "provenance.json").write_text(json.dumps(made, indent=2) + "\n",
+                                                  encoding="utf-8", newline="\n")  # fmt: skip
     return rows
 
 
@@ -779,16 +1000,21 @@ def register(sub) -> None:
     p = sub.add_parser("harness", help="dry-run, submit, collect, status and score a stage")
     cmd = p.add_subparsers(required=True, metavar="action")
     d = cmd.add_parser("dry-run", help="price the pending requests")
-    d.add_argument("stage", nargs="+")
+    d.add_argument("stage", nargs="+", help="stages, or the groups b2 and b3")
     d.add_argument("--smoke", action="store_true", help="price from the smoke test, output doubled")
     d.set_defaults(func=lambda a: dry_run(a.stage, a.smoke))
     s = cmd.add_parser("submit", help="send the pending requests")
     s.add_argument("stage")
     s.add_argument("--model", nargs="+")
     s.add_argument("--workers", type=int, default=8, help="concurrent requests, unbatched models")
-    s.set_defaults(
-        func=lambda a: print(f"{submit(a.stage, a.model, a.workers)} requests submitted")
-    )
+    s.add_argument("--standard-tier", action="store_true",
+                   help="test requests not final 5 days into the window: Flex's at the standard tier")  # fmt: skip
+    s.add_argument("--resend-versions", action="store_true",
+                   help="test requests answered by a version no longer pinned: sent again")  # fmt: skip
+    s.set_defaults(func=lambda a: print(
+        f"{submit(a.stage, a.model, a.workers, a.standard_tier, a.resend_versions)} requests "
+        "submitted"
+    ))  # fmt: skip
     c = cmd.add_parser("collect", help="read finished batches")
     c.add_argument("stage")
     c.set_defaults(func=lambda a: print(f"{collect(a.stage)} batches collected"))
@@ -798,6 +1024,8 @@ def register(sub) -> None:
     r = cmd.add_parser("score", help="score the final answers and the free arms")
     r.add_argument("stage")
     r.add_argument("--partial", action="store_true", help="score an incomplete stage as it stands")
-    r.set_defaults(
-        func=lambda a: print(f"{len(score(a.stage, a.partial))} scores -> {RUNS / a.stage}")
-    )
+    r.add_argument("--split-versions", action="store_true",
+                   help="a model's answers from another version than the pinned one as their own arm")  # fmt: skip
+    r.set_defaults(func=lambda a: print(
+        f"{len(score(a.stage, a.partial, a.split_versions))} scores -> {RUNS / a.stage}"
+    ))  # fmt: skip

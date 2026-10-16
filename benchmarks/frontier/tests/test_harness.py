@@ -1,7 +1,9 @@
 """The harness against the fake provider (PREREG.md, stage B1 step 9): caching, the model-ID
 check, resubmission, batches, shared answers, the dry run and the free arms' cost."""
 
+import json
 import math
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -18,11 +20,13 @@ def run(tmp_path, monkeypatch):
     model = {"provider": "fake", "id": "fake-1", "expect": "fake-1", "role": "flagship",
              "batch": False}  # fmt: skip
     prices = {"fake": {"input": 2.0, "output": 10.0, "batch": 0.5, "flex": 0.5}}
-    cfg = {"models": {"fake": model}, "prices": prices, "budget": {"cap_usd": 1.0}}
+    budget = {"cap_b2_usd": 1.0, "cap_b3_usd": 1.0, "reserve_usd": 0}
+    cfg = {"models": {"fake": model}, "prices": prices, "budget": budget}
     rungs = {"cells": [plans.Cell("fake", "R0", "C2")]}
     monkeypatch.setattr(harness, "RUNS", tmp_path)
     monkeypatch.setattr(harness, "config", cfg.__getitem__)
     monkeypatch.setattr(harness, "_run_meta", lambda: {"commit": "test"})
+    monkeypatch.setattr(harness, "tags_in_force", lambda: ["prereg-1", "prereg-2"])  # both tagged
     monkeypatch.setattr(harness.render, "manifest", lambda: {})
     monkeypatch.setattr(harness.render, "require_current", lambda pages: None)
     monkeypatch.setattr(harness.arms, "cached", lambda path=None: {})
@@ -30,7 +34,9 @@ def run(tmp_path, monkeypatch):
     page = {"page_id": PAGE, "set": "G0", "split": "dev", "cluster": PAGE, "words": words}
     monkeypatch.setattr(harness, "load_pages", lambda *sets, split=None: [page])
     monkeypatch.setattr(harness.plans, "items",
-                        lambda stage: [plans.Item(c, PAGE) for c in rungs["cells"]])  # fmt: skip
+                        lambda stage, guard=True: [plans.Item(c, PAGE) for c in rungs["cells"]])  # fmt: skip
+    # the cap's guard has its own tests; elsewhere a stage sends without usage to price from
+    monkeypatch.setattr(harness, "_check_cap", lambda stage, metas: None)
     monkeypatch.setattr(harness, "_prompt",
                         lambda m, item: (None, (Part("text", text=f"{item.cell.rung} page"),)))  # fmt: skip
 
@@ -89,14 +95,31 @@ def test_a_rate_limit_is_not_an_attempt_and_waits_for_the_next_run(run):
     assert harness.submit("pilot") == 1 and responses()[atts[0]["custom_id"]][-1]["status"] == "ok"
 
 
-def test_errors_in_a_row_stop_only_the_failing_model(run, monkeypatch):
+@pytest.mark.parametrize("error", [
+    "APIConnectionError: down",  # a request error
+    "AuthenticationError: Error code: 401 - invalid api key",  # waiting won't fix these
+    "RateLimitError: Error code: 429 - {'error': {'code': 'insufficient_quota'}}",
+])  # fmt: skip
+def test_errors_in_a_row_stop_only_the_failing_model(run, monkeypatch, error):
     cells = [plans.Cell("fake", f"R{i}", "C2") for i in range(4)]
-    run(cells=cells, fail_times=99, fail_error="RateLimitError: 429")
+    run(cells=cells, fail_times=99, fail_error=error)
     monkeypatch.setattr(harness, "TRIP", 3)
     with pytest.raises(harness.ProviderDown):
         harness.submit("pilot", workers=1)
     assert sum(len(a) for a in responses().values()) == 3
     assert all(not harness.is_final(a) for a in responses().values())
+
+
+def test_a_capacity_limit_waits_and_never_stops_the_model(run, monkeypatch):
+    cells = [plans.Cell("fake", f"R{i}", "C2") for i in range(4)]
+    run(
+        cells=cells, fail_times=99, fail_error="RateLimitError: Error code: 429 - too many requests"
+    )
+    monkeypatch.setattr(harness, "TRIP", 3)
+    assert harness.submit("pilot", workers=1) == 4  # every request tried, none stopped
+    atts = responses().values()
+    assert all(len(a) == harness.MAX_TRANSIENT + 1 for a in atts)  # then left for the next run
+    assert all(not harness.is_final(a) for a in atts)
 
 
 def test_a_failing_model_leaves_the_others_sending(run, monkeypatch):
@@ -121,6 +144,26 @@ def test_a_failing_model_leaves_the_others_sending(run, monkeypatch):
 ])  # fmt: skip
 def test_provider_limits_and_keys_leave_a_request_pending(error):
     assert harness.TRANSIENT.search(error)
+
+
+@pytest.mark.parametrize(("error", "account"), [
+    ("HTTPStatusError: 401", True),  # a status code alone: waiting won't fix a key
+    ("Error code: 402 - payment required", True),
+    ("HTTPStatusError: 403 for url https://api.x.ai/v1/responses", True),
+    ("RateLimitError: Error code: 429 - too many requests", False),  # capacity: wait longer
+    ("RateLimitError: Error code: 429 - retry in 4031 ms", False),  # 403 inside a number
+    # Azure's ordinary rate limit links its quota-increase form: capacity, not the account
+    ("RateLimitError: Error code: 429 - {'error': {'code': '429', 'message': 'Requests to the "
+     "Responses_Create Operation under Azure OpenAI API version v1 have exceeded token rate "
+     "limit of your current AIServices S0 pricing tier. Please retry after 6 seconds. Please go "
+     "here: https://aka.ms/oai/quotaincrease if you would like to further increase the default "
+     "rate limit.'}}", False),
+    ("RateLimitError: Error code: 429 - {'error': {'message': 'You exceeded your current quota, "
+     "please check your plan and billing details.', 'code': 'insufficient_quota'}}", True),
+])  # fmt: skip
+def test_account_errors_are_told_from_capacity_limits(error, account):
+    assert harness.TRANSIENT.search(error)
+    assert bool(harness.ACCOUNT.search(error)) is account
 
 
 @pytest.mark.parametrize(
@@ -183,6 +226,20 @@ def test_a_refusal_naming_no_model_is_not_a_mismatch(run):
     harness.submit("pilot")
     (atts,) = responses().values()
     assert atts[-1]["status"] == "refusal"
+
+
+def test_the_paid_stages_wait_for_their_tags(run, monkeypatch):
+    run()
+    monkeypatch.setattr(harness, "tags_in_force", lambda: [])
+    with pytest.raises(PermissionError, match="pilot waits for the prereg-1 tag"):
+        harness.submit("pilot")
+    assert harness.submit("smoke") == 1  # the smoke tests come before either tag
+    monkeypatch.setattr(harness, "tags_in_force", lambda: ["prereg-1"])
+    assert harness.submit("pilot") == 1
+    for stage in ("canary-1", "b4"):  # a canary opens a model's window: not before prereg-2
+        with pytest.raises(PermissionError, match="waits for the prereg-2 tag"):
+            harness.submit(stage)
+    assert len(fake.CALLS) == 2
 
 
 def test_an_unpinned_model_is_refused_outside_the_smoke_test(run):
@@ -330,7 +387,7 @@ def test_dry_run_charges_searches_to_pdf_requests_alone(run, monkeypatch):
 def test_dry_run_counts_what_is_spent_against_the_cap(run):
     run()
     harness.submit("smoke")
-    harness.config("budget")["cap_usd"] = harness.spent()  # nothing more fits
+    harness.config("budget")["cap_b2_usd"] = harness.spent()  # nothing more fits
     with pytest.raises(ValueError, match="passes the"):
         harness.dry_run(["pilot"])
 
@@ -425,7 +482,7 @@ def test_either_sharing_stage_sends_both_stages_requests_together(run, monkeypat
     high = plans.Cell("fake", "R0", "C2", repeat=1)
     cells = {"repeats": [high], "ablation": [high, plans.Cell("fake", "R0", "C2", effort="low")]}
     monkeypatch.setattr(harness.plans, "items",
-                        lambda stage: [plans.Item(c, PAGE) for c in cells.get(stage, [high])])  # fmt: skip
+                        lambda stage, guard=True: [plans.Item(c, PAGE) for c in cells.get(stage, [high])])  # fmt: skip
     harness.submit("smoke")  # usage for the dry run to price from
     assert harness.dry_run(["repeats"]) == harness.dry_run(["repeats", "ablation"]) > 0
     assert harness.submit("repeats") == 2 and harness.submit("ablation") == 0
@@ -507,8 +564,243 @@ def test_the_words_p_scan_leaves_uncertain_reach_every_arms_score(run, monkeypat
     harness.submit("pilot")
     model, free = harness.score("pilot", partial=True)
     assert free["band"] == [0.15, 0.85] and free["probs"] == [[0, 0, 0.5]]
-    for row in (model, free):
-        assert row["subsets"] == {"uncertain": {"live": 1, "live_live": 1}}
-    pscan["cnn_prob"] = [0.85]  # decided: P-scan marks a word at p_hi
+    word = {"live": 1, "live_live": 1}
+    bands = ("uncertain", "uncertain 0.05-0.95", "uncertain 0.30-0.70", "uncertain 0.40-0.60")
+    for row in (model, free):  # 0.5 lies inside the shipped band and every band of the grid
+        assert row["subsets"] == dict.fromkeys(bands, word)
+    pscan["cnn_prob"] = [0.85]  # decided at the shipped band's p_hi, and outside the narrower ones
     model, _ = harness.score("pilot", partial=True)
-    assert model["subsets"] == {"uncertain": {}}
+    assert model["subsets"] == {"uncertain": {}, "uncertain 0.05-0.95": word,
+                                "uncertain 0.30-0.70": {}, "uncertain 0.40-0.60": {}}  # fmt: skip
+
+
+@pytest.fixture
+def guarded(run, monkeypatch):
+    """The fixture's stage with the cap's guard in place, priced from a smoke test's usage."""
+    monkeypatch.setattr(harness, "_check_cap", CHECK_CAP)
+    run()
+    harness.submit("smoke")  # exempt from the cap: it is what later stages are priced from
+    (atts,) = responses("smoke").values()
+    inp, out = harness.tokens(atts[0]["usage"])
+    return (inp * 2.0 + out * 10.0) / 1e6  # one request's price
+
+
+CHECK_CAP = harness._check_cap
+
+
+def test_the_cap_is_checked_before_anything_is_sent(guarded, run):
+    budget = harness.config("budget")
+    budget["cap_b2_usd"] = harness.spent() + 0.5 * guarded  # half a request's room left
+    with pytest.raises(ValueError, match="passes the"):
+        harness.submit("pilot")
+    assert len(fake.CALLS) == 1  # the smoke test's alone
+    budget["cap_b2_usd"] = harness.spent() + 1.5 * guarded
+    assert harness.submit("pilot") == 1
+
+
+def test_a_flex_request_sent_at_the_standard_tier_is_priced_at_full_price(guarded, run, tmp_path):
+    run(service_tier="flex")
+    day0 = (datetime.now(UTC) - timedelta(days=6)).isoformat()
+    canary = {"model": "fake", "started": day0, "status": "ok", "custom_id": "c", "cost_usd": 0.0}
+    (tmp_path / "canary-1").mkdir()
+    (tmp_path / "canary-1" / "responses.jsonl").write_text(json.dumps(canary) + "\n", "utf-8")
+    budget = harness.config("budget")
+    budget["cap_b3_usd"] = harness.spent() + 0.75 * guarded  # room at Flex's price, not at full
+    with pytest.raises(ValueError, match="passes the"):
+        harness.submit("test", standard_tier=True)
+    budget["cap_b3_usd"] = harness.spent() + 1.25 * guarded
+    assert harness.submit("test", standard_tier=True) == 1
+
+
+def test_a_cap_not_set_or_quoted_refuses_to_send(guarded):
+    budget = harness.config("budget")
+    budget["cap_b2_usd"] = "TBD (B1)"
+    with pytest.raises(ValueError, match="not set"):
+        harness.submit("pilot")
+    budget["cap_b2_usd"] = "340"  # a quoted number would turn the cap off: refused
+    with pytest.raises(ValueError, match="not a number"):
+        harness.submit("pilot")
+    assert len(fake.CALLS) == 1
+
+
+def test_batches_in_flight_in_any_stage_count_against_the_cap(guarded, run):
+    run(batch=True)  # each request in a batch, at half price
+    budget = harness.config("budget")
+    budget["cap_b2_usd"] = harness.spent() + 0.75 * guarded
+    assert harness.submit("ladder") == 1  # in flight, so not yet spent
+    with pytest.raises(ValueError, match="passes the"):
+        harness.submit("pilot")  # its half and the ladder's half in flight: no room
+    with pytest.raises(ValueError, match="passes the"):
+        harness.dry_run(["pilot"])  # the dry run counts the ladder's batch too
+    budget["cap_b2_usd"] = harness.spent() + 1.1 * guarded
+    assert harness.dry_run(["pilot"]) == pytest.approx(0.5 * guarded)  # the stage's own total
+
+
+def test_the_smoke_tests_come_before_any_cap(guarded, run):
+    harness.config("budget")["cap_b2_usd"] = "TBD (B1)"
+    run(cells=[plans.Cell("fake", "R1", "C2")])
+    assert harness.submit("smoke") == 1
+
+
+def test_dry_run_names_the_groups_and_reports_a_cap_not_yet_set(guarded, monkeypatch, capsys):
+    seen = []
+    monkeypatch.setattr(harness, "build", lambda stage, write=False, guard=True:
+                        seen.append((stage, guard)) or ([], {}))  # fmt: skip
+    harness.config("budget")["cap_b2_usd"] = "TBD (B1)"
+    assert harness.dry_run(["b2"]) == 0
+    assert [s for s, _ in seen] == list(plans.GROUPS["b2"])
+    assert all(guard is False for _, guard in seen)  # priced from local files alone
+    assert "no cap is set yet for b2" in capsys.readouterr().out
+
+
+def test_a_choice_not_yet_made_is_priced_at_its_costliest(monkeypatch):
+    monkeypatch.setattr(plans, "config", {"choices": {"a": {"rbest": "TBD (B2)"}}}.__getitem__)
+    with pytest.raises(ValueError, match="not chosen yet"):
+        plans.choice("a", "rbest")
+    with plans.costliest_choices() as assumed:
+        assert plans.choice("a", "rbest") == "R6"
+    assert assumed == {("a", "rbest")}
+    with pytest.raises(ValueError, match="not chosen yet"):  # only while pricing
+        plans.choice("a", "rbest")
+
+
+def test_a_late_flex_request_may_go_at_the_standard_tier_billed_as_served(run, tmp_path):
+    run(service_tier="flex")
+    with pytest.raises(ValueError, match="only a test request"):
+        harness.submit("pilot", standard_tier=True)
+    with pytest.raises(ValueError, match="not 5 days into the window yet: fake"):
+        harness.submit("test", standard_tier=True)  # no canary sent yet
+    day0 = (datetime.now(UTC) - timedelta(days=4)).isoformat()
+    canary = {"model": "fake", "started": day0, "status": "ok", "custom_id": "c"}
+    (tmp_path / "canary-1").mkdir()
+    (tmp_path / "canary-1" / "responses.jsonl").write_text(json.dumps(canary) + "\n", "utf-8")
+    with pytest.raises(ValueError, match="not 5 days"):
+        harness.submit("test", standard_tier=True)
+    canary["started"] = (datetime.now(UTC) - timedelta(days=5, minutes=1)).isoformat()
+    (tmp_path / "canary-1" / "responses.jsonl").write_text(json.dumps(canary) + "\n", "utf-8")
+    assert harness.submit("test", standard_tier=True) == 1
+    (atts,) = responses("test").values()
+    row = atts[0]
+    assert row["sent_tier"] == "standard" and row["settings"]["service_tier"] == "flex"
+    inp, out = harness.tokens(row["usage"])
+    assert row["cost_usd"] == pytest.approx((inp * 2.0 + out * 10.0) / 1e6)  # full price
+    assert harness.submit("test") == 0  # its answer stands for the Flex request it replaced
+
+
+def test_answers_from_two_versions_of_a_model_are_refused_or_split(run):
+    run(cells=[plans.Cell("fake", "R0", "C2")])
+    harness.submit("pilot")  # answered by fake-1
+    run(cells=[plans.Cell("fake", "R0", "C2"), plans.Cell("fake", "R1", "C2")],
+        reported_model="fake-2", expect="fake-2")  # fmt: skip  # the provider moved on
+    harness.submit("pilot")
+    with pytest.raises(ValueError, match="more than one version"):
+        harness.score("pilot", partial=True)
+    arms = sorted(r["arm"] for r in harness.score("pilot", partial=True, split_versions=True))
+    assert arms == ["fake:R0:C2@fake-1", "fake:R1:C2"]  # the old version's answer, apart
+
+
+def test_a_test_answer_from_a_version_no_longer_pinned_is_sent_again_on_request(run):
+    run()
+    assert harness.submit("test") == 1  # answered by fake-1
+    run(reported_model="fake-2", expect="fake-2")  # the provider moved on, and the pin with it
+    assert harness.submit("test") == 0  # a final answer stands
+    with pytest.raises(ValueError, match="only test requests"):
+        harness.submit("canary-1", resend_versions=True)  # the drift test's start runs stay
+    assert harness.submit("test", resend_versions=True) == 1
+    assert harness.submit("test", resend_versions=True) == 0  # answered under the pin now
+    (atts,) = responses("test").values()
+    assert [a["reported_model"] for a in atts] == ["fake-1", "fake-2"]
+    (row,) = harness.score("test", partial=True)  # one version: nothing to refuse
+    assert row["reported_model"] == "fake-2" and row["attempts"] == 1
+    assert row["cost_usd"] == pytest.approx(atts[1]["cost_usd"])  # its own cost, not fake-1's
+
+
+def test_a_resend_that_has_not_ended_leaves_the_request_pending(run, monkeypatch):
+    run()
+    harness.submit("test")  # answered by fake-1
+    run(reported_model="fake-2", expect="fake-2", fail_times=99,
+        fail_error="RateLimitError: Error code: 429 - too many requests")  # fmt: skip
+    fake.reset()
+    assert harness.submit("test", resend_versions=True) == 1  # only busy signals: still pending
+    assert "fake: 1 requests not final" in harness.unfinished("test")
+    assert harness.score("test", partial=True) == []  # left out, never a crash
+    run(fail_error="APIConnectionError: down")
+    monkeypatch.setattr(harness, "TRIP", 99)
+    fake.reset()
+    harness.submit("test")  # the re-send's own errors: it now runs to its four attempts
+    (row,) = harness.score("test", partial=True)
+    assert (row["status"], row["attempts"], row["failed"]) == ("request_error", 4, True)
+
+
+def test_a_resend_never_runs_past_four_attempts_nor_reopens_a_final_failure(run, monkeypatch):
+    run(fail_times=99, fail_error="APIConnectionError: down")
+    monkeypatch.setattr(harness, "TRIP", 2)  # the run stops after two errors, still pending
+    with pytest.raises(harness.ProviderDown):
+        harness.submit("test", workers=1)
+    run(expect="fake-2", reported_model="fake-2")  # the provider moved on, and the pin with it
+    monkeypatch.setattr(harness, "TRIP", 99)
+    fake.reset()
+    harness.submit("test", resend_versions=True)  # not a stale answer: its two attempts count
+    assert harness.submit("test") == 0 and harness.submit("test", resend_versions=True) == 0
+    (atts,) = responses("test").values()
+    assert [a["status"] for a in atts] == ["request_error"] * 4  # four in all, never more
+    (row,) = harness.score("test", partial=True)
+    assert (row["status"], row["attempts"], row["failed"]) == ("request_error", 4, True)
+
+
+def test_a_resend_in_a_batch_is_out_until_collected(run, monkeypatch):
+    run(batch=True)
+    harness.submit("test")
+    harness.collect("test")  # answered by fake-1
+    harness.submit("smoke")  # usage for the dry run to price from
+    run(expect="fake-2", reported_model="fake-2")
+    assert harness.submit("test", resend_versions=True) == 1
+    assert harness.status("test") == {"fake": {"in batch": 1}}  # not fake-1's old answer
+    assert "fake: 1 requests not final" in harness.unfinished("test")
+    assert harness.score("test", partial=True) == []  # nothing scored from the old version
+    assert harness.dry_run(["test"]) > 0  # priced: not billed yet
+    harness.collect("test")
+    (row,) = harness.score("test", partial=True)
+    assert row["reported_model"] == "fake-2"
+
+
+def test_a_resend_meeting_another_version_shows_as_a_mismatch(run, monkeypatch):
+    run(fail_times=3, fail_error="APIConnectionError: down")
+    monkeypatch.setattr(harness, "TRIP", 99)
+    harness.submit("test")  # three errors, then fake-1's answer
+    run(expect="fake-2", reported_model="fake-3", fail_times=0)  # re-pinned; another serves
+    with pytest.raises(harness.ModelMismatch):
+        harness.submit("test", resend_versions=True)
+    assert harness.status("test") == {"fake": {"model_mismatch": 1}}
+
+
+def test_a_split_keeps_a_failure_naming_no_model_with_the_version_it_was_sent_to(run, monkeypatch):
+    r0, r1, r2 = (plans.Cell("fake", f"R{i}", "C2") for i in range(3))
+    run(cells=[r0])
+    harness.submit("pilot")  # answered by fake-1
+    run(cells=[r0, r1], reported_model="fake-2", expect="fake-2")
+    harness.submit("pilot")  # R1 answered by fake-2
+    run(cells=[r0, r1, r2], fail_times=99, fail_error="APIConnectionError: down")
+    monkeypatch.setattr(harness, "TRIP", 99)
+    fake.reset()
+    harness.submit("pilot")  # R2 fails four times under the fake-2 pin, naming no model
+    arms = sorted(r["arm"] for r in harness.score("pilot", partial=True, split_versions=True))
+    assert arms == ["fake:R0:C2@fake-1", "fake:R1:C2", "fake:R2:C2"]  # not `@None`
+
+
+def test_list_prices_after_a_promotion_cost_each_answer_again(run):
+    run(batch=True)
+    harness.config("prices")["fake"] |= {"list_input": 4.0, "list_output": 20.0}
+    harness.submit("pilot")
+    harness.collect("pilot")
+    (row,) = harness.score("pilot", partial=True)
+    assert row["cost_list_usd"] == pytest.approx(2 * row["cost_usd"])  # batch at list price
+
+
+def test_scoring_records_the_code_and_tags_it_ran_at(run, tmp_path, monkeypatch):
+    monkeypatch.setattr(harness, "provenance", lambda: {"commit": "abc", "tags": []})
+    run()
+    harness.submit("pilot")
+    harness.score("pilot", partial=True)
+    made = json.loads((tmp_path / "pilot" / "provenance.json").read_text(encoding="utf-8"))
+    assert made["commit"] == "abc" and made["partial"] is True and "scored" in made

@@ -13,11 +13,12 @@ marker, or an `@` left over, does not parse, and its page is not sampled. G5 has
 and no boxes; a word's `line` is `[paragraph, line]`, paragraphs being separated by blank lines.
 
 Pages, from BRESSAY's test split: a struck page holds at least one readable struck sub-token, a
-strike-free page no strike at all; a page whose only strikes are unreadable is neither. One
+strike-free page no strike at all; a page whose only strikes are unreadable is neither. G5 holds
+every struck page (strikes are sparse: a median of 3 a page) and 10 strike-free ones. One
 generator, random.Random(20261023), orders the struck pages with `.sample(sorted(struck),
-len(struck))` and takes them in that order until there are at least 40 holding at least 200
-struck sub-tokens (strikes are sparse: a median of 3 a page), then draws 10 strike-free pages
-with `.sample(sorted(free), 10)`.
+len(struck))`; the first in that order, until there are at least 40 holding at least 200 struck
+sub-tokens, are the core (`core`), the pages R0 runs on; then it draws the 10 strike-free pages,
+also core, with `.sample(sorted(free), 10)`.
 """
 
 import random
@@ -29,7 +30,7 @@ from bench.common import GT, page_id, read_jsonl, rel, seed, sha256_file, write_
 from bench.fetch import BRESSAY
 from bench.score import UNREAD, normalize, score_page
 
-MIN_PAGES, MIN_STRUCK = 40, 200  # struck pages, and the struck sub-tokens they hold, at least
+MIN_PAGES, MIN_STRUCK = 40, 200  # the core's struck pages, and the struck sub-tokens they hold
 N_FREE = 10
 MARKER = re.compile(r"--|##|\$\$|@@\?\?\?@@")
 
@@ -127,41 +128,48 @@ def build() -> tuple[list[dict], dict]:
             "transcription": rel(txt), "transcription_sha256": files[f"pages/{txt.name}"],
             "words": words,
         }  # fmt: skip
-    drawn = draw({name: n_struck(pages[name]["words"]) for name in pools["struck"]}, pools["free"])
+    drawn, core = draw(
+        {name: n_struck(pages[name]["words"]) for name in pools["struck"]}, pools["free"]
+    )
     counts = {"test pages": len(names), "unparsed": failed,
               **{f"{k or 'neither'} pool": len(v) for k, v in pools.items()}}  # fmt: skip
-    return [pages[name] for name in drawn], counts
+    return [pages[name] | {"core": name in core} for name in drawn], counts
 
 
-def draw(struck: dict[str, int], free: list[str]) -> list[str]:
-    """The struck pages (each with its struck sub-tokens) in seeded order until there are at
-    least MIN_PAGES holding at least MIN_STRUCK, then N_FREE strike-free pages; sorted."""
+def draw(struck: dict[str, int], free: list[str]) -> tuple[list[str], set[str]]:
+    """Every struck page and N_FREE strike-free pages, sorted; and the core: the struck pages
+    (each with its struck sub-tokens) in seeded order until there are at least MIN_PAGES holding
+    at least MIN_STRUCK, with the strike-free pages."""
     rng = random.Random(seed("g5_pages"))
-    drawn, n = [], 0
+    core, n = [], 0
     for name in rng.sample(sorted(struck), len(struck)):
-        if len(drawn) >= MIN_PAGES and n >= MIN_STRUCK:
+        if len(core) >= MIN_PAGES and n >= MIN_STRUCK:
             break
-        drawn.append(name)
+        core.append(name)
         n += struck[name]
-    return sorted(drawn + rng.sample(sorted(free), N_FREE))
+    clean = rng.sample(sorted(free), N_FREE)
+    return sorted([*struck, *clean]), {*core, *clean}
 
 
 def check() -> bool:
     """Stage B1 step 4: G5 rebuilds identically, and every transcription in the test split
-    parses; at least 40 struck pages hold at least 200 struck sub-tokens, and the other 10 pages
-    are strike-free."""
+    parses; G5 holds every struck page and 10 strike-free ones; the core's struck pages, at least
+    40, hold at least 200 struck sub-tokens."""
     pages = read_jsonl(GT / "G5.jsonl")
     fresh, counts = build()
     kinds = [kind(p["words"]) for p in pages]
     struck = [p for p, k in zip(pages, kinds) if k == "struck"]
-    n, free = sum(n_struck(p["words"]) for p in struck), kinds.count("free")
-    held = f"{len(struck)} struck pages (at least {MIN_PAGES}) hold {n} struck sub-tokens"
+    core = [p for p in struck if p["core"]]
+    n, free = sum(n_struck(p["words"]) for p in core), kinds.count("free")
+    held = f"the core's {len(core)} struck pages (at least {MIN_PAGES}) hold {n} struck sub-tokens"
     checks = [
         ("G5 rebuilds identically", pages == fresh),
         (f"all {counts['test pages']} test transcriptions parse", not counts["unparsed"]),
-        (f"{held} (at least {MIN_STRUCK})", len(struck) >= MIN_PAGES and n >= MIN_STRUCK),
-        (f"{free} strike-free pages ({N_FREE}), and no others",
-         free == N_FREE and len(struck) + free == len(pages)),
+        (f"all {counts['struck pool']} struck pages are in", len(struck) == counts["struck pool"]),
+        (f"{held} (at least {MIN_STRUCK})", len(core) >= MIN_PAGES and n >= MIN_STRUCK),
+        (f"{free} strike-free pages ({N_FREE}), all in the core, and no others",
+         free == N_FREE and len(struck) + free == len(pages)
+         and all(p["core"] for p, k in zip(pages, kinds) if k == "free")),
     ]  # fmt: skip
     for text, ok in checks:
         print(f"{'ok  ' if ok else 'FAIL'} {text}")
@@ -171,7 +179,8 @@ def check() -> bool:
 def _summary(pages: list[dict], counts: dict) -> None:
     masked = [w for p in pages for w in p["words"] if w["masked"]]
     struck = sum(bool(w["struck"]) for w in masked)
-    print(f"G5: {len(pages)} pages from {counts['test pages']} test pages (pools: "
+    print(f"G5: {len(pages)} pages, {sum(p['core'] for p in pages)} of them the core, from "
+          f"{counts['test pages']} test pages (pools: "
           f"{counts['struck pool']} struck, {counts['free pool']} strike-free, "
           f"{counts['neither pool']} neither; {len(counts['unparsed'])} do not parse); "
           f"{len(masked)} masked words, {struck} of them struck and unreadable")  # fmt: skip

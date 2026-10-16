@@ -14,7 +14,7 @@ from typing import Literal, Protocol
 from bench.common import ROOT
 
 Status = Literal["ok", "refusal", "length", "request_error"]
-OUTPUT_LIMIT = 32_000
+OUTPUT_LIMIT = 64_000  # thinking included, xAI apart; a model's own `max_output` if lower
 
 
 @dataclass(frozen=True)

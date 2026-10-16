@@ -39,6 +39,7 @@ INPUTS = DATA / "inputs"
 RUNS = ROOT / "runs"
 CONFIG = ROOT / "config"
 PREREG1 = CONFIG / "prereg1.json"  # the data prereg-1 tags, written by `plans freeze`
+PREREG2 = CONFIG / "prereg2.json"  # what prereg-2 tags, written by `plans freeze --stage 2`
 PROMPTS = ROOT / "prompts"
 SETS = ("G0", "G1", "G2", "G5")  # the page sets the harness runs
 
@@ -139,16 +140,61 @@ def git(*args: str) -> str:
     return out.stdout.strip() if out.returncode == 0 else ""
 
 
-def harness_commit() -> str:
-    """The commit the code ran at, marked dirty when the benchmark's files differ from it."""
+def dirty(exclude: tuple[str, ...] = ()) -> str:
+    """What `git status` lists under the benchmark's folder (git-ignored files apart), leaving out
+    `exclude`, paths relative to the folder."""
+    return git("status", "--porcelain", "--", ".", *(f":(exclude){p}" for p in exclude))
+
+
+def harness_commit(exclude: tuple[str, ...] = ()) -> str:
+    """The commit the code ran at, marked dirty when the benchmark's files, `exclude` apart,
+    differ from it."""
     commit = git("rev-parse", "HEAD") or "unknown"
-    return commit + ("-dirty" if git("status", "--porcelain", "--", ".") else "")
+    return commit + ("-dirty" if dirty(exclude) else "")
+
+
+def tag_holds(tag: str, path: str) -> bool:
+    """Whether the commit `tag` names holds `path`, relative to the benchmark's folder."""
+    out = subprocess.run(["git", "cat-file", "-e", f"{tag}:./{path}"], cwd=ROOT,
+                         capture_output=True, check=False)  # fmt: skip
+    return out.returncode == 0
 
 
 def tags_in_force() -> list[str]:
     return [
         t for t in ("prereg-1", "prereg-2") if git("rev-parse", "-q", "--verify", f"refs/tags/{t}")
     ]
+
+
+# what may change after prereg-2 without touching a rule: the price list in force, and the drops
+# (the budget's other values, its caps and drop order, are compared with what prereg-2 froze)
+UNFROZEN = ("config/prices.toml", "config/budget.toml")
+BUDGET_CHANGED = "config/budget.toml (beyond `dropped`)"
+
+
+def changed_since_prereg_2() -> list[str] | None:
+    """The code, prompts and config that differ from the prereg-2 tag, committed or not (the
+    price list apart, and the budget unless more than its `dropped` list differs from
+    prereg2.json's); None before the tag exists. Recorded with scores and reports, so a change
+    after the tag is visible, never silent (PREREG.md, Deviations)."""
+    if "prereg-2" not in tags_in_force():
+        return None
+    out = git("diff", "--name-only", "--relative", "prereg-2", "--", "bench", "prompts", "config")
+    changed = [f for f in out.splitlines() if f and f not in UNFROZEN]
+    if PREREG2.exists():
+        frozen = json.loads(PREREG2.read_text(encoding="utf-8")).get("budget", {})
+        now = config("budget")
+        if {k: v for k, v in now.items() if k != "dropped"} != (
+            {k: v for k, v in frozen.items() if k != "dropped"}
+        ):
+            changed.append(BUDGET_CHANGED)
+    return changed
+
+
+def provenance() -> dict:
+    """What a score or a report records about the code it ran at."""
+    return {"commit": harness_commit(), "tags": tags_in_force(),
+            "changed_since_prereg_2": changed_since_prereg_2()}  # fmt: skip
 
 
 def guard_test_pages(pages: Iterable[dict]) -> None:

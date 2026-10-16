@@ -20,8 +20,8 @@ import openai
 from bench.providers import Part, Reply, Request, Status, failed, now
 
 ERRORS = (openai.APIError, httpx2.HTTPError)
-# A 32,000-token answer at high effort can outlast the SDK's 10-minute default, and Flex queues.
-TIMEOUT_S = 1800
+# A 64,000-token answer at high effort can outlast the SDK's 10-minute default, and Flex queues.
+TIMEOUT_S = 3600
 NO_BATCH = "Azure offers no batch for GPT-6; its half price is the Flex tier"
 # reported without the header, so the model-ID check stops the run; the body's `model` names the
 # account's deployment, which no record keeps (it stays in .env)

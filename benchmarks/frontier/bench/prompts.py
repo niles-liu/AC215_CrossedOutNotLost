@@ -5,8 +5,8 @@ B4's prompts, and the order of a request's parts.
     python -m bench prompts hash      # the sha256 of every assembled prompt, for prereg-2
 
 Placement: from R1 on, the system line goes in each API's system field. The page (image, bands
-or PDF) comes before the instruction text, except in Gemini's image requests, which put the text
-first.
+or PDF) comes before the instruction text for every provider, as Vertex AI's guidance for a
+single image asks.
 """
 
 import functools
@@ -18,8 +18,8 @@ import pdf_strikethrough as st
 from PIL import Image, ImageDraw
 
 from bench import render
-from bench.plans import dev_pages
 from bench.common import PROMPTS, load_pages, rel, sha256_bytes, sha256_file
+from bench.plans import FEWSHOT_PAGE, dev_pages
 from bench.providers import Part
 
 RUNGS = tuple(f"R{i}" for i in range(7))
@@ -66,10 +66,9 @@ def page_parts(page_id: str, input_: str) -> list[Part]:
     raise ValueError(f"unknown input {input_!r}")
 
 
-def _place(model: dict, input_: str, instruction: str, before: list[Part], page: list[Part]):
-    text_first = model["provider"] == "google" and input_ not in ("C1", "C1-scan")
-    instr = Part("text", text=instruction)
-    return tuple([instr, *before, *page] if text_first else [*before, *page, instr])
+def _place(instruction: str, before: list[Part], page: list[Part]) -> tuple[Part, ...]:
+    """A request's parts: R6's examples, the page, then the instruction, for every provider."""
+    return tuple([*before, *page, Part("text", text=instruction)])
 
 
 def assemble(model: dict, rung: str, input_: str, page_id: str, para: int = 0):
@@ -79,28 +78,43 @@ def assemble(model: dict, rung: str, input_: str, page_id: str, para: int = 0):
     if input_ == "C2-tiled":
         instruction += " " + _toml("ladder")["fixed"]["tiled"].format(n=len(page))
     before = fewshot_parts() if _toml("ladder")["rungs"][rung].get("fewshot") else []
-    return system, _place(model, input_, instruction, before, page)
+    return system, _place(instruction, before, page)
 
 
 def qa(model: dict, page_id: str, question: str, framing: str):
     """The QA probe on C2, with R0's framing or R1's system line."""
     system = text("R1")[0] if framing == "R1" else None
     user = _toml("probes")["qa"]["user"].format(question=question)
-    return system, _place(model, "C2", user, [], page_parts(page_id, "C2"))
+    return system, _place(user, [], page_parts(page_id, "C2"))
+
+
+@functools.cache
+def _p_scan() -> dict[tuple[str, str], dict]:
+    from bench.arms import cached  # the free arms' outputs, as current as their inputs
+
+    return cached()
 
 
 def m_plus_p(model: dict, page_id: str):
-    """Stage B4's M+P context: R2's prompt and the page, plus the package's output for it."""
+    """Stage B4's M+P context: R2's prompt and the page's image, plus P-scan's reading of the
+    page's scan, the app's second look (P-scan's cached output, so the free arms run first): its
+    struck words with their struck characters, and its clean text, the live characters of its
+    words in its reading order."""
+    rec = _p_scan().get(("P-scan", page_id))
+    if rec is None:
+        raise FileNotFoundError(f"no P-scan output for {page_id}; run `python -m bench arms run`")
+    struck, live = [], []
+    for word, spans in rec["words"]:
+        mask = [any(s <= i < e for s, e in spans) for i in range(len(word))]
+        if chars := "".join(c for c, m in zip(word, mask) if m):
+            struck.append(f"{word} [{chars}]")
+        if rest := "".join(c for c, m in zip(word, mask) if not m):
+            live.append(rest)
     system, instruction = text("R2")
-    res = st.detect_pdf(str(render.path(page_id, "c1.pdf")), method="vector")
     p = _toml("probes")["m_plus_p"]
-    struck = "\n".join(f"{w['text']} [{w['chars']}]" for w in res["words"] if w.get("final"))
-    context = (
-        f"{p['intro']}\n\n{p['struck']}\n{struck or '(none)'}\n\n{p['clean']}\n{res['clean_text']}"
-    )
-    return system, _place(
-        model, "C2", instruction, [], [*page_parts(page_id, "C2"), Part("text", text=context)]
-    )
+    listed = "\n".join(struck) or "(none)"
+    context = f"{p['intro']}\n\n{p['struck']}\n{listed}\n\n{p['clean']}\n{' '.join(live)}"
+    return system, _place(instruction, [], [*page_parts(page_id, "C2"), Part("text", text=context)])
 
 
 def text_only(model: dict, page_id: str):
@@ -136,12 +150,14 @@ def fewshot_parts() -> list[Part]:
 
 
 def _example(strata: frozenset[str]) -> tuple[dict, list[int]]:
-    """The first G0-dev page outside the dev draw (so R6 is never scored on its own example's
-    page) with a run of up to six words on one line around a word whose strata all lie in
-    `strata`, every other word in the run plain or the same."""
+    """On R6's example page, which no dev list draws (so R6 is never scored on its own example's
+    page), a run of up to six words on one line around a word whose strata all lie in `strata`,
+    every other word in the run plain or the same."""
     drawn = {p for pages in dev_pages().values() for p in pages}
+    if FEWSHOT_PAGE in drawn:
+        raise ValueError(f"{FEWSHOT_PAGE}, R6's example page, is in a dev list")
     for page in load_pages("G0", split="dev"):
-        if page["page_id"] in drawn:
+        if page["page_id"] != FEWSHOT_PAGE:
             continue
         words = page["words"]
         for i, w in enumerate(words):
@@ -152,7 +168,7 @@ def _example(strata: frozenset[str]) -> tuple[dict, list[int]]:
             run = line[max(0, k - WINDOW // 2) : max(0, k - WINDOW // 2) + WINDOW]
             if len(run) >= 3 and all(set(words[j].get("strata", ())) <= strata for j in run):
                 return page, run
-    raise ValueError(f"no G0-dev line outside the dev draw shows {sorted(strata)}")
+    raise ValueError(f"no line on {FEWSHOT_PAGE} shows {sorted(strata)}")
 
 
 def build_fewshot() -> list[dict]:

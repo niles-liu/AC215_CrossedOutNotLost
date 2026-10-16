@@ -91,7 +91,7 @@ def claude_message(stop_reason="end_turn", text="# Page") -> dict:
 
 def test_anthropic_body(root):
     body = anthropic_api.Anthropic().body(req("opus-5-5", effort="low"))
-    assert body["model"] == "claude-opus-5-5" and body["max_tokens"] == 32_000
+    assert body["model"] == "claude-opus-5-5" and body["max_tokens"] == 64_000
     assert body["system"] == SYSTEM
     assert body["thinking"] == {"type": "adaptive"} and body["output_config"] == {"effort": "low"}
     image, text = body["messages"][0]["content"]
@@ -215,7 +215,7 @@ def test_vertex_body(root):
     }
     assert body["systemInstruction"] == {"parts": [{"text": SYSTEM}]}
     assert body["generationConfig"] == {
-        "maxOutputTokens": 32_000, "thinkingConfig": {"thinkingLevel": "LOW"},
+        "maxOutputTokens": 64_000, "thinkingConfig": {"thinkingLevel": "LOW"},
     }  # fmt: skip
     assert not keys(body) & SAMPLING
 
@@ -263,7 +263,7 @@ def test_vertex_send(root):
     assert image.media_resolution.level == "MEDIA_RESOLUTION_ULTRA_HIGH"
     assert call["config"].system_instruction.parts[0].text == SYSTEM
     assert call["config"].thinking_config.thinking_level == "HIGH"
-    assert call["config"].max_output_tokens == 32_000 and call["config"].temperature is None
+    assert call["config"].max_output_tokens == 64_000 and call["config"].temperature is None
 
     def broken(**kw):
         raise genai_errors.ServerError(503, {"error": {"message": "overloaded"}})
@@ -376,7 +376,7 @@ def test_azure_body(root, deployments):
         "detail": "original",
     }
     assert text == {"type": "input_text", "text": TEXT.text}
-    assert body["max_output_tokens"] == 32_000 and body["reasoning"] == {"effort": "high"}
+    assert body["max_output_tokens"] == 64_000 and body["reasoning"] == {"effort": "high"}
     assert not keys(body) & SAMPLING
     assert body["service_tier"] == "default"  # the standard tier, never a deployment's Priority
     flex = azure.Azure().body(dataclasses.replace(req("gpt-6-astra"), service_tier="flex"))
@@ -492,7 +492,7 @@ def test_xai_chat_body(root):
         "image_url": {"url": f"data:image/png;base64,{b64(root, 'page.png')}", "detail": "high"},
     }
     assert text == {"type": "text", "text": TEXT.text}
-    assert body["max_completion_tokens"] == 32_000 and body["reasoning_effort"] == "low"
+    assert body["max_completion_tokens"] == 64_000 and body["reasoning_effort"] == "low"
     assert not keys(body) & (SAMPLING | {"max_tokens"})
 
 
@@ -500,7 +500,7 @@ def test_xai_pdf_goes_through_responses_and_the_file_is_deleted(root):
     provider, sent, deleted = xai.XAI(), [], []
     body = provider.body(req("grok-4-3", parts=(PDF, TEXT)))
     assert body["instructions"] == SYSTEM and body["reasoning"] == {"effort": "high"}
-    assert body["max_output_tokens"] == 32_000
+    assert body["max_output_tokens"] == 64_000
     assert body["input"][0]["content"][0] == {"type": "input_file", "file_id": None}
 
     def upload(file, purpose):

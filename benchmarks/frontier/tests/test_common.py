@@ -19,6 +19,24 @@ def test_test_pages_stay_locked_until_the_prereg_2_tag(monkeypatch):
     common.guard_test_pages(pages)
 
 
+def test_after_prereg_2_a_change_to_the_rules_is_listed_the_drops_and_prices_apart(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setattr(common, "tags_in_force", lambda: ["prereg-1"])
+    assert common.changed_since_prereg_2() is None  # before the tag: nothing to compare with
+    monkeypatch.setattr(common, "tags_in_force", lambda: ["prereg-1", "prereg-2"])
+    diff = "bench/report.py\nconfig/prices.toml\nconfig/budget.toml\n"
+    monkeypatch.setattr(common, "git", lambda *args: diff)
+    frozen = {"cap_b3_usd": 300, "reserve_usd": 50, "drop_order": ["fable"], "dropped": []}
+    monkeypatch.setattr(common, "PREREG2", tmp_path / "prereg2.json")
+    common.PREREG2.write_text(json.dumps({"budget": frozen}), encoding="utf-8")
+    budget = dict(frozen, dropped=["fable"])  # a drop the cap called for: no change
+    monkeypatch.setattr(common, "config", {"budget": budget}.__getitem__)
+    assert common.changed_since_prereg_2() == ["bench/report.py"]
+    budget["cap_b3_usd"] = 400  # a raised cap is a change to a rule the tag fixed
+    assert common.changed_since_prereg_2() == ["bench/report.py", common.BUDGET_CHANGED]
+
+
 def test_an_unfinished_last_line_is_skipped_then_cut(tmp_path, capsys):
     path = tmp_path / "x.jsonl"
     path.write_bytes(b'{"n": 1}\n{"n": 2, "te')  # a write killed mid-line

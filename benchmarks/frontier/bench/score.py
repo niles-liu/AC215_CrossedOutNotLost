@@ -9,8 +9,11 @@ boundaries) is scored *marked*, *live* or *absent*.
 
 Choices the PREREG text leaves open, fixed here:
 - "List markers" are bullets (`-`, `*`, `+`, `•`); a numbered label such as `1.` is page text.
-- Code fences (``` or ~~~) are markup, never a strike. HTML entities are decoded. Tags other than
-  the strike markers become word breaks, and only real tag names count, so `<Party A>` is text.
+- GFM's single-tilde strikethrough marks too: `~` before a non-space opens, `~` after one closes,
+  on one line, neither part of a `~~` nor escaped; so `~5%~` is marked and `~ 5 ~` is text.
+- Code fences (three or more ` or ~) are markup, never a strike. HTML entities are decoded.
+  Tags other than the strike markers become word breaks, and only real tag names count, so
+  `<Party A>` is text.
   Marker delimiters vanish, so `~~semi-~~monthly` stays one token. Strike tags pair up by
   nesting, whichever of `<del>`, `<s>` and `<strike>` they are, and everything inside the
   outermost pair is marked; an unpaired one is a word break.
@@ -18,9 +21,10 @@ Choices the PREREG text leaves open, fixed here:
   output with no token left is no usable output: a failure.
 - A JSON verdict is read case-insensitively. An item without a text gives no token, as a word left
   out would; a `words` list with no item that has one fails to parse.
-- A JSON word's `confidence` written as a string counts as its number. `unsure` gives 0.5,
-  whatever the confidence; a boolean or any other non-number, or another verdict, gives none; a
-  struck item's probability goes to its struck tokens alone.
+- A JSON word's `confidence` written as a string counts as its number. A stray `unsure` (the
+  prompts offer `struck` and `clean` alone) reads as live and gives 0.5, whatever the confidence;
+  a boolean or any other non-number, or another verdict, gives none; a struck item's probability
+  goes to its struck tokens alone.
 - Joins go both ways: an output token equal to two adjacent ground-truth words joined aligns to
   both, and two adjacent output tokens equal to one ground-truth word joined align to it (hyphens
   ignored, edge punctuation kept inside the joined text).
@@ -54,8 +58,10 @@ from rapidfuzz import process
 from rapidfuzz.distance import Indel, Levenshtein
 
 COMBINING = frozenset("̴̵̶̷̸")
-FENCE = re.compile(r"^[ \t]*(?:```|~~~)[^\s`~]*[ \t]*$", re.M)  # a fence line, info string only
+# a fence line (three or more backticks or tildes, as CommonMark allows), info string only
+FENCE = re.compile(r"^[ \t]*(?:`{3,}|~{3,})[^\s`~]*[ \t]*$", re.M)
 MARKERS = re.compile(r"~~(.+?)~~|\[deleted:\s*(.*?)\]", re.S | re.I)
+TILDE = re.compile(r"(?<![~\\])~(?=[^\s~])([^~\n]*?[^\s~\\])~(?!~)")  # GFM's single tildes
 STRIKE_TAG = re.compile(r"<(/?)(?:del|s|strike)\b[^>]*>", re.I)
 DROP = re.compile(
     r"^[ \t]{0,3}#{1,6}(?=\s)"  # heading markers
@@ -115,6 +121,12 @@ def _parse_markdown(text: str) -> list[Token]:
     search = FENCE.sub(lambda m: " " * len(m.group()), text)  # a fence is never a marker
     for m in MARKERS.finditer(search):
         s, e = m.span(m.lastindex)
+        _flag(marked, s, e)
+        _flag(drop, m.start(), s)
+        _flag(drop, e, m.end())
+    outside = MARKERS.sub(lambda m: " " * len(m.group()), search)  # single tildes, outside those
+    for m in TILDE.finditer(outside):
+        s, e = m.span(1)
         _flag(marked, s, e)
         _flag(drop, m.start(), s)
         _flag(drop, e, m.end())
@@ -529,17 +541,27 @@ def score_page(
     return result
 
 
+CASCADE_GRID = ((0.05, 0.95), (0.3, 0.7), (0.4, 0.6))  # the cascade's bands beside the shipped one
+
+
 def uncertain(page: dict, tokens: list[Token] | None, lo: float, hi: float) -> set[int]:
     """The scored words the package leaves uncertain (PREREG, Scoring, the cascade): those with a
     token of `tokens` (P-scan's) aligned to them whose probability lies strictly between `lo` and
     `hi`. At either bound the package has decided: struck from `hi`, clean to `lo`."""
+    return uncertain_bands(page, tokens, {"band": (lo, hi)})["band"]
 
-    def unsure(k: int) -> bool:
+
+def uncertain_bands(page: dict, tokens: list[Token] | None,
+                    bands: dict[str, tuple[float, float]]) -> dict[str, set[int]]:  # fmt: skip
+    """`uncertain` for several named bands, from one alignment."""
+    rows = score_page(page, tokens, details=True)["details"]
+
+    def inside(k: int, lo: float, hi: float) -> bool:
         p = tokens[k].p_struck
         return p is not None and lo < p < hi
 
-    rows = score_page(page, tokens, details=True)["details"]
-    return {r["word"] for r in rows if any(unsure(k) for k in r["tokens"])}
+    return {name: {r["word"] for r in rows if any(inside(k, lo, hi) for k in r["tokens"])}
+            for name, (lo, hi) in bands.items()}  # fmt: skip
 
 
 def _live_text(words, scored, tokens, used) -> tuple[list[str], list[str]]:

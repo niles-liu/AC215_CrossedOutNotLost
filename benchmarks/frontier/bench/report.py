@@ -1,35 +1,45 @@
 """Results (PREREG.md, Primary endpoints, Statistics, Prompts): the four endpoints, R-best and the
-flagship check, the effort ablation, the results tables and the canary's drift check.
+flagship check, the effort ablation, the results tables and the canary's drift and window checks.
 
-    python -m bench report endpoints [test] [--without-failures]
+    python -m bench report endpoints [test]          # the claims, each tested with and without
+                                                     # failed pages; G0 and G1 beside them
     python -m bench report rbest [ladder]            # R-best, runner-up and image (ladder-tiled)
-    python -m bench report flagship-check            # each flagship's R-best against its runner-up
+    python -m bench report flagship-check            # each flagship's rung: R-best or runner-up
     python -m bench report ablation                  # low effort against the repeats' runs at high
     python -m bench report tables <stage>            # per arm and set, cluster, G0 stratum, the
                                                      # calibration and the cascade -> CSV
-    python -m bench report canary                    # drift between each model's canary runs
+    python -m bench report canary                    # drift between each model's canary runs,
+                                                     # and each model's test window
 
-G2's strict subset, the bills introduced after the cutoff, is reported beside G2 as the set
-`G2-strict` (PREREG, G2): in every table and endpoint, outside the Holm families.
+The endpoints are tested on G2 alone. G2's strict subset, the bills introduced after the cutoff,
+is reported beside G2 as the set `G2-strict` (PREREG, G2), with its p-values but outside the Holm
+families; G0 is reported pooled with its intervals, and G1 per cluster, neither tested.
 """
 
 import csv
 import json
 import math
 from collections import Counter
+from datetime import datetime, timedelta
 from fractions import Fraction
 
 import numpy as np
 
 from bench import plans
-from bench.common import RUNS, config, read_jsonl
+from bench.common import RUNS, config, provenance, read_jsonl
 from bench.score import COUNTS
 from bench.stats import bootstrap_ci, f1_sign_flip_p, holm, relabel_p, sign_flip_p, wilson
 
 MIN_STRUCK, MIN_CLUSTERS, ALPHA, POINT = 200, 6, 0.025, 0.01
+DELTA = Fraction(2, 100)  # rungs within 2 points of the fewest unmarked count as tied
+COST = {"R2": 0, "R3": 0, "R4": 1, "R5": 2, "R6": 3, "C2": 0, "C2-tiled": 1}  # cost tiers
+WORDINGS = (0, 1, 2, 3)  # endpoint 2: R1's base wording and its three paraphrases
 DRIFT_P = 0.025  # each of the canary's two tests (PREREG, Operations)
+WINDOW = timedelta(days=7)  # each model's test requests, between its canaries
 CANARY = {"struck_live": "struck", "live_marked": "live"}  # each count, and what it is out of
 STRICT = "G2-strict"
+# arms that agree with G1's ground truth by its construction: reported as such, never as results
+BY_CONSTRUCTION = {("P-native", "G1"), ("B-pm4llm", "G1")}
 QA_ANSWERS = ("live", "struck", "both", "neither", "failed")
 BINS = 10  # the reliability diagrams' equal-width bins
 MIN_BIN = 10  # a bin with fewer words is shown, not read
@@ -59,20 +69,31 @@ def _rate(num: float, den: float) -> float:
     return num / den if den else float("nan")
 
 
+def _refuse_partial(rows: list[dict], what: str) -> None:
+    if any(r.get("partial") for r in rows):
+        raise ValueError(f"{what} was scored with --partial; score it complete first")
+
+
 def metrics(rows: list[dict]) -> dict:
     """Pooled over the rows' sub-tokens (PREREG, Scoring); cost and seconds per page are Q5's,
-    the cost unknown (NaN) when any row lacks a price, never a silent zero."""
+    the cost unknown (NaN) when any row lacks a price, never a silent zero. `read_leakage` is
+    leakage among the struck sub-tokens the output read (live or marked), for handwriting, where
+    a system that can't read a struck word leaves it absent rather than live."""
     c = {k: sum(r.get(k, 0) for r in rows) for k in COUNTS}
     hits, misses = c["struck_marked"], c["struck_live"] + c["struck_absent"]
     tokens, n = c["struck"] + c["live"], len(rows)
     priced = all(r.get("priced", True) for r in rows)
     usd = sum(r.get("cost_usd") or 0 for r in rows) if priced else math.nan
+    listed = (
+        sum(r.get("cost_list_usd", r.get("cost_usd")) or 0 for r in rows) if priced else math.nan
+    )
     lat = [r["latency_s"] for r in rows if r.get("latency_s") is not None]
     return {
         "pages": n,
         "struck": c["struck"],
         "dropped": c["dropped"],  # sub-tokens that normalize to nothing, counted not scored
         "leakage": _rate(c["struck_live"], c["struck"]),
+        "read_leakage": _rate(c["struck_live"], c["struck_live"] + c["struck_marked"]),
         "over_marked": _rate(c["live_marked"], c["live"]),
         "over_absent": _rate(c["live_absent"], c["live"]),
         "unmarked": _rate(misses, c["struck"]),
@@ -85,22 +106,23 @@ def metrics(rows: list[dict]) -> dict:
         "refusal_rate": _rate(sum(r.get("status") == "refusal" for r in rows), n),
         "parse_failure_rate": _rate(sum(r.get("status") == "parse_error" for r in rows), n),
         "usd_per_1000": _rate(1000 * usd, n),
+        "usd_per_1000_list": _rate(1000 * listed, n),  # at list price, once promotions end
         "s_per_page": _rate(sum(lat), len(lat)),
     }
 
 
 # --------------------------------------------------------------------------------- endpoints
 
-RATE = ("struck", "struck_live", "live", "live_marked")  # columns for the rate claims
+RATE = ("struck", "struck_live", "live", "live_marked", "live_absent")  # the rate claims' columns
 F1 = ("struck_marked", "struck_live", "struck_absent", "live_marked")
 
 
-def clusters(
-    rows: list[dict], a: str, b: str, set_: str, keys: tuple, drop_failed=False
-) -> np.ndarray:
+def clusters(rows: list[dict], a: str, b: str, set_: str, keys: tuple, drop_failed=False,
+             ids: bool = False):  # fmt: skip
     """Per-cluster sums over the pages both arms scored in one set: `keys` of a, then of b; with
-    `drop_failed`, a page either arm failed leaves both sides (the sensitivity analysis). Clusters
-    are sorted, so the random sign patterns reproduce."""
+    `drop_failed`, a page either arm failed leaves both sides (PREREG, Scoring: failures).
+    Clusters enter in their IDs' order, so the random sign patterns reproduce; with `ids`, the IDs
+    come back too."""
     by = {(r["arm"], r["page_id"]): r for r in rows if r["set"] == set_ and "struck" in r}
     sums: dict[str, np.ndarray] = {}
     for arm, pid in by:
@@ -111,7 +133,9 @@ def clusters(
             continue
         row = np.array([x[k] for k in keys] + [y[k] for k in keys], dtype=float)
         sums[x["cluster"]] = sums.get(x["cluster"], 0) + row
-    return np.array([sums[k] for k in sorted(sums)]).reshape(-1, 2 * len(keys))
+    order = sorted(sums)
+    out = np.array([sums[k] for k in order]).reshape(-1, 2 * len(keys))
+    return (out, order) if ids else out
 
 
 def rate_test(c: np.ndarray, err: str, den: str, bound: float, above: bool) -> dict:
@@ -131,6 +155,14 @@ def rate_ci(c: np.ndarray, err: str, den: str) -> list[float]:
     return [est, *bootstrap_ci(c, lambda x: (x[..., e] - x[..., k + e]) / x[..., s])]
 
 
+def rate_by_cluster(c: np.ndarray, order: list[str], err: str, den: str) -> dict:
+    """rate_A − rate_B pooled and per cluster, with no interval: for sets with too few clusters to
+    read one from (G1, G2-strict)."""
+    k, e, s = len(RATE), RATE.index(err), RATE.index(den)
+    return {"pooled": _rate(c[:, e].sum() - c[:, k + e].sum(), c[:, s].sum()),
+            "per_cluster": {cid: _rate(x[e] - x[k + e], x[s]) for cid, x in zip(order, c)}}  # fmt: skip
+
+
 def _f1(x: np.ndarray, at: int) -> np.ndarray:
     """Pooled F1 from (marked, live, absent, false-alarm) columns starting at `at`; 0 when there
     is nothing to score, as in the F1 test."""
@@ -145,9 +177,13 @@ def f1_tests(c: np.ndarray) -> tuple[dict, dict, list[float]]:
     a = np.c_[c[:, 0], c[:, 1] + c[:, 2], c[:, 3]]
     b = np.c_[c[:, 4], c[:, 5] + c[:, 6], c[:, 7]]
     n = {"clusters": len(c), "struck": int(c[:, 0:3].sum())}
+    return {"p": f1_sign_flip_p(a, b), **n}, {"p": f1_sign_flip_p(b, a), **n}, f1_ci(c)
+
+
+def f1_ci(c: np.ndarray) -> list[float]:
+    """F1_A − F1_B, pooled, with its paired cluster bootstrap interval."""
     diff = float(_f1(c.sum(axis=0), 0) - _f1(c.sum(axis=0), 4)) if len(c) else math.nan
-    ci = [diff, *bootstrap_ci(c, lambda x: _f1(x, 0) - _f1(x, 4))]
-    return {"p": f1_sign_flip_p(a, b), **n}, {"p": f1_sign_flip_p(b, a), **n}, ci
+    return [diff, *bootstrap_ci(c, lambda x: _f1(x, 0) - _f1(x, 4))]
 
 
 def claim(endpoint: int, text: str, set_: str, tests: list[dict], ci=None) -> dict:
@@ -159,62 +195,150 @@ def claim(endpoint: int, text: str, set_: str, tests: list[dict], ci=None) -> di
             "insufficient": struck < MIN_STRUCK or n < MIN_CLUSTERS}  # fmt: skip
 
 
-def endpoints(stage: str = "test", drop_failed: bool = False) -> list[dict]:
-    """Every claim, its p-value and its Holm-adjusted p-value within its endpoint, plus the
-    numbers reported beside them; G2-strict's claims are shown unadjusted, outside the families.
-    `drop_failed` gives the sensitivity analysis. A stage scored with `--partial` is refused."""
-    rows = scores(stage)
-    if any(r.get("partial") for r in rows):
-        raise ValueError(f"{stage} was scored with --partial; score it complete first")
-    models = config("models")
-    out = []
+def r1_arm(model: str, wording: int) -> str:
+    """Endpoint 2's model side in one wording: R1's base (0) or a paraphrase."""
+    return f"{model}:R1:C2" + (f":p{wording}" if wording else "")
 
-    def pair(a: str, b: str, set_: str, keys: tuple = RATE) -> np.ndarray:
-        return clusters(rows, a, b, set_, keys, drop_failed)
+
+def endpoints(stage: str = "test") -> list[dict]:
+    """Every claim on G2, its p-value and its Holm-adjusted p-value within its endpoint, with the
+    numbers reported beside it. A claim's p is the larger of two analyses (PREREG, the decision
+    rule): failed pages scored worst case, and failed pages left out of both sides; both are
+    shown, with each arm's failures by kind. G2-strict's claims are shown unadjusted, outside the
+    families; G0 is reported pooled, with intervals, and G1 per cluster, neither tested. A
+    flagship whose answers were scored by version (`--split-versions`, PREREG, Operations) has its
+    claims shown on the pinned version's pages, outside the families too. A stage scored with
+    `--partial` is refused."""
+    rows = scores(stage)
+    _refuse_partial(rows, stage)
+    models = config("models")
+    split = {r["model"] for r in rows if "@" in r["arm"]}  # answers from two versions of a model
+    out: list[dict] = []
+
+    def pair(a: str, b: str, set_: str, keys: tuple = RATE, drop: bool = False) -> np.ndarray:
+        return clusters(rows, a, b, set_, keys, drop)
+
+    failed: dict[tuple, Counter] = {}
+    for r in rows:
+        if r.get("failed"):
+            failed.setdefault((r["arm"], r["set"]), Counter())[r["status"]] += 1
+
+    def failures(arms: list[str], set_: str) -> dict:
+        return {a: dict(failed.get((a, set_), {})) for a in dict.fromkeys(arms)}
+
+    def tested(endpoint: int, text: str, set_: str, tests, arms: list[str], ci, **extra) -> dict:
+        worst, without = tests(False), tests(True)
+        # the floors take both analyses' tests: a claim stands on both, so neither may be thin
+        c = claim(endpoint, text, set_, worst + without, ci)
+        p_worst, p_without = max(t["p"] for t in worst), max(t["p"] for t in without)
+        thin = {"struck_without_failures": min(t["struck"] for t in without),
+                "clusters_without_failures": min(t["clusters"] for t in without)}  # fmt: skip
+        return c | thin | {"p_worst_case": p_worst, "p_without_failures": p_without,
+                           "p": max(p_worst, p_without), "failures": failures(arms, set_),
+                           **extra}  # fmt: skip
 
     for k in (k for k, m in models.items() if m["role"] == "flagship"):
+        first = len(out)
         prov = models[k]["provider"]
-        rbest, image = plans.choice(prov, "rbest"), plans.choice(prov, "image")
-        for set_ in ("G0", "G1", "G2", STRICT):
-            c1, c2 = pair(f"{k}:R0:C1", "P-native", set_), pair(f"{k}:R0:C2", "P-native", set_)
-            ci = {i: rate_ci(c, "struck_live", "struck") for i, c in (("C1", c1), ("C2", c2))}
-            c4 = pair(f"{k}:R0:C1", f"{k}:R0:C2", set_)
-            if set_ == "G1":  # reported with its intervals, not tested
-                out.append(
-                    {"endpoint": 1, "claim": f"{k} R0 leakage − P-native", "set": set_, "ci": ci}
-                )
-                out.append({"endpoint": 4, "claim": f"{k} R0 leakage, C1 − C2", "set": set_,
-                            "ci": rate_ci(c4, "struck_live", "struck")})  # fmt: skip
-                continue
-            tests = [rate_test(c, "struck_live", "struck", 0.0, above=True) for c in (c1, c2)]
-            out.append(claim(1, f"P-native leaks less than {k} R0, on C1 and C2", set_, tests, ci))
-            c = pair(f"{k}:R1:C2", "P-native", set_)
-            tests = [
-                rate_test(c, "struck_live", "struck", POINT, above=False),
-                rate_test(c, "struck_live", "struck", -POINT, above=True),
-                rate_test(c, "live_marked", "live", POINT, above=False),
-            ]
-            ci = {
-                "leakage": rate_ci(c, "struck_live", "struck"),
-                "over_marked": rate_ci(c, "live_marked", "live"),
-            }
-            out.append(claim(2, f"{k} R1 C2 matches P-native", set_, tests, ci))
-            above, below, ci = f1_tests(pair(f"{k}:{rbest}:{image}", "P-scan", set_, F1))
-            c = pair(f"{k}:{rbest}:{image}", "P-native", set_, F1)  # the same pages
-            ci = {
-                "F1 model − P-scan": ci,
-                "P-native F1": float(_f1(c.sum(axis=0), 4)) if len(c) else math.nan,
-            }
-            out.append(claim(3, f"{k} {rbest} {image} F1 above P-scan", set_, [above], ci))
-            out.append(claim(3, f"P-scan F1 above {k} {rbest} {image}", set_, [below], ci))
-            out.append(claim(4, f"{k} R0 C1 leaks more than C2", set_,
-                             [rate_test(c4, "struck_live", "struck", 0.0, above=True)],
-                             rate_ci(c4, "struck_live", "struck")))  # fmt: skip
+        rung, image = plans.choice(prov, "flagship"), plans.choice(prov, "image")
+        best = f"{k}:{rung}:{image}"
+        c1, c2 = f"{k}:R0:C1", f"{k}:R0:C2"
+        r0 = c2  # endpoint 2's own baseline: the same model at R0 on C2
+        text_only = models[k].get("c1_route") == "text"
+        for set_ in ("G2", STRICT):
+            interval = set_ == "G2"  # G2-strict's few bills are shown per cluster instead
+            # 1: the package leaks less than the flagship at R0, on C1 and on C2
+            out.append(tested(
+                1, f"P-native leaks less than {k} R0, on C1 and C2", set_,
+                lambda d, s=set_: [rate_test(pair(x, "P-native", s, drop=d), "struck_live",
+                                             "struck", 0.0, above=True) for x in (c1, c2)],
+                [c1, c2, "P-native"],
+                {x: rate_ci(pair(x, "P-native", set_), "struck_live", "struck")
+                 for x in (c1, c2)} if interval else None,
+            ))  # fmt: skip
+
+            # 2: R1 is no worse than the package, in every wording: leakage and marked
+            # over-deletion within 1 point of P-native's, and absent over-deletion within 1 point
+            # of the same model's at R0
+            def e2(d: bool, s: str = set_) -> list[dict]:
+                tests = []
+                for w in WORDINGS:
+                    c = pair(r1_arm(k, w), "P-native", s, drop=d)
+                    tests += [rate_test(c, "struck_live", "struck", POINT, above=False),
+                              rate_test(c, "live_marked", "live", POINT, above=False),
+                              rate_test(pair(r1_arm(k, w), r0, s, drop=d), "live_absent", "live",
+                                        POINT, above=False)]  # fmt: skip
+                return tests
+
+            ci = {f"wording {w}": {
+                "leakage": rate_ci(pair(r1_arm(k, w), "P-native", set_), "struck_live", "struck"),
+                "over_marked": rate_ci(pair(r1_arm(k, w), "P-native", set_), "live_marked", "live"),
+                "over_absent_vs_r0": rate_ci(pair(r1_arm(k, w), r0, set_), "live_absent", "live"),
+            } for w in WORDINGS} if interval else None  # fmt: skip
+            arms = [*(r1_arm(k, w) for w in WORDINGS), r0, "P-native"]
+            out.append(tested(2, f"{k} R1 C2 is no worse than P-native, in every wording", set_,
+                              e2, arms, ci))  # fmt: skip
+
+            # 3: F1 at the flagship's R-best against P-scan, each direction its own hypothesis
+            f1 = {d: f1_tests(pair(best, "P-scan", set_, F1, d)) for d in (False, True)}
+            native = pair(best, "P-native", set_, F1)  # the same pages
+            ci = {"F1 model − P-scan": f1[False][2],
+                  "P-native F1": float(_f1(native.sum(axis=0), 4)) if len(native) else math.nan}  # fmt: skip
+            ci = ci if interval else None
+            for side, text in ((0, f"{k} {rung} {image} F1 above P-scan"),
+                               (1, f"P-scan F1 above {k} {rung} {image}")):  # fmt: skip
+                out.append(tested(3, text, set_, lambda d, x=side: [f1[d][x]],
+                                  [best, "P-scan"], ci))  # fmt: skip
+
+            # 4: the PDF route leaks more than the image, at R0
+            out.append(tested(
+                4, f"{k} R0 C1 leaks more than C2", set_,
+                lambda d, s=set_: [rate_test(pair(c1, c2, s, drop=d), "struck_live", "struck",
+                                             0.0, above=True)],
+                [c1, c2], rate_ci(pair(c1, c2, set_), "struck_live", "struck") if interval else None,
+                by_construction=text_only,
+            ))  # fmt: skip
+        out += _reported(rows, k, best, c1, c2, r0)
+        for r in out[first:]:
+            r |= {"model": k, "split_versions": k in split}
     for e in (1, 2, 3, 4):
-        family = [r for r in out if r["endpoint"] == e and "p" in r and not r["insufficient"]
-                  and r["set"] != STRICT]  # fmt: skip
+        family = [r for r in out if r["endpoint"] == e and r["set"] == "G2"
+                  and not r["insufficient"] and not r["split_versions"]]  # fmt: skip
         for r, adj in zip(family, holm([r["p"] for r in family])):
             r["p_holm"], r["holds"] = adj, adj < ALPHA
+    return out
+
+
+def _reported(rows: list[dict], k: str, best: str, c1: str, c2: str, r0: str) -> list[dict]:
+    """The endpoints' differences on G0, pooled with their intervals, and on G1 and G2-strict per
+    cluster, with no interval: reported, never tested."""
+    out = []
+    for set_ in ("G0", "G1", STRICT):
+
+        def diff(a: str, b: str, err: str, den: str, keys: tuple = RATE, s: str = set_):
+            c, order = clusters(rows, a, b, s, keys, ids=True)
+            return rate_ci(c, err, den) if s == "G0" else rate_by_cluster(c, order, err, den)
+
+        def f1_diff(a: str, b: str, s: str = set_):
+            c, order = clusters(rows, a, b, s, F1, ids=True)
+            if s == "G0":
+                return f1_ci(c)
+            pooled = float(_f1(c.sum(axis=0), 0) - _f1(c.sum(axis=0), 4)) if len(c) else math.nan
+            return {"pooled": pooled,
+                    "per_cluster": {cid: float(_f1(x, 0) - _f1(x, 4)) for cid, x in zip(order, c)}}  # fmt: skip
+
+        found = {
+            1: {x: diff(x, "P-native", "struck_live", "struck") for x in (c1, c2)},
+            2: {f"wording {w}": {
+                "leakage": diff(r1_arm(k, w), "P-native", "struck_live", "struck"),
+                "over_marked": diff(r1_arm(k, w), "P-native", "live_marked", "live"),
+                "over_absent_vs_r0": diff(r1_arm(k, w), r0, "live_absent", "live"),
+            } for w in WORDINGS},
+            3: {"F1 model − P-scan": f1_diff(best, "P-scan")},
+            4: {"C1 − C2 leakage": diff(c1, c2, "struck_live", "struck")},
+        }  # fmt: skip
+        out += [{"endpoint": e, "claim": f"{k}: reported, not tested", "set": set_,
+                 "ci" if set_ == "G0" else "by_cluster": v} for e, v in found.items()]  # fmt: skip
     return out
 
 
@@ -223,10 +347,16 @@ def endpoints(stage: str = "test", drop_failed: bool = False) -> list[dict]:
 
 def _cells(rows: list[dict], model: str, keys: list[tuple]) -> dict[tuple, list[dict]]:
     """A model's scored rows for the (rung, input) cells in `keys`, each restricted to the pages
-    all of those cells scored, so their rates compare the same pages."""
+    all of those cells scored, so their rates compare the same pages. G2-strict's copies of G2's
+    rows are left out."""
     cells: dict[tuple, list[dict]] = {}
     for r in rows:
-        if r["model"] == model and "struck" in r and (r["rung"], r["input"]) in keys:
+        if (
+            r["model"] == model
+            and "struck" in r
+            and r.get("set") != STRICT
+            and ((r["rung"], r["input"]) in keys)
+        ):
             cells.setdefault((r["rung"], r["input"]), []).append(r)
     common = (
         set.intersection(*({r["page_id"] for r in v} for v in cells.values())) if cells else set()
@@ -246,33 +376,79 @@ def _excess(cells: dict, base: tuple, key: tuple) -> Fraction:
                - Fraction(1, 100) for k in ("live_marked", "live_absent"))  # fmt: skip
 
 
-def _choose(cells: dict, base: tuple, options: list[tuple]) -> tuple[list[tuple], bool]:
-    """The options whose over-deletion, marked and absent, each stays no more than 1 point above
-    `base`'s, ordered by the share of struck sub-tokens left unmarked, ties to the cheaper. If
-    none does, the one that passes those limits by least alone, and True (PREREG, Prompts)."""
+def _unmarked(rows: list[dict]) -> Fraction:
+    """The share of struck sub-tokens left unmarked (live or absent); 2, worse than any share,
+    when there are none to read."""
+    u = _frac(rows, ("struck_live", "struck_absent"), "struck")
+    return u if u is not None else Fraction(2)
 
-    def rank(key: tuple) -> tuple:
-        unmarked = _frac(cells[key], ("struck_live", "struck_absent"), "struck")
-        cheap = metrics(cells[key])["usd_per_1000"]
-        return unmarked if unmarked is not None else Fraction(2), cheap
 
+def _cost(option: tuple) -> int:
+    rung, input_ = option
+    return COST.get(rung, 0) + COST.get(input_, 0)
+
+
+def _on(cells: dict, keys: list[tuple]) -> dict[tuple, list[dict]]:
+    """The keys' rows on the pages every one of them scored and none of them failed."""
+    pages = set.intersection(*({r["page_id"] for r in cells[k]} for k in keys))
+    pages -= {r["page_id"] for k in keys for r in cells[k] if r.get("failed")}
+    return {k: [r for r in cells[k] if r["page_id"] in pages] for k in keys}
+
+
+def _choose(cells: dict, base: tuple, options: list[tuple]) -> dict:
+    """The rule R-best, the image condition and each flagship's rung are chosen by (PREREG,
+    Prompts). An option failing more pages than `base` does, plus one, is out; `base` and the
+    rest are compared on the pages none of them failed. An option is eligible when its
+    over-deletion, marked and absent, each stays no more than 1 point above base's there. The
+    choice is the cheapest eligible option leaving at most DELTA more struck sub-tokens unmarked
+    than the eligible option leaving fewest, among equally cheap ones the one leaving fewer; the
+    runner-up is the eligible option, other than the choice, leaving fewest. With none eligible,
+    the choice is the option with the fewest failed pages, then the least excess over the limits
+    (each against base on the pages both answered), and there is no runner-up."""
     present = [o for o in options if o in cells]
-    ok = sorted((o for o in present if _excess(cells, base, o) <= 0), key=rank)
-    if ok or not present:
-        return ok, False
-    return [min(present, key=lambda o: (_excess(cells, base, o), rank(o)))], True
+    out = {"choice": None, "runner_up": None, "fallback": False, "eligible": [], "failed": {},
+           "unmarked": {}}  # fmt: skip
+    if base not in cells or not present:
+        return out
+    failed = {o: sum(bool(r.get("failed")) for r in cells[o]) for o in [base, *present]}
+    out["failed"] = {o: failed[o] for o in present}
+    kept = [o for o in present if failed[o] <= failed[base] + 1]
+    out["out_for_failures"] = [o for o in present if o not in kept]
+    on = _on(cells, [base, *dict.fromkeys(kept)])
+    u = {o: _unmarked(on[o]) for o in kept}
+    eligible = [o for o in kept if _excess(on, base, o) <= 0]
+    out["unmarked"] = {o: float(v) for o, v in u.items()}
+    out["eligible"] = eligible
+    if eligible:
+        floor = min(u[o] for o in eligible)
+        near = [o for o in eligible if u[o] <= floor + DELTA]
+        pick = min(near, key=lambda o: (_cost(o), u[o], options.index(o)))
+        rest = [o for o in eligible if o != pick]
+        out["choice"] = pick
+        out["runner_up"] = min(rest, key=lambda o: (u[o], _cost(o), options.index(o)), default=None)
+        return out
+
+    def excess(o: tuple) -> Fraction:
+        pair = _on(cells, [base, *dict.fromkeys([o])])
+        return _excess(pair, base, o)
+
+    out["choice"] = min(present, key=lambda o: (failed[o], excess(o), options.index(o)))
+    out["fallback"] = True
+    return out
 
 
 def rbest(stage: str = "ladder") -> dict[str, dict]:
-    """PREREG, Prompts: per provider, on its ladder model, the rung among R2–R6 leaving the fewest
-    struck sub-tokens unmarked, among those whose over-deletion, marked and absent, each stays no
-    more than 1 point above R0's; ties to the cheaper rung; with none within those limits, the
-    rung that passes them by least, and no runner-up. Then, at that rung, the image condition (C2
-    or C2-tiled) by the same rule, once `<stage>-tiled` has run R-best on C2-tiled (None until
-    then). Exact arithmetic, each choice on the pages its cells all scored."""
+    """PREREG, Prompts: per provider, on its ladder model, R-best among R2–R6 against R0 by
+    `_choose`'s rule, and the runner-up; then, at R-best, the image condition (C2 or C2-tiled) by
+    the same rule, once `<stage>-tiled` has run R-best on C2-tiled (None until then). Exact
+    arithmetic, each choice on the pages its cells all scored. A stage scored with `--partial`
+    is refused: a choice prereg-2 fixes stands on complete stages."""
     rows = scores(stage)
+    _refuse_partial(rows, stage)
     if (RUNS / f"{stage}-tiled" / "scores.jsonl").exists():
-        rows += scores(f"{stage}-tiled")
+        tiled = scores(f"{stage}-tiled")
+        _refuse_partial(tiled, f"{stage}-tiled")
+        rows += tiled
     out = {}
     for k, m in config("models").items():
         if m["role"] != "ladder":
@@ -281,24 +457,30 @@ def rbest(stage: str = "ladder") -> dict[str, dict]:
         cells = _cells(rows, k, [("R0", "C2"), *rungs])
         if ("R0", "C2") not in cells:
             continue
-        chosen, fallback = _choose(cells, ("R0", "C2"), rungs)
-        best, image = (chosen or [(None, None)])[0][0], None
-        ok = [] if fallback else [r for r, _ in chosen]
+        pick = _choose(cells, ("R0", "C2"), rungs)
+        best = pick["choice"][0] if pick["choice"] else None
+        image = None
         tiled = _cells(rows, k, [("R0", "C2"), (best, "C2"), (best, "C2-tiled")]) if best else {}
         if (best, "C2-tiled") in tiled:
-            image = _choose(tiled, ("R0", "C2"), [(best, "C2"), (best, "C2-tiled")])[0][0][1]
-        out_of_limits = [r for r, _ in rungs if (r, "C2") in cells and r not in ok]
-        out[m["provider"]] = {"model": k, "rbest": best, "fallback": fallback,
-                              "runner_up": (ok[1:] or [None])[0], "image": image, "eligible": ok,
-                              "ineligible": out_of_limits}  # fmt: skip
+            image = _choose(tiled, ("R0", "C2"), [(best, "C2"), (best, "C2-tiled")])["choice"][1]
+        out[m["provider"]] = {
+            "model": k, "rbest": best, "runner_up": (pick["runner_up"] or (None,))[0],
+            "fallback": pick["fallback"], "image": image,
+            "eligible": [r for r, _ in pick["eligible"]],
+            "out_for_failures": [r for r, _ in pick.get("out_for_failures", [])],
+            "unmarked": {r: v for (r, _), v in pick["unmarked"].items()},
+            "failed": {r: v for (r, _), v in pick["failed"].items()},
+        }  # fmt: skip
     return out
 
 
 def flagship_check(stage: str = "flagship-check") -> dict[str, dict]:
-    """Each flagship's R-best against its runner-up on the ladder's dev pages: if the runner-up
-    leaves fewer struck sub-tokens unmarked there, the ladder model's choice stands and the gap is
-    reported (PREREG, Prompts). A provider whose runner-up is `none` has nothing to compare."""
+    """Each flagship's rung (PREREG, Prompts): it runs R-best and the runner-up on the ladder's
+    dev pages and keeps whichever `_choose`'s rule ranks first, with R-best in R0's place; that
+    is `flagship` in config/choices.toml. A provider whose runner-up is `none` keeps R-best. A
+    stage scored with `--partial` is refused."""
     rows = scores(stage)
+    _refuse_partial(rows, stage)
     out = {}
     for k, m in config("models").items():
         if m["role"] != "flagship":
@@ -307,12 +489,16 @@ def flagship_check(stage: str = "flagship-check") -> dict[str, dict]:
             plans.choice(m["provider"], "rbest"),
             plans.choice(m["provider"], "runner_up"),
         )
+        if runner == "none":
+            out[k] = {"rbest": best, "runner_up": None, "flagship": best}
+            continue
         cells = _cells(rows, k, [(best, "C2"), (runner, "C2")])
         if len(cells) < 2:
             continue
-        u = {r: metrics(cells[(r, "C2")])["unmarked"] for r in (best, runner)}
-        out[k] = {"rbest": best, "runner_up": runner, "unmarked": u, "gap": u[best] - u[runner],
-                  "runner_up_better": u[runner] < u[best]}  # fmt: skip
+        pick = _choose(cells, (best, "C2"), [(best, "C2"), (runner, "C2")])
+        out[k] = {"rbest": best, "runner_up": runner, "flagship": pick["choice"][0],
+                  "unmarked": {r: v for (r, _), v in pick["unmarked"].items()},
+                  "failed": {r: v for (r, _), v in pick["failed"].items()}}  # fmt: skip
     return out
 
 
@@ -323,8 +509,7 @@ def ablation(stage: str = "ablation") -> dict[str, dict]:
     failures by kind; and the same without the pages any run failed (`without_failures`). Low's
     own run-to-run spread is not measured. A stage scored with `--partial` is refused."""
     every = scores(stage)
-    if any(r.get("partial") for r in every):
-        raise ValueError(f"{stage} was scored with --partial; score it complete first")
+    _refuse_partial(every, stage)
     rows = [r for r in every if "struck" in r and r["set"] != STRICT]
     out = {}
     for k, m in config("models").items():
@@ -478,33 +663,49 @@ def _brier_gap(pairs: list[tuple]) -> dict:
 
 
 def cascade(rows: list[dict]) -> list[dict]:
-    """PREREG, Scoring (exploratory): per model arm and set, its outcomes on the words P-scan
-    leaves uncertain (a token's `cnn_prob` strictly inside the model meta's band), against P-scan's
-    on the same words of the same pages (`pages` counts those with such a word); and the whole
-    pages with the model answering those words and P-scan the rest (`cascade_page_*`), against
-    P-scan's alone (`p_scan_page_*`)."""
-    pscan = {r["page_id"]: r for r in rows
-             if r["arm"] == "P-scan" and "uncertain" in r.get("subsets", {})}  # fmt: skip
+    """PREREG, Scoring (exploratory): per model arm, set and band (`uncertain` is the model meta's,
+    the others the fixed grid), the arm's outcomes on the words P-scan leaves uncertain (a token's
+    `cnn_prob` strictly inside the band), against P-scan's on the same words of the same pages;
+    the whole pages with the model answering those words and P-scan the rest (`cascade_page_*`),
+    against P-scan's alone (`p_scan_page_*`); how much is handed off (the uncertain sub-tokens'
+    share of P-scan's, and the share of pages with any, `handoff_*`); and its $ per 1,000 pages,
+    P-scan on every page and the model on the pages handed off. A page-level proxy for the app's
+    second look, which works on crops."""
+    pscan = {r["page_id"]: r for r in rows if r["arm"] == "P-scan" and r.get("subsets")}
     acc: dict[tuple, dict[str, list]] = {}
     for r in rows:
-        if ":" in r["arm"] and "uncertain" in r.get("subsets", {}) and r["page_id"] in pscan:
-            alone = pscan[r["page_id"]]
-            mine, theirs = r["subsets"]["uncertain"], alone["subsets"]["uncertain"]
-            a = acc.setdefault((r["arm"], r["set"]), {"mine": [], "theirs": [], "joint": [],
-                                                       "alone": []})  # fmt: skip
+        if ":" not in r["arm"] or not r.get("subsets") or r["page_id"] not in pscan:
+            continue
+        alone = pscan[r["page_id"]]
+        for band, mine in r["subsets"].items():
+            theirs = alone["subsets"].get(band)
+            if theirs is None:
+                continue
+            a = acc.setdefault((r["arm"], r["set"], band), {"mine": [], "theirs": [], "joint": [],
+                                                            "alone": [], "model": []})  # fmt: skip
             a["mine"].append(mine)
             a["theirs"].append(theirs)
             a["alone"].append(alone)
+            a["model"].append(r)
             a["joint"].append({k: alone.get(k, 0) - theirs.get(k, 0) + mine.get(k, 0)
                                for k in OUTCOMES})  # fmt: skip
     out = []
-    for (arm, set_), a in sorted(acc.items()):
+    for (arm, set_, band), a in sorted(acc.items()):
         if not any(a["theirs"]):  # P-scan left nothing uncertain on these pages
             continue
         m, t = metrics(a["mine"]), metrics(a["theirs"])
         joint, alone = metrics(a["joint"]), metrics(a["alone"])
-        out.append({"arm": arm, "set": set_, "pages": sum(map(bool, a["theirs"])),
+        handed = [bool(x.get("struck", 0) + x.get("live", 0)) for x in a["theirs"]]
+        scored = sum(x.get("struck", 0) + x.get("live", 0) for x in a["alone"])
+        words = sum(x.get("struck", 0) + x.get("live", 0) for x in a["theirs"])
+        priced = all(x.get("priced", True) for x in a["alone"] + a["model"])
+        usd = (sum(x.get("cost_usd") or 0 for x in a["alone"])
+               + sum(x.get("cost_usd") or 0 for x, h in zip(a["model"], handed) if h))  # fmt: skip
+        out.append({"arm": arm, "set": set_, "band": band, "pages": sum(handed),
                     "struck": m["struck"], "live": sum(c.get("live", 0) for c in a["mine"]),
+                    "handoff_sub_tokens": _rate(words, scored),
+                    "handoff_pages": _rate(sum(handed), len(handed)),
+                    "cascade_usd_per_1000": _rate(1000 * usd, len(handed)) if priced else math.nan,
                     **{k: m[k] for k in KEEP[1:]}, **{f"p_scan_{k}": t[k] for k in KEEP[1:]},
                     **{f"cascade_page_{k}": joint[k] for k in WHOLE},
                     **{f"p_scan_page_{k}": alone[k] for k in WHOLE}})  # fmt: skip
@@ -512,17 +713,19 @@ def cascade(rows: list[dict]) -> list[dict]:
 
 
 def tables(stage: str) -> list[dict]:
-    """Per arm and set, every metric (results.csv), and per cluster beside it (clusters.csv);
-    per G0 stratum (strata.csv); the QA probe's answers per arm (qa.csv); the calibration
-    (calibration.csv, its diagrams in calibration_bins.csv) and the cascade (cascade.csv). The
-    sensitivity analysis without failed pages is `endpoints --without-failures`."""
+    """Per arm and set, every metric (results.csv), a row that agrees with G1's ground truth by
+    its construction flagged, and per cluster beside it (clusters.csv); per G0 stratum
+    (strata.csv); the QA probe's answers per arm (qa.csv); the calibration (calibration.csv, its
+    diagrams in calibration_bins.csv) and the cascade (cascade.csv). The analysis without failed
+    pages is part of `endpoints`."""
     every = scores(stage)
     rows = [r for r in every if "struck" in r]
     out = []
     for arm in sorted({r["arm"] for r in rows}):
         for set_ in sorted({r["set"] for r in rows}):
             if mine := [r for r in rows if r["arm"] == arm and r["set"] == set_]:
-                out.append({"arm": arm, "set": set_, **metrics(mine)})
+                flag = {"by_construction": (arm, set_) in BY_CONSTRUCTION}
+                out.append({"arm": arm, "set": set_, **flag, **metrics(mine)})
     _csv(RUNS / stage / "results.csv", out)
     by_cluster: dict[tuple, list[dict]] = {}
     for r in rows:
@@ -568,20 +771,24 @@ def canary() -> list[dict]:
     three start runs, on the pages all four scored, for two counts (CANARY): struck sub-tokens left
     live, on the pages holding a strike, and live sub-tokens marked, on those holding live text.
     Each is `relabel_p`'s exact test, and p below DRIFT_P for either reads as drift. A model
-    missing a run is untested (`drift` None). Each run's leakage is reported beside it. Runs
-    scored with `--partial` are refused."""
+    missing a run is untested (`drift` None). Each run's leakage is reported beside it, and the
+    model's test window (`window`). Runs scored with `--partial` are refused."""
     runs = {n: scores(f"canary-{n}") for n in (1, 2, 3, 4)
             if (RUNS / f"canary-{n}" / "scores.jsonl").exists()}  # fmt: skip
-    if any(r.get("partial") for rs in runs.values() for r in rs):
-        raise ValueError("a canary run was scored with --partial; score it complete first")
+    _refuse_partial([r for rs in runs.values() for r in rs], "a canary run")
+    sent = _sent_times()
     out = []
-    for model in sorted({r["model"] for rs in runs.values() for r in rs if ":" in r["arm"]}):
+    canaried = {r["model"] for rs in runs.values() for r in rs if ":" in r["arm"]}
+    tested_models = {m for s in TEST_STAGES for m in sent.get(s, {})}  # a model with no canary too
+    for model in sorted(canaried | tested_models):
         mine = {
             n: v
             for n, rs in runs.items()
             if (v := [r for r in rs if r["model"] == model and "struck" in r])
         }
-        common = set.intersection(*({r["page_id"] for r in v} for v in mine.values()))
+        common = set.intersection(*({r["page_id"] for r in v} for v in mine.values())) if (
+            mine
+        ) else set()  # fmt: skip
         leak = {
             n: metrics([r for r in v if r["page_id"] in common])["leakage"] for n, v in mine.items()
         }
@@ -595,8 +802,54 @@ def canary() -> list[dict]:
                 p[count] = relabel_p(np.array(x)) if held else None
         tested = [v for v in (p or {}).values() if v is not None]
         out.append({"model": model, "pages": len(common), "leakage": leak, "p": p,
-                    "drift": min(tested) < DRIFT_P if tested else None})  # fmt: skip
+                    "drift": min(tested) < DRIFT_P if tested else None,
+                    "window": window(model, sent)})  # fmt: skip
     return out
+
+
+# a model's test requests, which its canaries bracket (the latency sample's included)
+TEST_STAGES = ("test", "fable", "qa", "latency")
+
+
+def _sent_times() -> dict[str, dict[str, list[datetime]]]:
+    """Per stage and model, when each request recorded was sent: its own start where the reply
+    records one, else its batch's submission, else when it was recorded."""
+    out: dict[str, dict[str, list[datetime]]] = {}
+    for stage in (*(f"canary-{n}" for n in (1, 2, 3, 4)), *TEST_STAGES):
+        submitted = {b["batch_id"]: b["submitted"]
+                     for b in read_jsonl(RUNS / stage / "batches.jsonl") if "submitted" in b}  # fmt: skip
+        for r in read_jsonl(RUNS / stage / "responses.jsonl"):
+            when = r.get("started") or submitted.get(r.get("batch_id")) or r.get("recorded")
+            if when:
+                out.setdefault(stage, {}).setdefault(r["model"], []).append(
+                    datetime.fromisoformat(when)
+                )
+    return out
+
+
+def window(model: str, sent: dict[str, dict[str, list[datetime]]]) -> dict | None:
+    """A model's test window (PREREG, Operations): from its first start canary sent to its last
+    end canary sent, within 7 days, its test requests sent inside it. An overrun, or a test
+    request outside the canaries, is reported beside the model's results; with no start canary,
+    every test request is outside; None before any test request. While the end canary is unsent
+    the window is open, and only the requests before its start are counted outside."""
+    tests = [t for s in TEST_STAGES for t in sent.get(s, {}).get(model, [])]
+    if not tests:
+        return None
+    start = [t for n in (1, 2, 3) for t in sent.get(f"canary-{n}", {}).get(model, [])]
+    end = sent.get("canary-4", {}).get(model, [])
+    first, last = min(tests), max(tests)
+    out = {"test_first": first.isoformat(), "test_last": last.isoformat(),
+           "start": min(start).isoformat() if start else None,
+           "end": max(end).isoformat() if end else None}  # fmt: skip
+    if not start:
+        return out | {"outside": len(tests)}
+    if not end:
+        return out | {"outside": sum(t < min(start) for t in tests)}
+    span = max(end) - min(start)
+    outside = sum(t < min(start) or t > max(end) for t in tests)
+    return out | {"days": span.total_seconds() / 86400, "overrun": span > WINDOW,
+                  "outside": outside}  # fmt: skip
 
 
 def _json(x) -> str:
@@ -619,8 +872,9 @@ def register(sub) -> None:
     cmd = p.add_subparsers(required=True, metavar="action")
     e = cmd.add_parser("endpoints")
     e.add_argument("stage", nargs="?", default="test")
-    e.add_argument("--without-failures", action="store_true", help="the sensitivity analysis")
-    e.set_defaults(func=lambda a: print(_json(endpoints(a.stage, a.without_failures))))
+    e.set_defaults(
+        func=lambda a: print(_json({"provenance": provenance(), "claims": endpoints(a.stage)}))
+    )
     for name, fn, default in (
         ("rbest", rbest, "ladder"),
         ("flagship-check", flagship_check, "flagship-check"),
@@ -628,8 +882,23 @@ def register(sub) -> None:
     ):
         c = cmd.add_parser(name)
         c.add_argument("stage", nargs="?", default=default)
-        c.set_defaults(func=lambda a, fn=fn: print(_json(fn(a.stage))))
+        c.set_defaults(
+            func=lambda a, fn=fn, name=name: print(
+                _json({"provenance": provenance(), name: fn(a.stage)})
+            )
+        )
     t = cmd.add_parser("tables")
     t.add_argument("stage")
-    t.set_defaults(func=lambda a: print(f"{len(tables(a.stage))} rows -> {RUNS / a.stage}"))
-    cmd.add_parser("canary").set_defaults(func=lambda a: print(_json(canary())))
+    t.set_defaults(func=_tables)
+    cmd.add_parser("canary").set_defaults(
+        func=lambda a: print(_json({"provenance": provenance(), "canary": canary()}))
+    )
+
+
+def _tables(args) -> None:
+    """`report tables`, with the code it ran at beside the CSVs (PREREG, Operations: Deviations)."""
+    rows = tables(args.stage)
+    (RUNS / args.stage / "tables-provenance.json").write_text(
+        _json(provenance()) + "\n", encoding="utf-8", newline="\n"
+    )
+    print(f"{len(rows)} rows -> {RUNS / args.stage}")

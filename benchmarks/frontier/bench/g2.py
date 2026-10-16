@@ -16,9 +16,12 @@ struck in the ground truth exactly when a drawn horizontal line crosses it.
 
 Selection: bills issued after the cutoff, the latest training cutoff any model states
 (config/models.toml); bills introduced after it first, then the most recently introduced others,
-until 12 bills have a usable page; then the bill with the most inline strikes (`<deleted-phrase>`)
-if it isn't in, since most bills strike whole sections. Per bill, up to 3 pages carrying struck
-text, those with at least 10% of their words live first, and the first page without.
+until 45 bills have a usable page, the bill with the most inline strikes (`<deleted-phrase>`)
+taking the last place if it isn't in by then, since most bills strike whole sections. Per bill,
+one page carrying struck text, the first with at least 10% of its words live, else the first; and
+for a strict bill (introduced after the cutoff), its first page without. One page per bill keeps
+G2's clusters many and alike in size, so no single bill decides a test. The three bills that
+follow in the same order are G2-dev, each with its struck page and its first page without.
 """
 
 import calendar
@@ -35,7 +38,7 @@ from bench.common import GT, ROOT, config, page_id, read_jsonl, rel, sha256_file
 from bench.fetch import BILLS
 from bench.score import _is_punct, match, normalize, tokens_from_text
 
-N_BILLS, STRUCK_PAGES, FREE_PAGES = 12, 3, 1
+N_BILLS, N_DEV_BILLS = 45, 3  # G2-test's bills, then G2-dev's: the bills after them in order
 MIN_COVERAGE = 0.98
 MIN_LIVE = 0.10  # a struck page with this share of its words live goes before a wholly struck one
 LOOKAHEAD = 30  # the next page's first words, see align_bill
@@ -240,31 +243,34 @@ def _live_share(page: dict) -> float:
     return sum(not w["struck"] for w in words) / len(words) if words else 0.0
 
 
-def pick(pages: list[dict]) -> list[dict]:
-    """A bill's G2 pages, in page order: up to 3 carrying struck text, those with at least 10% of
-    their words live before the rest, and the first without; none if no page carries struck text."""
+def pick(pages: list[dict], free: bool = False) -> list[dict]:
+    """A bill's G2 pages, in page order: the first page carrying struck text with at least 10% of
+    its words live, else the first carrying struck text; with `free`, also the first page without.
+    None if no usable page carries struck text."""
     usable = [p for p in pages if (p["coverage"] or 0) >= MIN_COVERAGE]
     struck = sorted(
         (p for p in usable if _n_struck(p)), key=lambda p: (_live_share(p) < MIN_LIVE, p["page"])
-    )[:STRUCK_PAGES]
-    free = [p for p in usable if not _n_struck(p)][:FREE_PAGES]
-    return sorted(struck + free, key=lambda p: p["page"]) if struck else []
+    )[:1]
+    clean = [p for p in usable if not _n_struck(p)][:1] if free else []
+    return sorted(struck + clean, key=lambda p: p["page"]) if struck else []
 
 
-def _bill(r: dict) -> tuple[list[dict], list[dict]]:
-    """A bill's G2 records and its coverage-report rows."""
+def _bill(r: dict, split: str) -> tuple[list[dict], list[dict]]:
+    """A bill's G2 records in `split` and its coverage-report rows: a strike-free page for a
+    strict bill in G2-test, and for every bill in G2-dev."""
     pdf, xml = BILLS / "pdf" / f"{r['package']}.pdf", BILLS / "xml" / f"{r['package']}.xml"
     if sha256_file(pdf) != r["pdf_sha256"] or sha256_file(xml) != r["xml_sha256"]:
         raise ValueError(f"{r['package']}: files differ from data/bills/manifest.jsonl")
     pages = align_bill(xml.read_bytes(), pdf)
-    kept = {p["page"] for p in pick(pages)}
+    kept = {p["page"] for p in pick(pages, free=r["strict"] or split == "dev")}
     report = [{"package": r["package"], "page": p["page"], "coverage": p["coverage"],
-               "struck_words": _n_struck(p), "kept": p["page"] in kept} for p in pages]  # fmt: skip
+               "struck_words": _n_struck(p), "kept": p["page"] in kept,
+               "split": split} for p in pages]  # fmt: skip
     records = [
         {
             "page_id": page_id("G2", r["package"], p["page"]),
             "set": "G2",
-            "split": "test",
+            "split": split,
             "doc": r["package"],
             "page": p["page"],
             "cluster": r["bill"],
@@ -286,7 +292,9 @@ def _bill(r: dict) -> tuple[list[dict], list[dict]]:
 
 
 def build() -> tuple[list[dict], list[dict]]:
-    """G2's pages and the coverage report for every page of every bill tried."""
+    """G2's pages, G2-test's then G2-dev's, and the coverage report for every page of every bill
+    tried. Bills go in order until N_BILLS have a usable page, the bill with the most inline
+    strikes taking the last place if it isn't in by then; G2-dev takes the next N_DEV_BILLS."""
     limit = cutoff()
     bills = [r for r in read_jsonl(BILLS / "manifest.jsonl") if r["issued"] > limit.isoformat()]
     for r in bills:
@@ -294,16 +302,18 @@ def build() -> tuple[list[dict], list[dict]]:
     # strict first, each newest first; the package name breaks ties
     bills.sort(key=lambda r: (r["strict"], r["introduced"] or "", r["package"]), reverse=True)
     inline = max(bills, key=lambda r: (r["struck_phrases"], r["package"]), default=None)
-    out, report = [], []
-    for r in bills:
-        if len({p["cluster"] for p in out}) == N_BILLS:
-            break
-        records, rows = _bill(r)
-        out, report = out + records, report + rows
-    tried = {x["package"] for x in report}
-    if inline and inline["struck_phrases"] and inline["package"] not in tried:
-        records, rows = _bill(inline)
-        out, report = out + records, report + rows
+    if inline is not None and not inline["struck_phrases"]:
+        inline = None
+    out, report, tried = [], [], set()
+    for split, n in (("test", N_BILLS), ("dev", N_DEV_BILLS)):
+        kept = 0
+        while kept < n and (todo := [r for r in bills if r["package"] not in tried]):
+            last = split == "test" and kept == n - 1
+            r = inline if last and inline and inline["package"] not in tried else todo[0]
+            tried.add(r["package"])
+            records, rows = _bill(r, split)
+            out, report = out + records, report + rows
+            kept += bool(records)
     return out, report
 
 
@@ -344,9 +354,10 @@ def drawn(page: pymupdf.Page) -> list[tuple[str, list[bool]]]:
 
 
 def check() -> bool:
-    """Stage B1 step 4: G2 rebuilds identically; on every kept page, each letter and digit of a
-    body word is struck in the ground truth exactly when a drawn line crosses it; the furniture
-    rule shown on two bills; at least 12 bills, with the strict subset counted."""
+    """Stage B1 step 4: G2 rebuilds identically; on every kept page, G2-dev's too, each letter
+    and digit of a body word is struck in the ground truth exactly when a drawn line crosses it;
+    the furniture rule shown on two bills; 45 bills in G2-test, with the strict subset counted,
+    and 3 others in G2-dev."""
     pages = read_jsonl(GT / "G2.jsonl")
     ok = pages == build()[0]
     print(f"{'ok  ' if ok else 'FAIL'} G2 rebuilds identically")
@@ -377,11 +388,15 @@ def check() -> bool:
         for p in (p for p in pages if p["doc"] == doc):
             furniture = " | ".join(w["text"] for w in p["words"] if w["furniture"])
             print(f"  {doc} p{p['page']} furniture: {furniture[:150]}")
-    bills = {p["cluster"] for p in pages}
-    strict = {p["cluster"] for p in pages if p["strict"]}
-    ok &= len(bills) >= N_BILLS
-    print(f"{'ok  ' if len(bills) >= N_BILLS else 'FAIL'} {len(bills)} bills, {len(pages)} pages, "
-          f"{len(strict)} bills in the strict subset (cutoff {cutoff()})")  # fmt: skip
+    test = [p for p in pages if p["split"] == "test"]
+    bills = {p["cluster"] for p in test}
+    dev = {p["cluster"] for p in pages if p["split"] == "dev"}
+    strict = {p["cluster"] for p in test if p["strict"]}
+    sized = len(bills) == N_BILLS and len(dev) == N_DEV_BILLS and not bills & dev
+    ok &= sized
+    print(f"{'ok  ' if sized else 'FAIL'} G2-test: {len(bills)} bills, {len(test)} pages, "
+          f"{len(strict)} bills in the strict subset (cutoff {cutoff()}); G2-dev: {len(dev)} "
+          f"other bills, {len(pages) - len(test)} pages")  # fmt: skip
     return ok
 
 
@@ -391,9 +406,11 @@ def _build(args) -> None:
     write_jsonl(GT / "G2-coverage.jsonl", report)
     blank = sum(r["coverage"] is None for r in report)
     dropped = sum(r["coverage"] is not None and r["coverage"] < MIN_COVERAGE for r in report)
-    print(f"G2: {len({p['cluster'] for p in pages})} bills, {len(pages)} pages; of {len(report)} "
-          f"pages tried, {dropped} fell under {MIN_COVERAGE:.0%} coverage and {blank} have no body "
-          f"words")  # fmt: skip
+    for split in ("test", "dev"):
+        mine = [p for p in pages if p["split"] == split]
+        print(f"G2-{split}: {len({p['cluster'] for p in mine})} bills, {len(mine)} pages")
+    print(f"of {len(report)} pages tried, {dropped} fell under {MIN_COVERAGE:.0%} coverage and "
+          f"{blank} have no body words")  # fmt: skip
 
 
 def register(sub) -> None:

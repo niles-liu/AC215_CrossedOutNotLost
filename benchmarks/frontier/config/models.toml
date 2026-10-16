@@ -7,6 +7,11 @@
 #   service_tier  "flex" for GPT-6: Azure's half-price tier, as Azure offers GPT-6 no batch
 #   cutoff     the stated training cutoff (or the release date where none is stated), with its
 #              source, as read on 2026-10-14 (Gemini 4 Argon's on 2026-10-15)
+#   c1_route   what the model gets from a PDF upload (C1): "image+text" (page images and the
+#              extracted text, by the provider's docs), or "text" (the text alone, so endpoint
+#              4's claim is tagged "by construction"); GPT-6's from the stage B1 smoke test
+#   max_output the model's own output maximum, set only where it is below the harness's 64,000
+#              (the smoke test shows it)
 # GPT-6's deployment names are account-specific: the env vars named here hold them (.env).
 
 [opus-5-5]
@@ -17,6 +22,7 @@ role = "flagship"
 batch = true
 cutoff = "2026-06"
 cutoff_source = "platform.claude.com/docs/en/models/opus-5-5/overview: Training data cutoff Jun 2026"
+c1_route = "image+text"
 
 [sonnet-5-5]
 provider = "anthropic"
@@ -26,6 +32,7 @@ role = "ladder"
 batch = true
 cutoff = "2026-06"
 cutoff_source = "platform.claude.com/docs/en/models/sonnet-5-5/overview: Training data cutoff Jun 2026"
+c1_route = "image+text"
 
 [haiku-5-5]
 provider = "anthropic"
@@ -35,6 +42,7 @@ role = "other"
 batch = true
 cutoff = "2026-06"
 cutoff_source = "platform.claude.com/docs/en/models/haiku-5-5/overview: Training data cutoff Jun 2026"
+c1_route = "image+text"
 
 [fable-5-1]
 provider = "anthropic"
@@ -44,6 +52,7 @@ role = "ceiling"
 batch = true
 cutoff = "2026-06"
 cutoff_source = "platform.claude.com/docs/en/models/fable-5-1/overview: Training data cutoff Jun 2026"
+c1_route = "image+text"
 
 [gemini-4-argon]
 provider = "google"
@@ -54,6 +63,7 @@ batch = true
 media_resolution = "ultra_high"   # undocumented for Gemini 4: "high" if Vertex rejects it (stage B1)
 cutoff = "2026-03"
 cutoff_source = "deepmind.google/models/model-cards/gemini-4-argon: knowledge cutoff March 2026"
+c1_route = "image+text"
 
 [gemini-3-8-flash]
 provider = "google"
@@ -64,6 +74,7 @@ batch = true
 media_resolution = "ultra_high"
 cutoff = "2026-03"
 cutoff_source = "deepmind.google/models/model-cards/gemini-3-8-flash: knowledge cutoff March 2026"
+c1_route = "image+text"
 
 [gpt-6-astra]
 provider = "openai"
@@ -76,6 +87,7 @@ image_detail = "original"
 deployment_env = "AZURE_OPENAI_DEPLOYMENT_GPT6_ASTRA"
 cutoff = "2026-04-30"
 cutoff_source = "developers.openai.com/api/docs/models/gpt-6-astra: Apr 30, 2026 knowledge cutoff"
+c1_route = "TBD (B1)"   # text only in a first Azure probe; the smoke test settles it
 
 [gpt-6-sol]
 provider = "openai"
@@ -88,6 +100,7 @@ image_detail = "original"            # "high" if Sol refuses original (stage B1)
 deployment_env = "AZURE_OPENAI_DEPLOYMENT_SOL"
 cutoff = "2026-04-20"
 cutoff_source = "developers.openai.com/api/docs/models/gpt-6-sol: Apr 20, 2026 knowledge cutoff"
+c1_route = "TBD (B1)"   # text only in a first Azure probe; the smoke test settles it
 
 [grok-4-7]
 provider = "xai"
@@ -98,6 +111,7 @@ batch = false                        # Grok 4.7 has no batch API
 image_detail = "high"
 cutoff = "2026-05"
 cutoff_source = "docs.x.ai/developers/grok-4-7: Knowledge cutoff May 2026"
+c1_route = "text"                # a PDF is a text format with a search tool, not the page
 
 [grok-4-3]
 provider = "xai"
@@ -108,3 +122,4 @@ batch = true
 image_detail = "high"
 cutoff = "2026-06-17"
 cutoff_source = "not stated; latest possible release date (x.ai/news/grok-amazon-bedrock, 2026-06-17)"
+c1_route = "text"                # a PDF is a text format with a search tool, not the page

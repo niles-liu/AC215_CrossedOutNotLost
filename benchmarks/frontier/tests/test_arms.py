@@ -35,6 +35,10 @@ def manifest(monkeypatch, tmp_path):
     monkeypatch.setattr(render, "manifest", lambda: rows)
     monkeypatch.setattr(render, "source_sha256", sources.__getitem__)
     monkeypatch.setattr(render, "PREREG1", tmp_path / "prereg1.json")  # nothing frozen yet
+    monkeypatch.setattr(render, "PREREG2", tmp_path / "prereg2.json")
+    monkeypatch.setattr(render, "GT", tmp_path)  # no G1 corrections
+    monkeypatch.setattr(render, "tags_in_force", lambda: [])  # nor any tag
+    monkeypatch.setattr(render, "tag_holds", lambda tag, path: True)  # each on its lists' commit
     return rows, sources
 
 
@@ -78,6 +82,46 @@ def test_once_frozen_a_test_page_must_be_what_prereg_1_tags(manifest):
             continue
         with pytest.raises(ValueError, match="plans freeze"):
             render.require_current(pages)
+
+
+def test_the_prereg_1_tag_without_its_lists_is_refused(manifest, monkeypatch):
+    monkeypatch.setattr(render, "tags_in_force", lambda: ["prereg-1"])
+    with pytest.raises(FileNotFoundError, match="prereg1.json is missing"):
+        render.require_current([PAGE])
+
+
+def test_the_prereg_2_tag_without_its_lists_is_refused(manifest, monkeypatch):
+    render.PREREG1.write_text(json.dumps({"g1_test_pages": [], "g1_documents": {}}), "utf-8")
+    monkeypatch.setattr(render, "tags_in_force", lambda: ["prereg-1", "prereg-2"])
+    with pytest.raises(FileNotFoundError, match="prereg2.json is missing"):
+        render.require_current([PAGE])
+
+
+def test_a_tag_on_a_commit_without_its_lists_is_refused(manifest, monkeypatch):
+    render.PREREG1.write_text(json.dumps({"g1_test_pages": [], "g1_documents": {}}), "utf-8")
+    render.PREREG2.write_text(json.dumps({"ground_truth": {}}), "utf-8")
+    monkeypatch.setattr(render, "tags_in_force", lambda: ["prereg-1", "prereg-2"])
+    render.require_current([PAGE])  # each tag on the commit that holds its lists
+    monkeypatch.setattr(render, "tag_holds", lambda tag, path: tag == "prereg-1")
+    with pytest.raises(FileNotFoundError, match="prereg-2 tag's commit doesn't hold"):
+        render.require_current([PAGE])  # tagged first, committed after: refused
+
+
+def test_once_prereg_2_is_frozen_a_test_pages_ground_truth_must_match(manifest, tmp_path):
+    rows, sources = manifest
+    g1 = {**PAGE, "set": "G1", "split": "test", "doc": "doc", "words": [{"text": "a"}]}
+    dev = {**PAGE, "set": "G1", "words": [{"text": "changed"}]}  # dev pages are never checked
+    render.PREREG1.write_text(json.dumps({"g1_test_pages": [g1["page_id"]],
+                                          "g1_documents": {"doc": "src-1"}}), encoding="utf-8")  # fmt: skip
+    digest = render.sha256_bytes(json.dumps(g1, sort_keys=True, ensure_ascii=False).encode())
+    render.PREREG2.write_text(json.dumps({"ground_truth": {g1["page_id"]: digest}}), "utf-8")
+    render.require_current([g1, dev])
+    relabelled = {**g1, "words": [{"text": "a", "struck": [[0, 1]]}]}
+    with pytest.raises(ValueError, match="ground truth differs from prereg2.json"):
+        render.require_current([relabelled])
+    fix = {"page_id": g1["page_id"], "word": 0, "text": "a", "label": "struck", "chars": "a"}
+    (tmp_path / "G1-corrections.jsonl").write_text(json.dumps(fix) + "\n", encoding="utf-8")
+    render.require_current([relabelled])  # the relabel is the one sanctioned change
 
 
 def test_a_cached_output_stands_only_while_its_input_and_environment_are_current(
