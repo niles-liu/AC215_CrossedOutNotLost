@@ -341,15 +341,10 @@ the call's own `clean_text` as a multiset of tokens (the orders differ), or the 
 `P-app:<version>`, in its own pinned environment and cache, fingerprinted and reported, and never
 used to choose a model.
 
-**Hosted OCR arms** (exploratory): Datalab's hosted Chandra, through its `/convert` endpoint in
-`accurate` mode with markdown out, each response's reported `versions` recorded.
-- **D-track:** with `extras=track_changes`, its redline model, which marks deletions `<del>…</del>`
-  and insertions `<ins>…</ins>`.
-- **D-plain:** the same conversion without the extra.
-
-Each runs on C1 and C2 of every G0–G2 test page and on G5's C2, in a window its canary checks
-as a model's does. They are set up (an account, the adapter, a smoke test on two dev pages) at stage
-B2; if they are not ready for the test run, they run later by addendum.
+**Hosted OCR arms** (exploratory): Datalab's hosted Chandra, as **D-track**, with its
+track-changes extra, which marks deletions `<del>…</del>`, and **D-plain**, the same conversion
+without it. They run after the test run, like stage B7's models: fixed by neither tag, they wait
+for an addendum, logged like a deviation, that fixes their route, settings and cells.
 
 **Model inputs**, all built by `render.py` and hashed:
 - **C1 PDF upload:** the page as a single-page PDF (PyMuPDF `insert_pdf`, annotations kept), sent

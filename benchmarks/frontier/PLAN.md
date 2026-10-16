@@ -199,8 +199,8 @@ out. Everything else is exploratory.
   its output, as two exploratory arms. **D-track** is its track-changes add-on, a "visual redline
   model" that marks deletions in PDFs and scans: the package's job sold as a product, and the
   closest commercial competitor found. **D-plain** is the plain conversion: does a top OCR model
-  keep struck text live by default? Cheap (about $10–16 per 1,000 pages, inside the free tier); set
-  up at stage B2.
+  keep struck text live by default? Cheap (about $10–16 per 1,000 pages, inside the free tier);
+  deferred to stage B7, after the frontier models.
 - **A later package:** a later package version or a retrained model runs as an extra exploratory
   arm (`P-app:<version>`), in its own pinned environment and cache, and never chooses a model.
 - **Deferred to stage B7, after the test run: the open-weights models.** The frontier models come
@@ -506,7 +506,8 @@ several times longer than markdown.
 - **A reserve of $80** above both caps is kept for G3 (about $5), G4 (about $35–60) and stage B4
   (about $14), their most at 1.5k thinking tokens a request, so the test run can't send into the
   app's own case; about $150 if the smoke tests think nearer 4k.
-- The hosted OCR arms: about $10, inside Datalab's free tier. Stage B7 is priced when it comes.
+- Stage B7 is priced when it comes: the hosted OCR arms, about $13 on the test pages, fit inside
+  Datalab's free tier.
 
 ## Order
 
@@ -517,9 +518,8 @@ several times longer than markdown.
   tag `prereg-1`.
 - **B2** The pilot on dev: the author's audit triage, then scorer fixes. The prompt ladder on dev,
   then R-best on C2-tiled: choose R-best and the image condition per provider, and each
-  flagship's rung. The notation check and the G2 span check. Set up the hosted OCR arms (an
-  account, the adapter, a smoke test). Set stages B1–B3's cap from the test run's dry run, and
-  tag `prereg-2`.
+  flagship's rung. The notation check and the G2 span check. Set stages B1–B3's cap from the test
+  run's dry run, and tag `prereg-2`.
 - **B3** The test run, batched where the provider allows (GPT-6 at Flex), with the G2 slice and
   G5: every arm, the flagships' R1 paraphrases, the Fable 5.1 subset, the QA probe, the
   interactive latency sample, the G1 error-rate sample's labels, the test-run audit, confidence
@@ -529,8 +529,8 @@ several times longer than markdown.
 - **B5** G3, the handwritten crops, once the crop input exists, and G4's logbook cells once their
   labels exist (targeted for November 2026), each by addendum.
 - **B6** More of G2, and the M+P tool arm, a small run first.
-- **B7** After the test run: the open-weights models, C3's degradation grid and the printed-and-
-  scanned pages, and P→M, each by addendum.
+- **B7** After the test run: the open-weights models, the hosted OCR arms, C3's degradation grid
+  and the printed-and-scanned pages, and P→M, each by addendum.
 
 ## Threats to validity, stated in the write-up
 

@@ -19,7 +19,7 @@ Stage B1, the build, revised after the plan review. No paid call has been made.
 | **G2** US Congress bills | 45 test bills (6 strict), one struck page each, plus the strict bills' strike-free pages: 51 pages. G2-dev: 3 more bills, 6 pages. Coverage 98–100% on every kept page, and all 45,104 letters and digits agree with the strikes GPO drew; the 100-span check is the author's, at stage B2. |
 | **G5** BRESSAY | All 133 struck test pages and 10 strike-free, 143; R0 runs on a 50-page core (40 struck pages holding 239 struck sub-tokens, and the 10). Every transcription parses; the archive is pinned by Zenodo's md5 and its sha256. |
 | **G4** logbooks | Outline in PREREG (cell crops, about 10 dev and 50 test pages), paid from the $80 reserve, target MS3 (Thu 11/12); waits on the collection and its labels. |
-| **Hosted OCR** | Planned: Datalab's D-track and D-plain, set up at stage B2. |
+| **Hosted OCR** | Datalab's D-track and D-plain: deferred to stage B7, after the frontier models (10/16). |
 | **Inputs** | C1, C1′, C2 and C2-tiled for all 681 pages of G0–G2, and C2 and C2-tiled for G5's 143, identical on a rebuild and tied to their sources' sha256; C3 waits for an addendum. |
 | **Free arms** | Run on all 504 dev pages with power throttling off: every page passes the `clean_text` check. P-scan takes about 11.3 CPU-seconds a page on one thread (a mean over the 504; about 6.8 s of wall time at default threads, over an earlier 30-page pilot list), the other arms a third of a second or less. The pilot's 34 pages, scored offline: [results/dev-free-arms/](results/dev-free-arms/). |
 | **Prompts** | R0–R6 drafted with three paraphrases each (the JSON rungs offer `struck` and `clean` only); R6's examples from `G0.dev-002.p0`, which no dev list draws; the dev lists drawn (34, 24, 20 and 10 pages). |
@@ -46,20 +46,21 @@ At kickoff, in order:
    token model puts stages B1–B2 at about $30–115. If the smoke tests think nearer 4k tokens a
    request than 1.5k, raise `reserve_usd` to about $150, and the $80 in PREREG, PLAN and the G4
    row above.
-3. **`prereg-1`:** fill every `TBD (B1)` in PREREG.md (the cap, GPT-6's route, the G2 cutoff
-   once the IDs are pinned, the lists by reference to `config/prereg1.json`) and commit; then
-   `plans freeze`, which refuses a dirty tree, a `TBD (B1)` left, an `expect` no smoke answer
-   reported, a held-back seed that doesn't match, a cap that isn't a number or a drop order other
-   than PREREG's; then commit `config/prereg1.json` and tag that commit `prereg-1` here (the
-   harness refuses a tag on a commit without it, and stage B2 without the tag). Release PREREG.md,
-   PLAN.md, `corpus_manifest.json` and `config/prereg1.json` in the package's public repo, links
-   to this README as plain text, and upload them to Zenodo (PLAN.md, Pre-registration). Then the
-   pilot.
+3. **`prereg-1`:** settle who labels the test audit and G1's error-rate sample, which PREREG
+   fixes (two annotators as written, the author, or an addendum after the run); fill every
+   `TBD (B1)` in PREREG.md (the cap, GPT-6's route, the G2 cutoff once the IDs are pinned, the
+   lists by reference to `config/prereg1.json`) and commit; then `plans freeze`, which refuses a
+   dirty tree, a `TBD (B1)` left, an `expect` no smoke answer reported, a held-back seed that
+   doesn't match, a cap that isn't a number or a drop order other than PREREG's; then commit
+   `config/prereg1.json` and tag that commit `prereg-1` here (the harness refuses a tag on a
+   commit without it, and stage B2 without the tag). Release PREREG.md, PLAN.md,
+   `corpus_manifest.json` and `config/prereg1.json` in the package's public repo, links to this
+   README as plain text, and upload them to Zenodo (PLAN.md, Pre-registration). Then the pilot.
 
-Needed later, with lead time: two annotators, named with their consent, by the start of stage B3
-(they label the G1 sample alongside the test run, then the test audit); a Datalab account
-(`DATALAB_API_KEY`) by stage B2; and G4's logbook pages, set aside before any of the project's
-training once the team picks the collection (ROADMAP, decision 4), labelled in time for MS3.
+Needed later, with lead time: the annotators, if PREREG keeps them, named with their consent by
+the start of stage B3 (they label the G1 sample alongside the test run, then the test audit); and
+G4's logbook pages, set aside before any of the project's training once the team picks the
+collection (ROADMAP, decision 4), labelled in time for MS3.
 
 ## Layout
 
