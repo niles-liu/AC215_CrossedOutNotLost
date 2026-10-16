@@ -1,6 +1,6 @@
 # Roadmap
 
-Working plan for MS2 to MS5, as of 2026-10-14. Two tracks are under way; everything under
+Working plan for MS2 to MS5, as of 2026-10-16. Two tracks are under way; everything under
 [Open to scope](#open-to-scope) is unclaimed. Every member must be able to explain every part at
 each TF meeting, so whoever builds a piece also walks the others through it.
 
@@ -20,13 +20,14 @@ each TF meeting, so whoever builds a piece also walks the others through it.
   AWS EKS draft and get ported to GKE.
 - **Graders must run the app without paid services.** Any LLM or VLM step stays on the evaluation
   path or has a free fallback.
-- **AI add-ons, proposed:** the frontier benchmark (it is the SOW's prompted-VLM baseline), an MCP
-  service (the course template has an `mcp-service/` slot), and a VLM second look at flagged or
-  uncertain cells that assists the reviewer and never makes the final call. Ruled out: RAG, an
-  agent running the pipeline, LLM-written summaries.
-- **Routing, the working idea:** each submitted page goes to the system the frontier benchmark
-  finds best for its kind of page (some mix of accuracy, cost and speed, chosen once the results
-  are in), free by default with paid models opt-in. Revisited when the results land.
+- **AI add-ons, proposed:** the frontier benchmark (with its logbook set G4, the SOW's
+  prompted-VLM baseline), an MCP service (the course template has an `mcp-service/` slot), and a
+  VLM second look at flagged or uncertain cells that assists the reviewer and never makes the final
+  call. Ruled out: RAG, an agent running the pipeline, LLM-written summaries.
+- **Routing, the default:** each submitted page goes to the system the frontier benchmark finds
+  best for its kind of page, by a rule its pre-registration fixes as an engineering default: the
+  free system with the fewest misses, and as the paid opt-in the cheapest system not shown to be
+  more than a point worse. Free by default; revisited when the results land.
 
 ## Milestones
 
@@ -48,10 +49,12 @@ MS2:
   from `pdf-strikethrough-detect`. It provides the `app:app` entrypoint and `/health` route that
   the Dockerfile and the k8s probes already expect.
 - Add `pdf-strikethrough-detect` to `pyproject.toml`.
-- Baseline B0: the released package, zero-shot, on logbook cells; the first experiment log.
-- Frontier benchmark stage B1 (its only API cost: about $5–15 of smoke tests), then the first
+- Zero-shot baseline Z0: the released package on logbook cells; the first experiment log.
+- Frontier benchmark stage B1 (its only API cost: about $5–10 of smoke tests), then the first
   pre-registration tag (`benchmarks/frontier/PLAN.md`). What is left before the first paid stage:
-  [Before kickoff](benchmarks/frontier/README.md#before-kickoff).
+  [Before kickoff](benchmarks/frontier/README.md#before-kickoff). Already in hand for MS2, offline
+  and free: [the package zero-shot on 34 printed dev pages](benchmarks/frontier/results/dev-free-arms/),
+  scored by the benchmark's harness. These are printed pages, not the SOW's logbook baselines.
 
 MS3:
 - A documented, tested API: detection, review decisions, export.
@@ -81,6 +84,11 @@ Later:
 Unclaimed work, as raw material. Each item gives its first milestone and what it depends on.
 
 **Data**
+- **Never train or tune on** the benchmark's held-out data: G0's dev, test or held-back seeds (the
+  generator with other seeds is fine), BRESSAY's test split (all 199 pages, the benchmark's G5), or
+  G4's logbook pages. The bill label factory writes to its own directory and takes only bill
+  versions published before G2's cutoff (2026-06-30). G3's HWG split is fixed, and its crops set
+  aside by document, before the first HWG training run.
 - **Logbook ingest:** pages for one collection plus the matching Old Weather transcriptions, into
   GCS under DVC. MS2. See [Data access](#data-access) for which collection.
 - **Bill label factory:** GovInfo bill XML marks deleted text, and aligned to the rendered PDF that
@@ -95,15 +103,19 @@ Unclaimed work, as raw material. Each item gives its first milestone and what it
 - **Labeling:** Label Studio over a few hundred hand-verified pages. Label flagged pages plus a
   random sample, so recall stays unbiased. Look-alike marks get their own categories
   (show-through, overwritten digits, archivist marks). Double-label a slice for agreement. Starts
-  at MS2 and runs throughout. About 50 pages, held out of all training, become the frontier
-  benchmark's logbook set: chosen by a person rather than by the package's flags, with a quota of
-  pages holding struck cells, and labelled with no arm's output in view, the package's included.
+  at MS2 and runs throughout. About 60 pages, held out of all training, become the frontier
+  benchmark's logbook set G4 (about 10 dev and 50 test pages, about 100 struck cells), due by MS3:
+  chosen by a person rather than by the package's flags, with a quota of pages holding struck
+  cells, and labelled with no arm's output in view, the package's included. Its cell scorer can be
+  the project's own evaluation module, which the MS3 evaluate step reuses.
 
 **Modeling**
-- **Baselines:** B0 is in the backend track. Still open: handwriting recognition with no deletion
-  handling, and the prompted VLM, which comes from the benchmark. By MS3.
-- **Fix CNN saturation:** the shipped CNN outputs 1.0 on clean and struck crops alike, so
-  abstention means nothing until it is fixed. The first modeling experiment.
+- **Baselines:** Z0 is in the backend track. Still open: handwriting recognition with no deletion
+  handling, and the prompted VLM, which comes from the benchmark's G4. By MS3.
+- **Check CNN saturation on handwriting:** on the benchmark's 504 printed dev pages the shipped CNN
+  is not saturated (of the words it scores, 64% get 0.15 or less and 22% exactly 1.0), so the
+  "1.0 on clean and struck crops alike" seen earlier needs measuring on handwritten and logbook
+  crops before abstention is built on it. The first modeling experiment.
 - **O1 handwriting model:** staged transfer, print → HWG → logbooks; split by document, not by
   crop; tracked in W&B, with one Vertex AI training run by MS3.
 - **O2 strike type:** HWG carries a strike-type label.
@@ -164,7 +176,9 @@ Checked 2026-10-09.
 - **The K′ metric:** with no strike flag and blanked disagreements, the SOW's headline metric may
   need redefining. Whether consensus blanks are the struck cells is itself worth testing.
 - **The SOW's "3–8×" redundancy** needs a source, or rewording, before the cost comparison uses it.
-- **Labeling hours:** hand verification and the benchmark's annotation draw on the same people.
+- **Labeling hours:** hand verification and the benchmark's annotation draw on the same people. The
+  benchmark's labelling now waits for its test run (about an hour each for the G1 sample, 2–3
+  hours for the test audit); before that, the author labels its pilot audit and G2 span check.
 - **Handwriting transfer may stall.** The SOW's fallback: spend more labels on flagged pages.
 - **Synthetic data gives positives and stroke shapes, not hard negatives;** don't present it as
   hard negatives. Crop accuracy on HWG is not pipeline accuracy.
