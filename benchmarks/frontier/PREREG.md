@@ -192,9 +192,9 @@ A seeded generator, `bench/g0.py`.
   drawn at stage B1 and kept private; only the sha256 of its decimal string is published:
   `031ad201d07a0c38a4d01b3563a2e19a0d198cd823da3162cd72ddef4a0d0e38`.
 - **Ground truth** is written by the generator from what it draws: each word's text, box and
-  struck character spans. Each test PDF's sha256 is tagged in `prereg-1` (TBD (B1)), with the
-  generator's commit, and each test page's ground-truth record's sha256 in `prereg-2`, as for every
-  set.
+  struck character spans. Each test PDF's sha256 is tagged in `prereg-1` (`config/prereg1.json`),
+  with the generator's commit, and each test page's ground-truth record's sha256 in `prereg-2`, as
+  for every set.
 
 ### G1 public redline corpus
 
@@ -226,7 +226,7 @@ A seeded generator, `bench/g0.py`.
   live (a strike stopping short of edge punctuation is a whole-word one). Each cell's share of the
   10 is proportional to its size, rounded by largest remainder (with more than 10 pages, no share
   exceeds its cell). A document with 10 or fewer struck pages gives them all. The dev documents,
-  the page list and every document's sha256 are tagged in `prereg-1`: TBD (B1).
+  the page list and every document's sha256 are tagged in `prereg-1`, in `config/prereg1.json`.
 - **Its error rate** is measured on a sample of G1-test words (see [The audit](#the-audit)).
 
 ### G2 US Congress bills
@@ -251,7 +251,7 @@ A seeded generator, `bench/g0.py`.
   first; and for a strict bill, also its first page without. The three bills that follow in the
   same order, each with its struck page and its first page without, are G2-dev; no later slice
   takes them. The bill lists, each bill's PDF and XML sha256s and the cutoff date are tagged in
-  `prereg-1`: TBD (B1).
+  `prereg-1`, in `config/prereg1.json`.
 - **Alignment:** the XML's words in document order, each flagged struck or not, with what GPO's
   stylesheet prints added (the cover's official title, the enacting clause, and labels such as
   "SEC. 2." and "TITLE I"), are aligned a page at a time to the PDF's body words (PyMuPDF,
@@ -315,7 +315,7 @@ Exploratory, in the test run.
   the core (40 pages holding 239), where R0 runs. It then draws the 10 strike-free pages with
   `.sample(sorted(free), 10)`, all in the core, so the core holds 50 pages. Each page is its own
   cluster. The page list, the core and each page's image and transcription sha256s are tagged in
-  `prereg-1`: TBD (B1).
+  `prereg-1`, in `config/prereg1.json`.
 - **Inputs:** C2 is the page's scan in RGB, widened when narrower to 1,700 px, the width of every
   other set's C2 (US Letter at 200 dpi), with Lanczos resampling and its aspect kept; BRESSAY's
   scans are mostly about 500 px wide. It is cut into C2-tiled bands as any page is. There is no C1
@@ -435,7 +435,7 @@ ladder and the repeats, two of G0-dev's pages and one of each G1-dev document's 
 and the rest hold a struck sub-token as scored; all the canary's pages hold one. The pilot and the
 ladder also take the same four G2-dev pages, three struck and one strike-free. Pages are drawn
 uniformly within their part (G0-dev, a G1-dev document, G2-dev) and kind, and R6's example page
-never is. All are listed in `prereg-1`: TBD (B1).
+never is. All are listed in `prereg-1`, in `config/prereg1.json`.
 
 **Paraphrases:** three of every rung, written and hashed before the pilot. Those of R0, R1 and
 R-best run on dev, and the flagships' R1 paraphrases also on G2-test's C2 pages, for endpoint 2.
