@@ -41,6 +41,18 @@ Add deps with `uv add <pkg>` (core) or `uv add --group <group> <pkg>`.
 - No comments unless the WHY is non-obvious
 - Tests go in `tests/`, filenames `test_*.py`
 
+## Held-out data: never train or tune on it
+
+The frontier benchmark's test data must never reach a model the project trains, tunes or selects:
+- G0's dev, test and held-back seeds (`benchmarks/frontier/config/seeds.toml`; the generator with
+  other seeds is fine)
+- BRESSAY's test split, all 199 pages (the benchmark's G5)
+- G4's logbook pages, once chosen
+- bill versions published after G2's cutoff (2026-06-30): the bill label factory writes to its own
+  directory and takes only earlier ones
+
+G3's HWG split is fixed, and its crops set aside by document, before the first HWG training run.
+
 ## Environment variables
 
 Copy `.env.example` to `.env` (gitignored). Required API keys for frontier benchmarks:

@@ -78,6 +78,11 @@ Later:
 Unclaimed work, as raw material. Each item gives its first milestone and what it depends on.
 
 **Data**
+- **Never train or tune on** the benchmark's held-out data: G0's dev, test or held-back seeds (the
+  generator with other seeds is fine), BRESSAY's test split (all 199 pages, the benchmark's G5), or
+  G4's logbook pages. The bill label factory writes to its own directory and takes only bill
+  versions published before G2's cutoff (2026-06-30). G3's HWG split is fixed, and its crops set
+  aside by document, before the first HWG training run.
 - **Logbook ingest:** pages for one collection plus the matching Old Weather transcriptions, into
   GCS under DVC. MS2. See [Data access](#data-access) for which collection.
 - **Bill label factory:** GovInfo bill XML marks deleted text, and aligned to the rendered PDF that
