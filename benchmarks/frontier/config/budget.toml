@@ -3,17 +3,17 @@
 # the smoke tests have run (`harness dry-run b2 --smoke` prices stage B2, choices not yet made
 # taken at their costliest), and prereg-1 fixes it. `cap_b3_usd` covers stages B1 to B3: set from
 # `harness dry-run b3` and fixed in prereg-2, no lower than the cells never dropped. `reserve_usd`
-# sits on top of it for G3's and G4's addenda and stage B4: $80, their most at 1.5k thinking
-# tokens a request (about $150 at 4k, set before prereg-1). At stage B3, `dropped` takes
-# drop_order's items, first to last, until the dry run fits, and `plans` leaves those cells out;
-# only drop_order's cells can ever be dropped.
-# Account limits, 2026-10-16: Anthropic's workspace stops at $200 a month, xAI's account at $200
-# shared with other use; Azure alerts at $150, and Google at $150 of gross charges over the run
-# (credits excluded, so about twice the net). prereg-2 lifts any below its provider's lines in
-# `harness dry-run b3`.
-cap_b2_usd = "TBD (B1)"
+# sits on top of it for G3's and G4's addenda and stage B4: $150, as the smoke tests saw several
+# arms think well past 4k tokens a request. At stage B3, `dropped` takes drop_order's items, first
+# to last, until the dry run fits, and `plans` leaves those cells out; only drop_order's cells can
+# ever be dropped.
+# Account limits, 2026-10-16: Anthropic's workspace stops at $200 a month, and xAI's team at its
+# prepaid balance, which BV tops up; Azure alerts at $150, and Google at $150 of gross charges
+# over the run (credits excluded, so about twice the net). prereg-2 lifts any below its provider's
+# lines in `harness dry-run b3`.
+cap_b2_usd = 250  # the smoke-priced dry run's $248.40, rounded up (10/16); about $40–70 expected
 cap_b3_usd = "TBD (B2)"
-reserve_usd = 80
+reserve_usd = 150
 drop_order = [
     "test:C1 marks",  # the flagships' C1 at R1 and R-best
     "test:C1prime",   # the flagships' C1′ at R0, on G0 and G2
