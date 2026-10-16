@@ -648,11 +648,11 @@ is tagged in `prereg-2` (TBD (B2)).
   later calls reuse, and each timed call starts once the process is idle (waiting at most 10 s).
 - **Latency:** an interactive sample of 30 test pages of G0–G2 and G5's core, stratified by set and
   drawn with seed `20261019`, per model (Fable 5.1 apart) at R-best on C2, sent one at a time (GPT-6
-  at the standard tier), timed from request to last byte, retries and back-off excluded (the SDKs'
-  own retries are off); a model's seconds per page come from this sample alone. The free arms are
-  timed on the same pages in a second pass, run the same way at the libraries' default threads,
-  which stops if an output differs from the cost pass's. Q5's seconds per page are reported for
-  these arms.
+  at the standard tier) from a process with the operating system's power throttling off, timed
+  from request to last byte, retries and back-off excluded (the SDKs' own retries are off); a
+  model's seconds per page come from this sample alone. The free arms are timed on the same pages
+  in a second pass, run the same way at the libraries' default threads, which stops if an output
+  differs from the cost pass's. Q5's seconds per page are reported for these arms.
 - **Repeats:** three runs of a 20-page dev subset at R0 and R-best on C2 per ladder model measure
   nondeterminism.
 - **Shared answers.** The repeats and the effort ablation are sent together, page by page, and

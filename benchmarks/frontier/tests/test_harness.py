@@ -349,6 +349,16 @@ def test_flex_is_billed_at_the_tier_served_and_timed_only_in_the_latency_sample(
     assert row["latency_s"] == 0.0
 
 
+def test_the_latency_sample_runs_with_power_throttling_off(run, monkeypatch):
+    run()
+    calls = []
+    monkeypatch.setattr(harness.arms, "full_speed", lambda: calls.append(True))
+    harness.submit("pilot")
+    assert not calls  # an untimed stage leaves the process as it was launched
+    harness.submit("latency")
+    assert calls == [True]
+
+
 def test_dry_run_prices_pending_requests_from_usage_seen(run):
     run(cells=[plans.Cell("fake", "R0", "C2")])
     harness.submit("smoke")  # the usage the dry run prices from

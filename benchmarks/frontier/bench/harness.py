@@ -30,7 +30,9 @@ again). A stage holding answers from two versions of a model is then refused at 
 or `score --split-versions` reports each version apart (PREREG, Operations). `submit` and
 `collect` hold a lock on the stage, so two stages can be sent at once, but each `submit` then
 prices against the cap without the other's requests still to go: send one stage at a time. The
-latency sample turns the SDKs' own retries off, so each timed call is one attempt.
+latency sample turns the SDKs' own retries off, so each timed call is one attempt, and Windows'
+power throttling, as the free arms' timing passes do: launched with no window, a process may
+otherwise be moved to slow cores.
 
 The repeats and the effort ablation share answers (`plans.SHARED`): a request one of them holds
 a final answer to from the model now pinned, or holds in a batch not yet collected, is not sent
@@ -461,21 +463,23 @@ def _chunks(reqs: list[Request]) -> list[list[Request]]:
 def submit(stage: str, models: list[str] | None = None, workers: int = 8,
            standard_tier: bool = False, resend_versions: bool = False) -> int:  # fmt: skip
     """Send the stage's pending requests: batches per model where the stage batches it, all of
-    them first, then the rest `workers` at a time (one at a time for the latency sample, which
-    times each call). A stage sharing answers sends the others' pending requests with its own,
-    page by page. Refused past the cap in force; a model sent request by request stops once its
-    next request's price no longer fits in what the cap leaves it, the price of the models after
-    it in this call kept for them (`_room`). With `standard_tier`, a test request bound for Flex
-    goes at the standard tier instead, once its model is 5 days into its window (PREREG,
-    Operations): the request is the same, so its answer is cached as Flex's would be, and billed
-    as served. With `resend_versions`, a test request answered by a version of its model no longer
-    pinned is sent again, its attempts counted afresh (PREREG, Operations: Model IDs); never a
-    canary's, whose start runs the end run is compared with."""
+    them first, then the rest `workers` at a time (one at a time, at full speed, for the latency
+    sample, which times each call). A stage sharing answers sends the others' pending requests
+    with its own, page by page. Refused past the cap in force; a model sent request by request
+    stops once its next request's price no longer fits in what the cap leaves it, the price of the
+    models after it in this call kept for them (`_room`). With `standard_tier`, a test request
+    bound for Flex goes at the standard tier instead, once its model is 5 days into its window
+    (PREREG, Operations): the request is the same, so its answer is cached as Flex's would be,
+    and billed as served. With `resend_versions`, a test request answered by a version of its
+    model no longer pinned is sent again, its attempts counted afresh (PREREG, Operations: Model
+    IDs); never a canary's, whose start runs the end run is compared with."""
     if (need := TAG_NEEDED.get(plans.group(stage))) and need not in tags_in_force():
         raise PermissionError(f"{stage} waits for the {need} tag (PREREG.md, What each tag fixes)")
     if resend_versions and stage not in TEST_STAGES:
         raise ValueError(f"only test requests are sent again under a new version, not {stage}'s")
-    workers = 1 if stage == "latency" else workers
+    if stage == "latency":  # timed: one call at a time, at full speed however it was launched
+        workers = 1
+        arms.full_speed()
     with lock(_lock(stage)):
         _refuse_mismatches(stage)
         reqs, meta = build(stage, write=True)

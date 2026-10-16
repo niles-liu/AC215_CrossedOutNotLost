@@ -102,8 +102,9 @@ def _pin_threads() -> None:
     ort.InferenceSession.__init__ = pinned
 
 
-def _full_speed() -> None:
-    """Turn Windows' power throttling off for this process (elsewhere, nothing to do)."""
+def full_speed() -> None:
+    """Turn Windows' power throttling off for this process (elsewhere, nothing to do): the free
+    arms' timing passes, and the models' latency sample (`harness submit latency`)."""
     if sys.platform != "win32":
         return
     import ctypes
@@ -133,7 +134,7 @@ def _start(name: str) -> None:
     if _pass not in (None, name):
         raise RuntimeError(f"this process ran the {_pass} pass; run the {name} pass in a new one")
     if _pass is None:
-        _full_speed()
+        full_speed()
         if name == "cost":
             _pin_threads()
     _pass = name

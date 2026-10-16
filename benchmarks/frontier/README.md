@@ -193,6 +193,6 @@ python -m bench g1 build && python -m bench harness score test  # apply them, re
 - **Timing.** The free arms' cost is CPU-seconds per page at the vCPU-hour price in
   `config/prices.toml`. `arms run` is the cost pass, with onnxruntime pinned to one thread;
   `--latency` re-times the same calls at default threads and stops if an output differs. Run both
-  on the machine named in `config/prices.toml`, overnight with nothing else running. Each pass
-  turns Windows' power throttling off for its own process: launched with no window, a throttled
-  pass took ten times the CPU-seconds.
+  on the machine named in `config/prices.toml`, overnight with nothing else running. Each pass,
+  like the models' latency sample (`harness submit latency`), turns Windows' power throttling off
+  for its own process: launched with no window, a throttled pass took ten times the CPU-seconds.
