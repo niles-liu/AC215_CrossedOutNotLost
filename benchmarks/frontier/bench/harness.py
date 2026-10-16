@@ -3,7 +3,7 @@ check, resubmission, the dry run and scoring.
 
     python -m bench harness dry-run <stage or group>... [--smoke]   # groups: b2, b3
     python -m bench harness submit <stage> [--model M ...] [--workers N] [--standard-tier]
-                                           [--resend-versions]
+                                           [--resend-versions] [--in-turn]
     python -m bench harness collect <stage>
     python -m bench harness status <stage>
     python -m bench harness score <stage> [--partial] [--split-versions]
@@ -30,8 +30,10 @@ again). A stage holding answers from two versions of a model is then refused at 
 or `score --split-versions` reports each version apart (PREREG, Operations). `submit` and
 `collect` hold a lock on the stage, so two stages can be sent at once, but each `submit` then
 prices against the cap without the other's requests still to go: send one stage at a time. The
-latency sample turns the SDKs' own retries off, so each timed call is one attempt, and Windows'
-power throttling, as the free arms' timing passes do: launched with no window, a process may
+models a stage sends request by request go at once, each `--workers` at a time at its own
+provider's rate limits (`--in-turn`: one after another). The latency sample goes one call at a
+time, with the SDKs' own retries off, so each timed call is one attempt, and Windows' power
+throttling off, as the free arms' timing passes do: launched with no window, a process may
 otherwise be moved to slow cores.
 
 The repeats and the effort ablation share answers (`plans.SHARED`): a request one of them holds
@@ -48,6 +50,7 @@ import statistics
 import threading
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import ExitStack
 from dataclasses import asdict, replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -387,30 +390,26 @@ def record(stage: str, model: dict, reply: Reply, meta: dict, attempt: int, batc
 
 
 def _send(stage: str, provider, req: Request, meta: dict, done: int, stop, trip: dict,
-          room: dict | None = None) -> None:  # fmt: skip
+          room: Room | None = None) -> None:  # fmt: skip
     """One request, resubmitted after a request error until it has had four attempts, and after a
     transient error up to MAX_TRANSIENT times this run (then it waits for the next run). The wait
     doubles with every retry, a capacity limit's from a longer start, and ends early when the run
     stops. Request errors and account errors count toward TRIP; a capacity limit neither counts
-    nor clears the count. Under a cap, `room` holds what the cap leaves the model (`_room`): an
-    attempt goes only if its price fits in what is left, which sets that price aside until the
-    attempt's cost replaces it, so an attempt costing more than its price shrinks the room for
-    the rest. The attempts already out finish."""
+    nor clears the count. Under a cap, `room` holds what the cap leaves the models sent with this
+    one (`Room`): an attempt goes only if its price fits in its model's part of the room, which
+    sets that price aside until the attempt's cost replaces it, so an attempt costing more than
+    its price shrinks the room for the rest. The attempts already out finish."""
     n, waits = done, 0
     while not stop.is_set():
-        if room is not None:
-            price_ = room["price"][req.custom_id]
-            with _LOCK:
-                if fits := room["left"] >= price_ - 1e-9:  # float sums: a nano-dollar's slack
-                    room["left"] -= price_
-            if not fits:
-                stop.set()
-                raise CapReached(f"{req.model}: the cap in force leaves no room for its next "
-                                 "request; its others wait (see `harness dry-run`)")  # fmt: skip
+        if room is not None and not room.take(req.model, req.custom_id):
+            if stop.is_set():  # its model stopped meanwhile: this request waits, as its others do
+                return
+            stop.set()
+            raise CapReached(f"{req.model}: the cap in force leaves no room for its next "
+                             "request; its others wait (see `harness dry-run`)")  # fmt: skip
         row = record(stage, req.model_config, provider.send(req), meta, n + 1)
         if room is not None:
-            with _LOCK:
-                room["left"] += price_ - (row["cost_usd"] or 0.0)
+            room.settle(req.model, req.custom_id, row["cost_usd"] or 0.0)
         status = row["status"]
         if status == "model_mismatch":
             stop.set()
@@ -460,17 +459,60 @@ def _chunks(reqs: list[Request]) -> list[list[Request]]:
     return out + [cur] * bool(cur)
 
 
+def _send_together(stage: str, group: list[str], mine: dict[str, list[Request]], meta: dict,
+                   atts: dict, room: Room | None, workers: int) -> dict[str, Exception]:  # fmt: skip
+    """Send the models of `group` request by request, all at once, each `workers` at a time, and
+    return what stopped each model that stopped. A model whose provider fails (ProviderDown), or
+    whose next request the cap leaves no room for (CapReached), stops alone: its requests not yet
+    begun return unsent and wait, and its part of the room goes to the others, as a model's part
+    does once it has sent everything. Anything else (a model mismatch, an error, Ctrl+C) stops
+    every model. Either way the attempts already out finish before this returns or raises."""
+    stops = {m: threading.Event() for m in group}
+    stopped: dict[str, Exception] = {}
+    provider_of = {m: providers.get(mine[m][0].model_config) for m in group}  # before any goes
+    with ExitStack() as pools:  # leaving it waits for every attempt already out
+        try:
+            jobs = {}
+            for model in group:
+                pool, trip = pools.enter_context(ThreadPoolExecutor(workers)), {"n": 0}
+                for r in mine[model]:
+                    job = pool.submit(_send, stage, provider_of[model], r, meta[r.custom_id],
+                                      len(counted(atts.get(r.custom_id))), stops[model], trip,
+                                      room)  # fmt: skip
+                    jobs[job] = model
+            unfinished = Counter(jobs.values())
+            for job in as_completed(jobs):
+                error, model = job.exception(), jobs[job]
+                unfinished[model] -= 1
+                if error is not None:
+                    if not isinstance(error, (ProviderDown, CapReached)):
+                        raise error  # an attempt still out after its model stopped is seen here
+                    if model not in stopped:  # the first reason; its other workers may raise too
+                        stopped[model] = error
+                        stops[model].set()
+                if room is not None and (model in stopped or not unfinished[model]):
+                    room.close(model)  # stopped, or sent everything: its part goes to the others
+        except BaseException:
+            for stop in stops.values():
+                stop.set()
+            raise
+    return stopped
+
+
 def submit(stage: str, models: list[str] | None = None, workers: int = 8,
-           standard_tier: bool = False, resend_versions: bool = False) -> int:  # fmt: skip
+           standard_tier: bool = False, resend_versions: bool = False,
+           in_turn: bool = False) -> int:  # fmt: skip
     """Send the stage's pending requests: batches per model where the stage batches it, all of
-    them first, then the rest `workers` at a time (one at a time, at full speed, for the latency
-    sample, which times each call). A stage sharing answers sends the others' pending requests
-    with its own, page by page. A batch the provider refuses, wholly or part way, leaves that
-    model's other requests pending while the other models go, and is raised once they have gone.
-    Refused past the cap in force; a model sent request by request stops once its next request's
-    price no longer fits in what the cap leaves it, the price of the models after it in this call
-    kept for them (`_room`). With `standard_tier`, a test request bound for Flex goes at the
-    standard tier instead, once its model is 5 days into its window (PREREG, Operations): the
+    them first, then the models sent request by request, all at once, each `workers` at a time
+    at its own provider's rate limits (`_send_together`). With `in_turn`, those models go one
+    after another, as the latency sample always does, one call at a time at full speed, since it
+    times each call. A stage sharing answers sends the others' pending requests with its own,
+    page by page. A batch the provider refuses, wholly or part way, leaves that model's other
+    requests pending while the other models go, and is raised once they have gone. Refused past
+    the cap in force; a model sent request by request stops once its next request's price no
+    longer fits in what the cap leaves it, the price of the models sent with it and after it in
+    this call kept for them (`Room`). With `standard_tier`, a test request bound for Flex goes at
+    the standard tier instead, once its model is 5 days into its window (PREREG, Operations): the
     request is the same, so its answer is cached as Flex's would be, and billed as served. With
     `resend_versions`, a test request answered by a version of its model no longer pinned is sent
     again, its attempts counted afresh (PREREG, Operations: Model IDs); never a canary's, whose
@@ -517,60 +559,45 @@ def submit(stage: str, models: list[str] | None = None, workers: int = 8,
         _run_meta()  # once, before any worker thread records
         down, capped, refused, over = [], [], [], 0.0
         # every batch first, as it goes in seconds; then the models sent request by request
-        mode_of = {r.model: meta[r.custom_id]["mode"] for r in todo}
-        order = sorted(dict.fromkeys(r.model for r in todo), key=lambda m: mode_of[m] != "batch")
-        for i, model in enumerate(order):
-            mine = [r for r in todo if r.model == model]
-            provider = providers.get(mine[0].model_config)
-            if meta[mine[0].custom_id]["mode"] == "batch":
-                for chunk in _chunks(mine):
-                    try:
-                        batch_id, ids, error = provider.submit_batch(chunk), None, None
-                    except providers.PartialBatch as e:  # recorded, so never sent again
-                        batch_id, ids, error = e.batch_id, e.custom_ids, e
-                    except Exception as e:  # nothing taken: its requests wait, the others go
-                        print(f"{model}: batch refused: {type(e).__name__}: {e}")
-                        refused.append(e)
-                        break
-                    ids = [r.custom_id for r in chunk] if ids is None else ids
-                    append_jsonl(RUNS / stage / "batches.jsonl", {
-                        "batch_id": batch_id, "model": model, "custom_ids": ids,
-                        "meta": {c: meta[c] for c in ids}, "submitted": now(),
-                    })  # fmt: skip
-                    print(f"{model}: batch {batch_id} with {len(ids)} requests")
-                    if error:
-                        refused.append(error)
-                        break
-                continue
-            later = set(order[i + 1 :])  # their price stays set aside for them
-            ahead = [meta[r.custom_id] for r in todo if r.model in later]
-            room = _room(stage, [meta[r.custom_id] for r in mine], ahead, seen, over)
-            stop, trip, stopped = threading.Event(), {"n": 0}, None
-            with ThreadPoolExecutor(workers) as pool:
-                jobs = [pool.submit(_send, stage, provider, r, meta[r.custom_id],
-                                    len(counted(atts.get(r.custom_id))), stop, trip, room)
-                        for r in mine]  # fmt: skip
+        mine = {m: [r for r in todo if r.model == m] for m in dict.fromkeys(r.model for r in todo)}
+        batched = [m for m, rs in mine.items() if meta[rs[0].custom_id]["mode"] == "batch"]
+        for model in batched:
+            provider = providers.get(mine[model][0].model_config)
+            for chunk in _chunks(mine[model]):
                 try:
-                    for job in as_completed(jobs):
-                        job.result()
-                except (ProviderDown, CapReached) as e:  # leave this model's requests pending
-                    stop.set()
-                    pool.shutdown(cancel_futures=True)
-                    # an attempt still out meanwhile may have met a mismatch: it stops the run
-                    for x in (j.exception() for j in jobs if j.done() and not j.cancelled()):
-                        if x is not None and not isinstance(x, (ProviderDown, CapReached)):
-                            raise x
-                    stopped = e
-                except BaseException:  # a mismatch, Ctrl+C: stop sending at all
-                    stop.set()
-                    pool.shutdown(cancel_futures=True)
-                    raise
-            if room is not None:  # what its attempts already out cost past its room passes the
-                over += max(0.0, -room["left"])  # cap, rather than take the later models' price
-            if stopped is not None:
-                (capped if isinstance(stopped, CapReached) else down).append(str(stopped))
-                continue
-            print(f"{model}: {len(mine)} requests sent")
+                    batch_id, ids, error = provider.submit_batch(chunk), None, None
+                except providers.PartialBatch as e:  # recorded, so never sent again
+                    batch_id, ids, error = e.batch_id, e.custom_ids, e
+                except Exception as e:  # nothing taken: its requests wait, the others go
+                    print(f"{model}: batch refused: {type(e).__name__}: {e}")
+                    refused.append(e)
+                    break
+                ids = [r.custom_id for r in chunk] if ids is None else ids
+                append_jsonl(RUNS / stage / "batches.jsonl", {
+                    "batch_id": batch_id, "model": model, "custom_ids": ids,
+                    "meta": {c: meta[c] for c in ids}, "submitted": now(),
+                })  # fmt: skip
+                print(f"{model}: batch {batch_id} with {len(ids)} requests")
+                if error:
+                    refused.append(error)
+                    break
+        online = [m for m in mine if m not in batched]
+        one_by_one = in_turn or stage == "latency"  # the latency sample: one call at a time
+        groups = [[m] for m in online] if one_by_one else [online] * bool(online)
+        for i, group in enumerate(groups):
+            later = {m for g in groups[i + 1 :] for m in g}  # their price stays set aside for them
+            ahead = [meta[r.custom_id] for m in later for r in mine[m]]
+            sent = [meta[r.custom_id] for m in group for r in mine[m]]
+            room = _room(stage, sent, ahead, seen, over)
+            stopped = _send_together(stage, group, mine, meta, atts, room, workers)
+            if room is not None:  # what attempts already out cost past the room passes the cap,
+                over += room.passed  # rather than take the later models' price
+            for model in group:
+                if model in stopped:
+                    error = stopped[model]
+                    (capped if isinstance(error, CapReached) else down).append(str(error))
+                else:
+                    print(f"{model}: {len(mine[model])} requests sent")
         if capped:
             raise CapReached("; ".join(capped + down))
         if down:
@@ -849,17 +876,93 @@ def _check_cap(stage: str, metas: list[dict], seen: tuple | None = None) -> None
                          f"passes the ${limit:.2f} cap; see `harness dry-run`")  # fmt: skip
 
 
+class Room:
+    """What the cap in force leaves the models a `submit` sends request by request together
+    (PREREG, Operations: the caps), shared by their workers. Each model starts with a part of
+    its own, the price of its requests, and the rest of the room is common slack. An attempt goes
+    only if its price fits in its model's part and the slack, and sets that price aside, from the
+    part first, until the attempt's cost replaces it in the part. So a model's next request goes
+    only if it fits in what the cap leaves after what is spent, what is in flight and the parts
+    kept for the other models; and an attempt costing more than its price takes its model's part,
+    then the slack, never another model's part. What a model's attempts come in under their price
+    stays in its part until the model stops or has sent everything, when its part goes back to
+    the slack: a tight cap may leave another model's requests for the next call, never spend past
+    it. A part overspent past the slack passes the cap (`passed`), as attempts already out finish
+    rather than take the price kept for the models still to go; an answer still out when its
+    model stopped pays that back first. Every change holds the lock: the workers share it."""
+
+    def __init__(self, left: float, price: dict[str, float], model_of: dict[str, str]) -> None:
+        """`left`: the room as the models start; `price`: each request's, by custom ID;
+        `model_of`: each request's model, the models in the order they go."""
+        self.price, self.passed, self.closed = price, 0.0, set()
+        self.part: dict[str, float] = {}
+        for cid, model in model_of.items():
+            self.part[model] = self.part.get(model, 0.0) + price[cid]
+        self.owed = dict.fromkeys(self.part, 0.0)  # what each model has passed the cap by
+        self.slack = left - sum(self.part.values())
+        for model in self.part:  # a room short of the parts: the first models give way, as a
+            give = min(self.part[model], max(0.0, -self.slack))  # model sent earlier did
+            self.part[model] -= give
+            self.slack += give
+        self.slack = max(0.0, self.slack)  # a room never starts below nothing
+        self._lock = threading.Lock()
+
+    def take(self, model: str, cid: str) -> bool:
+        """Set an attempt's price aside, or say it doesn't fit (or its model has stopped)."""
+        p = self.price[cid]
+        with self._lock:
+            # float sums: a nano-dollar's slack
+            if model in self.closed or self.part[model] + self.slack < p - 1e-9:
+                return False
+            own = min(max(self.part[model], 0.0), p)
+            self.part[model] -= own
+            self.slack -= p - own
+            return True
+
+    def settle(self, model: str, cid: str, cost: float) -> None:
+        """An attempt's cost replaces its price in its model's part; an overrun past the part
+        takes the slack next."""
+        with self._lock:
+            self.part[model] += self.price[cid] - cost
+            if self.part[model] < 0:
+                cover = min(-self.part[model], self.slack)
+                self.part[model] += cover
+                self.slack -= cover
+            if model in self.closed:  # an attempt out when its model stopped
+                self._release(model)
+
+    def close(self, model: str) -> None:
+        """A model that stops, or has sent everything: its part goes back to the slack."""
+        with self._lock:
+            self.closed.add(model)
+            self._release(model)
+
+    def _release(self, model: str) -> None:
+        left, self.part[model] = self.part[model], 0.0
+        if left >= 0:  # what passed the cap is paid back first
+            back = min(left, self.owed[model])
+            self.owed[model] -= back
+            self.passed -= back
+            self.slack += left - back
+        else:  # overspent: the slack covers what it can, and the rest passes the cap
+            cover = min(-left, self.slack)
+            self.slack -= cover
+            self.owed[model] += -left - cover
+            self.passed += -left - cover
+
+
 def _room(stage: str, mine: list[dict], ahead: list[dict], seen: tuple | None = None,
-          over: float = 0.0) -> dict | None:  # fmt: skip
-    """What the cap in force leaves a model sent request by request (`mine`), as it starts: the
-    cap, less what is spent, what is in flight in any stage's batches, and the price of the
-    requests to go after it in the same `submit` (`ahead`), all priced from `seen` as `_check_cap`
-    priced them; with each of its requests' price, which `_send` sets aside while the request is
-    out. A model sent earlier in the call may have spent past its room by what its attempts
-    already out cost over their price: that is `over`, given back here, so it passes the cap
-    rather than take this model's price. A room never starts below nothing, so spending from
-    outside the call (another stage's batch collected meanwhile) is never handed on as `over`.
-    Shared by the model's workers. None for the smoke tests, which come before any cap."""
+          over: float = 0.0) -> Room | None:  # fmt: skip
+    """What the cap in force leaves the models sent request by request together (`mine`, their
+    requests' meta), as they start: the cap, less what is spent, what is in flight in any stage's
+    batches, and the price of the requests to go after them in the same `submit` (`ahead`), all
+    priced from `seen` as `_check_cap` priced them. Models sent earlier in the call may have
+    spent past their room by what their attempts already out cost over their price: that is
+    `over`, given back here, so it passes the cap rather than take these models' price. A room
+    never starts below nothing, so spending from outside the call (another stage's batch
+    collected meanwhile) is never handed on as `over`; spending from outside meets the models
+    sent together at the next call, those sent `in_turn` as each starts. None for the smoke
+    tests, which come before any cap."""
     if plans.group(stage) == "b1":
         return None
     limit = plans.cap(stage, config("budget"))
@@ -868,7 +971,8 @@ def _room(stage: str, mine: list[dict], ahead: list[dict], seen: tuple | None = 
     by, missing = _priced([(stage, m) for m in ahead] + _in_flight_meta(), seen=seen)
     if limit is None or unpriced or missing:  # `_check_cap` refused all three before any send
         raise ValueError(f"{stage}: the cap can't be kept as requests go, so nothing more is sent")
-    return {"left": max(0.0, limit - spent() - sum(by.values()) + over), "price": price_of}
+    left = limit - spent() - sum(by.values()) + over
+    return Room(left, price_of, {m["custom_id"]: m["model"] for m in mine})
 
 
 def dry_run(stages: list[str], smoke: bool = False) -> float:
@@ -1107,9 +1211,11 @@ def register(sub) -> None:
                    help="test requests not final 5 days into the window: Flex's at the standard tier")  # fmt: skip
     s.add_argument("--resend-versions", action="store_true",
                    help="test requests answered by a version no longer pinned: sent again")  # fmt: skip
+    s.add_argument("--in-turn", action="store_true",
+                   help="the unbatched models one after another, not all at once")  # fmt: skip
     s.set_defaults(func=lambda a: print(
-        f"{submit(a.stage, a.model, a.workers, a.standard_tier, a.resend_versions)} requests "
-        "submitted"
+        f"{submit(a.stage, a.model, a.workers, a.standard_tier, a.resend_versions, a.in_turn)} "
+        "requests submitted"
     ))  # fmt: skip
     c = cmd.add_parser("collect", help="read finished batches")
     c.add_argument("stage")

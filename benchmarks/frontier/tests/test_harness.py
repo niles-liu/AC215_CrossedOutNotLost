@@ -3,6 +3,8 @@ check, resubmission, batches, shared answers, the dry run and the free arms' cos
 
 import json
 import math
+import random
+import threading
 import time
 from datetime import UTC, datetime, timedelta
 
@@ -694,7 +696,8 @@ def slow(monkeypatch, model, seconds):
         time.sleep(seconds) if req.model == model else None) or send(self, req))  # fmt: skip
 
 
-def test_an_overrun_never_takes_the_price_set_aside_for_the_models_after_it(guarded, run):
+@pytest.mark.parametrize("in_turn", [False, True])
+def test_an_overrun_never_takes_the_price_set_aside_for_the_other_models(guarded, run, in_turn):
     second_model()
     run(cells=[plans.Cell("fake2", "R0", "C2")])
     harness.submit("smoke")  # fake2's own usage, priced like fake's
@@ -703,15 +706,16 @@ def test_an_overrun_never_takes_the_price_set_aside_for_the_models_after_it(guar
     run(cells=cells, fake_text="one two three four five")  # fake's answers: 1.6 times the price
     harness.config("budget")["cap_b2_usd"] = harness.spent() + 3.2 * guarded
     with pytest.raises(harness.CapReached, match="fake: "):
-        harness.submit("pilot", workers=1)
+        harness.submit("pilot", workers=1, in_turn=in_turn)
     # fake's second request would fit in the cap's room, but only by taking fake2's price
     sent = sorted((a[0]["model"], a[0]["rung"]) for a in responses().values())
     assert sent == [("fake", "R0"), ("fake2", "R0")]
 
 
+@pytest.mark.parametrize("in_turn", [False, True])
 @pytest.mark.parametrize("workers", [1, 8])
 def test_attempts_already_out_pass_the_cap_rather_than_take_a_later_models_price(
-    guarded, run, monkeypatch, workers
+    guarded, run, monkeypatch, workers, in_turn
 ):
     second_model()
     run(cells=[plans.Cell("fake2", "R0", "C2")])
@@ -723,7 +727,8 @@ def test_attempts_already_out_pass_the_cap_rather_than_take_a_later_models_price
     spent = harness.spent()
     harness.config("budget")["cap_b2_usd"] = spent + (workers + 4) * guarded * (1 + 1e-9)
     slow(monkeypatch, "fake", 0.5 if workers > 1 else 0)
-    assert harness.submit("pilot", workers=workers) == workers + 4  # fake2's four all went
+    # fake2's four all went
+    assert harness.submit("pilot", workers=workers, in_turn=in_turn) == workers + 4
     sent = [a[-1]["model"] for a in responses().values()]
     assert sent.count("fake") == workers and sent.count("fake2") == 4
     assert harness.spent() - spent > (workers + 4) * guarded  # past the cap by fake's overrun
@@ -791,9 +796,303 @@ def test_spending_from_outside_the_call_is_never_handed_on_as_an_overrun(
 
     monkeypatch.setattr(fake.Fake, "send", meanwhile)
     with pytest.raises(harness.CapReached):
-        harness.submit("pilot", workers=1)
+        harness.submit("pilot", workers=1, in_turn=True)  # in turn: each room set as it starts
     # fake2 starts with no room, and must not hand that on to fake3 as an overrun of its own
     assert [a[-1]["model"] for a in responses().values()] == ["fake"]
+
+
+@pytest.mark.parametrize(("stage", "in_turn", "most"), [
+    ("pilot", False, 2),  # the two models at once, each one call at a time
+    ("pilot", True, 1),  # one model, then the other
+    ("latency", False, 1),  # timed: one call at a time across every model, whatever is asked
+])  # fmt: skip
+def test_the_models_sent_request_by_request_go_at_once_but_the_latency_sample_one_call_at_a_time(
+    run, monkeypatch, stage, in_turn, most
+):
+    second_model()
+    run(cells=[plans.Cell(m, r, "C2") for m in ("fake", "fake2") for r in ("R0", "R1")])
+    out, guard, send = {"now": 0, "most": 0}, threading.Lock(), fake.Fake.send
+
+    def counted(self, req):
+        with guard:
+            out["now"] += 1
+            out["most"] = max(out["most"], out["now"])
+        time.sleep(0.1)
+        with guard:
+            out["now"] -= 1
+        return send(self, req)
+
+    monkeypatch.setattr(fake.Fake, "send", counted)
+    assert harness.submit(stage, workers=1, in_turn=in_turn) == 4
+    assert out["most"] == most
+
+
+def test_in_turn_sends_the_models_one_after_another(run):
+    second_model()
+    run(cells=[plans.Cell(m, r, "C2") for m in ("fake", "fake2") for r in ("R0", "R1", "R2")])
+    _, meta = harness.build("pilot")
+    assert harness.submit("pilot", in_turn=True) == 6
+    assert [meta[c]["model"] for c in fake.CALLS] == ["fake"] * 3 + ["fake2"] * 3
+
+
+def test_a_mismatch_in_one_model_stops_the_models_sent_with_it(run, monkeypatch):
+    second_model()
+    cells = [plans.Cell("fake", "R0", "C2")]
+    cells += [plans.Cell("fake2", "R0", "C2", repeat=i) for i in range(1, 21)]
+    run(cells=cells, reported_model="fake-9")  # fake's answer names another model
+    slow(monkeypatch, "fake2", 0.05)
+    with pytest.raises(harness.ModelMismatch):
+        harness.submit("pilot", workers=1)
+    sent = [a[-1]["model"] for a in responses().values()]
+    assert sent.count("fake") == 1 and sent.count("fake2") < 20
+
+
+def test_ctrl_c_stops_every_model_once_the_attempts_out_have_finished(run, monkeypatch):
+    second_model()
+    cells = [plans.Cell(m, "R0", "C2", repeat=i) for m in ("fake", "fake2") for i in range(1, 11)]
+    run(cells=cells)
+    send, real = fake.Fake.send, harness.as_completed
+    monkeypatch.setattr(fake.Fake, "send", lambda self, req: time.sleep(0.05) or send(self, req))
+
+    def interrupted(jobs):
+        for i, job in enumerate(real(jobs)):
+            if i == 2:
+                raise KeyboardInterrupt
+            yield job
+
+    monkeypatch.setattr(harness, "as_completed", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        harness.submit("pilot", workers=1)
+    assert len(fake.CALLS) < 20  # the rest never went
+    # nothing was still out when `submit` raised: every call made has its attempt recorded
+    assert len(fake.CALLS) == sum(len(a) for a in responses().values())
+
+
+def test_a_provider_that_fails_to_start_stops_the_call_before_any_model_sends(run, monkeypatch):
+    second_model()
+    run(cells=[plans.Cell(m, "R0", "C2") for m in ("fake", "fake2")])
+    get = harness.providers.get
+
+    def broken(model):
+        if model["id"] == "fake-2":
+            raise RuntimeError("fake2: no key")
+        return get(model)
+
+    monkeypatch.setattr(harness.providers, "get", broken)
+    with pytest.raises(RuntimeError, match="no key"):
+        harness.submit("pilot")
+    assert not fake.CALLS
+
+
+def test_a_model_that_stops_hands_its_part_of_the_room_to_the_models_still_sending(
+    guarded, run, monkeypatch
+):
+    second_model()
+    run(cells=[plans.Cell("fake2", "R0", "C2")])
+    harness.submit("smoke")  # fake2's own usage, priced like fake's
+    harness.config("models")["fake2"] |= {"fail_times": 99, "fail_error": "APIConnectionError: x"}
+    monkeypatch.setattr(harness, "TRIP", 1)  # fake2 stops at its first error
+    cells = [plans.Cell("fake", r, "C2") for r in ("R0", "R1", "R2")]
+    cells += [plans.Cell("fake2", r, "C2") for r in ("R0", "R1", "R2", "R3")]
+    run(cells=cells, fake_text="one two three four five")  # fake's answers: 1.6 times the price
+    harness.config("budget")["cap_b2_usd"] = harness.spent() + 7 * guarded * (1 + 1e-9)
+    slow(monkeypatch, "fake", 0.3)  # fake2 has stopped before fake's first answer is back
+    with pytest.raises(harness.ProviderDown, match="fake2"):
+        harness.submit("pilot", workers=1)
+    # fake's overruns spend its own part by its third request, which goes in the part fake2 left
+    assert harness.status("pilot") == {"fake": {"ok": 3}, "fake2": {"pending": 4}}
+
+
+def test_a_stopped_models_part_goes_to_the_others_at_once_not_when_its_last_attempt_is_back(
+    guarded, run, monkeypatch
+):
+    second_model()
+    run(cells=[plans.Cell("fake2", "R0", "C2")])
+    harness.submit("smoke")  # fake2's own usage, priced like fake's
+    harness.config("models")["fake2"] |= {"fail_times": 99, "fail_error": "APIConnectionError: x"}
+    monkeypatch.setattr(harness, "TRIP", 1)  # fake2 stops at its first error
+    cells = [plans.Cell(m, r, "C2") for m in ("fake", "fake2") for r in ("R0", "R1", "R2")]
+    run(cells=cells, fake_text="one two three four five")  # fake's answers: 1.6 times the price
+    harness.config("budget")["cap_b2_usd"] = harness.spent() + 6 * guarded * (1 + 1e-9)
+    send = fake.Fake.send
+
+    def timed(self, req):  # fake2's R1 is still out long after its R0 stopped fake2
+        late = req.model == "fake2" and req.parts[0].text.startswith("R1")
+        time.sleep(0.3 if req.model == "fake" else 1.5 if late else 0)
+        return send(self, req)
+
+    monkeypatch.setattr(fake.Fake, "send", timed)
+    with pytest.raises(harness.ProviderDown, match="fake2"):
+        harness.submit("pilot", workers=2)
+    # fake's third request goes at 0.3 s, in the part fake2 left when it stopped
+    assert harness.status("pilot")["fake"] == {"ok": 3}
+
+
+@pytest.mark.parametrize("in_turn", [False, True])
+def test_a_model_that_has_sent_everything_hands_what_it_left_unspent_to_the_others(
+    guarded, run, monkeypatch, in_turn
+):
+    second_model(fake_text="a b c d e f g h i j")  # priced from ten words
+    run(cells=[plans.Cell("fake2", "R0", "C2")])
+    harness.submit("smoke")
+    harness.config("models")["fake2"]["fake_text"] = "a"  # its answers: a seventh of the price
+    cells = [plans.Cell("fake2", r, "C2") for r in ("R0", "R1")]
+    cells += [plans.Cell("fake", r, "C2") for r in ("R0", "R1", "R2")]
+    run(cells=cells, fake_text="one two three four five")  # fake's answers: 1.6 times the price
+    total = harness.dry_run(["pilot"])
+    harness.config("budget")["cap_b2_usd"] = harness.spent() + total * (1 + 1e-9)  # all five fit
+    slow(monkeypatch, "fake", 0.3)  # fake2 has sent everything before fake's first answer is back
+    # fake's third request fits only in what fake2 left unspent
+    assert harness.submit("pilot", workers=1, in_turn=in_turn) == 5
+    assert harness.status("pilot") == {"fake2": {"ok": 2}, "fake": {"ok": 3}}
+
+
+def test_a_rooms_parts_are_each_models_own_and_an_overrun_takes_its_part_then_the_slack():
+    price, model_of = {"a1": 2.0, "a2": 2.0, "b1": 3.0}, {"a1": "a", "a2": "a", "b1": "b"}
+    room = harness.Room(10.0, price, model_of)
+    assert (room.part, room.slack) == ({"a": 4.0, "b": 3.0}, 3.0)
+    assert room.take("a", "a1")
+    room.settle("a", "a1", 7.0)  # 5 over its price: a's other 2, then the slack's 3
+    assert (room.part, room.slack) == ({"a": 0.0, "b": 3.0}, 0.0)
+    assert not room.take("a", "a2")  # nothing left for a
+    assert room.take("b", "b1")  # b's part whole
+    room.settle("b", "b1", 1.0)  # 2 under its price: kept in b's part
+    assert room.part["b"] == 2.0
+    room.close("b")  # b's 2 go back to the slack, where a may take them
+    assert room.slack == 2.0 and room.take("a", "a2") and not room.take("b", "b1")
+    room.settle("a", "a2", 5.0)  # 3 over, with no slack left to cover it
+    room.close("a")
+    assert (room.passed, room.slack) == (3.0, 0.0)  # it passes the cap
+
+
+def test_a_stopped_models_part_and_late_answers_go_to_the_slack_which_covers_its_overrun():
+    room = harness.Room(10.0, {"a1": 1.0, "b1": 1.0}, {"a1": "a", "b1": "b"})
+    assert room.take("a", "a1")
+    room.close("a")  # stopped with a1 still out
+    assert not room.take("a", "a1")  # a stopped model takes nothing, whatever room is left
+    room.settle("a", "a1", 0.0)  # its late answer cost nothing: the price goes to the slack
+    assert (room.part["a"], room.slack) == (0.0, 9.0)
+    room = harness.Room(4.0, {"a1": 2.0, "b1": 2.0}, {"a1": "a", "b1": "b"})
+    assert room.take("a", "a1")
+    room.settle("a", "a1", 5.0)  # 3 over, with no slack to cover it yet
+    assert room.part["a"] == -3.0
+    room.close("b")  # b's 2 come back to the slack
+    room.close("a")  # which covers 2 of a's overrun; the last 1 passes the cap
+    assert (room.passed, room.slack) == (1.0, 0.0)
+
+
+def test_an_answer_still_out_when_its_model_stopped_pays_back_what_the_model_passed_the_cap_by():
+    room = harness.Room(4.0, {"a1": 2.0, "a2": 2.0}, {"a1": "a", "a2": "a"})
+    assert room.take("a", "a1") and room.take("a", "a2")
+    room.settle("a", "a1", 5.0)  # 3 over, no slack
+    room.close("a")  # stopped: the 3 pass the cap
+    assert room.passed == 3.0
+    room.settle("a", "a2", 0.5)  # 1.5 under its price: it pays back half of it, not the slack
+    assert (room.passed, room.slack) == (1.5, 0.0)  # as the running total ends: 4 - 5.5
+
+
+def test_one_models_room_with_attempts_out_when_it_stops_ends_as_its_running_total_did():
+    rng = random.Random(20261018)
+    for _ in range(500):
+        price = {f"r{i}": rng.uniform(0.1, 2.0) for i in range(rng.randint(2, 8))}
+        start = rng.uniform(0.0, 8.0)
+        room, left = harness.Room(start, price, dict.fromkeys(price, "m")), start
+        out, todo = [], list(price)
+        while todo or out:
+            if todo and len(out) < 4 and (not out or rng.random() < 0.5):  # a worker is free
+                cid = todo.pop(0)
+                fits = left >= price[cid] - 1e-9
+                assert room.take("m", cid) == fits
+                if not fits:  # the model stops; its attempts already out still come back
+                    room.close("m")
+                    todo = []
+                    continue
+                left -= price[cid]
+                out.append(cid)
+            else:
+                cid = out.pop(rng.randrange(len(out)))
+                cost = rng.uniform(0.0, 3.0) * price[cid]
+                room.settle("m", cid, cost)
+                left += price[cid] - cost
+        room.close("m")
+        assert room.passed == pytest.approx(max(0.0, -left), abs=1e-12)
+        assert room.slack == pytest.approx(max(0.0, left), abs=1e-12)
+
+
+def test_a_room_short_of_the_parts_takes_from_the_first_models_and_never_starts_below_nothing():
+    price, model_of = {"a1": 2.0, "b1": 2.0}, {"a1": "a", "b1": "b"}
+    room = harness.Room(3.0, price, model_of)
+    assert (room.part, room.slack) == ({"a": 1.0, "b": 2.0}, 0.0)
+    room = harness.Room(-1.0, price, model_of)
+    assert (room.part, room.slack) == ({"a": 0.0, "b": 0.0}, 0.0)
+
+
+def test_one_models_room_decides_as_its_running_total_did():
+    rng = random.Random(20261016)
+    for _ in range(300):
+        price = {f"r{i}": rng.uniform(0.1, 2.0) for i in range(rng.randint(1, 6))}
+        start = rng.uniform(-2.0, 12.0)
+        room, left = harness.Room(start, price, dict.fromkeys(price, "m")), max(0.0, start)
+        stopped = False
+        for cid in price:
+            for _ in range(rng.randint(1, 3)):  # an attempt, then retries
+                fits = left >= price[cid] - 1e-9
+                assert room.take("m", cid) == fits
+                if not fits:
+                    stopped = True
+                    break
+                left -= price[cid]  # set aside while the attempt is out
+                assert room.part["m"] + room.slack == pytest.approx(left)
+                cost = rng.uniform(0.0, 3.0) * price[cid]
+                room.settle("m", cid, cost)
+                left += price[cid] - cost
+                assert room.part["m"] + room.slack == pytest.approx(left)
+            if stopped:
+                break
+        room.close("m")
+        assert room.passed == pytest.approx(max(0.0, -left))
+
+
+def test_no_interleaving_lets_a_model_touch_anothers_part_or_pass_the_cap_but_by_overruns():
+    rng = random.Random(20261017)
+
+    def others(room, model):
+        return {k: v for k, v in room.part.items() if k != model}
+
+    for _ in range(300):
+        models = ["a", "b", "c"][: rng.randint(2, 3)]
+        price = {f"{m}{i}": rng.uniform(0.1, 2.0) for m in models for i in range(rng.randint(1, 4))}
+        start = rng.uniform(0.0, 1.2) * sum(price.values())
+        room = harness.Room(start, price, {cid: cid[0] for cid in price})
+        out, todo, spent, overrun = [], list(price), 0.0, 0.0
+        for _ in range(60):
+            roll = rng.random()
+            if roll < 0.5 and todo:
+                cid = rng.choice(todo)
+                before = others(room, cid[0])
+                if room.take(cid[0], cid):
+                    out.append(cid)
+                    if rng.random() < 0.7:  # else it goes again, as a retry
+                        todo.remove(cid)
+            elif roll < 0.9 and out:
+                cid = out.pop(rng.randrange(len(out)))
+                before, cost = others(room, cid[0]), rng.uniform(0.0, 2.0) * price[cid]
+                room.settle(cid[0], cid, cost)
+                spent, overrun = spent + cost, overrun + max(0.0, cost - price[cid])
+            else:
+                cid = rng.choice(list(price))
+                before = others(room, cid[0])
+                room.close(cid[0])
+            assert others(room, cid[0]) == before
+            assert room.slack >= -1e-9
+        for cid in out:  # the attempts still out finish
+            cost = rng.uniform(0.0, 2.0) * price[cid]
+            room.settle(cid[0], cid, cost)
+            spent, overrun = spent + cost, overrun + max(0.0, cost - price[cid])
+        for model in models:
+            room.close(model)
+        assert spent <= start + room.passed + 1e-9  # past the cap only by what passed it
+        assert room.passed <= overrun + 1e-9  # and only overruns pass it
 
 
 def test_a_batch_refused_outright_leaves_its_requests_pending_and_the_others_go(run, monkeypatch):

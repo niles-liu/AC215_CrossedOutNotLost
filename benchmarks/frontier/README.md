@@ -152,8 +152,11 @@ python -m bench g1 build && python -m bench harness score test  # apply them, re
   stage B3, add drop_order's next item to `dropped` in `config/budget.toml`.
 - **GPT-6 at Flex.** Flex turns requests away when busy; they stay pending for the next `submit`,
   so run GPT-6 off-peak (nights, weekends). A whole `harness submit test` sends every batch first,
-  then GPT-6, then Grok 4.7. Five days into a model's window, `harness submit test
-  --standard-tier` sends what is left at the standard tier, billed and capped as served.
+  then GPT-6 Astra, GPT-6 Sol and Grok 4.7 at once, each at its own rate limits, with the cap's
+  room shared so no model's overrun takes another's price (`--in-turn` sends them one after
+  another; the latency sample always goes one call at a time). Five days into a model's window,
+  `harness submit test --standard-tier` sends what is left at the standard tier, billed and
+  capped as served.
 - **A version change mid-run.** After a re-pin, `score` refuses a stage holding answers from two
   versions of a model: `harness submit test --resend-versions` sends the earlier version's test
   requests again, within the cap, or `harness score test --split-versions` reports each version
