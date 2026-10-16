@@ -32,14 +32,14 @@ $150 reserve.
 Open items only: delete each one when it is done. Commit before any paid step: every response
 records the commit it ran at, marked dirty when anything under this folder is uncommitted.
 
-1. **`prereg-1`:** fill the `TBD (B1)`s left in PREREG.md (the lists, by reference to
-   `config/prereg1.json`) and commit; then `plans freeze`, which refuses a dirty tree, a
-   `TBD (B1)` left, an `expect` no smoke answer reported, a held-back seed that doesn't match, a
-   cap that isn't a number or a drop order other than PREREG's; then commit `config/prereg1.json`
-   and tag that commit `prereg-1` here (the harness refuses a tag on a commit without it, and
-   stage B2 without the tag). Release PREREG.md, PLAN.md, `corpus_manifest.json` and
-   `config/prereg1.json` in the package's public repo, links to this README as plain text, and
-   upload them to Zenodo (PLAN.md, Pre-registration). Then the pilot.
+1. **Publish `prereg-1`.** It is tagged here on 10/16, on `5eb0cdf` (PREREG.md sha256
+   `af555b03…`), so the harness already lets stage B2 send. Following PLAN.md, Pre-registration:
+   1. A PR to the package's public repo puts PREREG.md, PLAN.md, `corpus_manifest.json` and
+      `config/prereg1.json`, byte for byte from the tag, under `benchmarks/frontier/`. It replaces
+      the stale drafts there, and drops the stale requirements files.
+   2. A release `prereg-1` on the merge commit (`--latest=false`).
+   3. The same files on Zenodo, by hand.
+2. **The pilot:** `harness submit pilot`, once the release is out.
 
 Needed later, with lead time: G4's logbook pages, set aside before any of the project's training
 once the team picks the collection (ROADMAP, decision 4), labelled in time for MS3. The author
