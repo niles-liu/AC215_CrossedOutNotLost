@@ -1,11 +1,14 @@
 """Google: Gemini on Vertex AI through `generateContent` and Vertex batch prediction (PREREG.md,
-Models), at `$GOOGLE_CLOUD_LOCATION` (`global`) with Application Default Credentials.
+Models), with Application Default Credentials: a request sent alone at `$GOOGLE_CLOUD_LOCATION`
+(`global`), a batch in the `us` multi-region (BATCH_LOCATION), since the project's organization
+allows no batch job at `global` and `us-central1` has no batch for Gemini 4 Argon (stage B1).
 
 `body()` is the REST `GenerateContentRequest` (camelCase, base64 data), the JSON a batch input line
 carries; `send()` hands the same JSON to the SDK, and both routes parse the REST response JSON. A
 batch lives under `gs://$BENCH_GCS_BUCKET/<batch name>/`: `input.jsonl` and `output/`. Output lines
 carry no caller ID, only an echo of the request, so each request carries its line number as the
-label `bench_line`, and the harness passes the custom IDs back in that order.
+label `bench_line`, as `line-<n>`: Vertex reads a label that looks like a number as one, then
+refuses it as a label (stage B1). The harness passes the custom IDs back in line order.
 """
 
 import base64
@@ -35,7 +38,8 @@ DONE = {
     types.JobState.JOB_STATE_CANCELLED,
     types.JobState.JOB_STATE_EXPIRED,
 }
-LABEL = "bench_line"
+LABEL, LINE = "bench_line", "line-"
+BATCH_LOCATION = "us"
 CONTENTS = pydantic.TypeAdapter(list[types.Content])
 
 
@@ -83,7 +87,7 @@ def reply_from_response(custom_id: str, resp: dict) -> Reply:
 
 
 def _reply_from_line(ids: list[str], line: dict) -> Reply:
-    custom_id = ids[int(line["request"]["labels"][LABEL])]
+    custom_id = ids[int(str(line["request"]["labels"][LABEL]).removeprefix(LINE))]
     if line.get("status"):  # a failed line's error; its `response` is empty
         return Reply(custom_id, "request_error", extra={"error": line["status"]})
     return reply_from_response(custom_id, line["response"])
@@ -107,18 +111,19 @@ class Vertex:
         self._clients: dict[int, genai.Client] = {}
         self._storage: storage.Client | None = None
 
-    def _genai(self, retries: int = 2) -> genai.Client:
-        if retries not in self._clients:
-            self._clients[retries] = genai.Client(
+    def _genai(self, retries: int = 2, location: str | None = None) -> genai.Client:
+        """A client at `location`, by default `$GOOGLE_CLOUD_LOCATION`."""
+        if (retries, location) not in self._clients:
+            self._clients[retries, location] = genai.Client(
                 vertexai=True,
                 project=os.environ["GOOGLE_CLOUD_PROJECT"],
-                location=os.environ["GOOGLE_CLOUD_LOCATION"],
+                location=location or os.environ["GOOGLE_CLOUD_LOCATION"],
                 # attempts count the first call
                 http_options=types.HttpOptions(
                     retry_options=types.HttpRetryOptions(attempts=retries + 1)
                 ),
             )
-        return self._clients[retries]
+        return self._clients[retries, location]
 
     def _bucket(self) -> storage.Bucket:
         if self._storage is None:
@@ -162,10 +167,9 @@ class Vertex:
         bucket = self._bucket()
         with bucket.blob(f"{name}/input.jsonl").open("w", encoding="utf-8") as f:
             for i, r in enumerate(reqs):
-                # B1 smoke test checks: Vertex batch accepts per-request labels and echoes them.
-                request = self.body(r) | {"labels": {LABEL: str(i)}}
+                request = self.body(r) | {"labels": {LABEL: f"{LINE}{i}"}}
                 f.write(json.dumps({"request": request}) + "\n")
-        job = self._genai().batches.create(
+        job = self._genai(location=BATCH_LOCATION).batches.create(
             model=reqs[0].model_config["id"],
             src=f"gs://{bucket.name}/{name}/input.jsonl",
             config=types.CreateBatchJobConfig(
@@ -175,10 +179,10 @@ class Vertex:
         return job.name
 
     def batch_done(self, batch_id: str) -> bool:
-        return self._genai().batches.get(name=batch_id).state in DONE
+        return self._genai(location=BATCH_LOCATION).batches.get(name=batch_id).state in DONE
 
     def batch_results(self, batch_id: str, custom_ids: list[str]) -> list[Reply]:
-        job = self._genai().batches.get(name=batch_id)
+        job = self._genai(location=BATCH_LOCATION).batches.get(name=batch_id)
         bucket, ids = self._bucket(), custom_ids
         replies = {}
         for line in _output_lines(bucket, job):

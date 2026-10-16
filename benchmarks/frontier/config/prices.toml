@@ -4,10 +4,12 @@
 # as output. The dry run refuses a model without a price. Every price is the tier for short
 # prompts (under 100K tokens on Haiku 5.5, 200K on Gemini and Grok, Azure's short context), which
 # every request here is. Cached input is billed at the full input price, an overestimate where a
-# provider caches on its own. `per_search` is xAI's charge per `attachment_search` call, the tool
-# its PDF route reads the file with. `until` is a promotional price's last day: past it, submits
-# and dry runs stop until the price is updated. `list_input` and `list_output` are the price after
-# it, at which the tables also report each arm's cost (PREREG.md, Operations: Cost).
+# provider caches on its own; `cache_write` is the multiplier on the input price for input a
+# provider bills for writing to its cache, as Azure does GPT-6's, which writes nearly all of it
+# (stage B1). `per_search` is xAI's charge per `attachment_search` call, the tool its PDF route
+# reads the file with. `until` is a promotional price's last day: past it, submits and dry runs
+# stop until the price is updated. `list_input` and `list_output` are the price after it, at
+# which the tables also report each arm's cost (PREREG.md, Operations: Cost).
 
 [opus-5-5]
 input = 4.0
@@ -65,15 +67,17 @@ source = "cloud.google.com/vertex-ai/generative-ai/pricing: Gemini 3.8 Flash, Gl
 input = 10.0
 output = 50.0
 flex = 0.5
-date = "2026-10-15"
-source = "prices.azure.com retail API, Azure OpenAI GPT6: 6-astra ShortCo Inp/Opt, Std Gl and Flex Gl"
+cache_write = 1.25
+date = "2026-10-16"
+source = "prices.azure.com retail API, Azure OpenAI GPT6: 6-astra ShortCo Inp/Opt/Cd Wr ($12.50 / $6.25), Std Gl and Flex Gl"
 
 [gpt-6-sol]
 input = 2.0
 output = 10.0
 flex = 0.5
-date = "2026-10-15"
-source = "prices.azure.com retail API, Azure OpenAI GPT6: 6-sol ShortCo Inp/Opt, Std Gl and Flex Gl"
+cache_write = 1.25
+date = "2026-10-16"
+source = "prices.azure.com retail API, Azure OpenAI GPT6: 6-sol ShortCo Inp/Opt/Cd Wr ($2.50 / $1.25), Std Gl and Flex Gl"
 
 [grok-4-7]
 input = 2.0

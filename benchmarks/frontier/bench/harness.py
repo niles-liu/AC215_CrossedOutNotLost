@@ -465,14 +465,16 @@ def submit(stage: str, models: list[str] | None = None, workers: int = 8,
     """Send the stage's pending requests: batches per model where the stage batches it, all of
     them first, then the rest `workers` at a time (one at a time, at full speed, for the latency
     sample, which times each call). A stage sharing answers sends the others' pending requests
-    with its own, page by page. Refused past the cap in force; a model sent request by request
-    stops once its next request's price no longer fits in what the cap leaves it, the price of the
-    models after it in this call kept for them (`_room`). With `standard_tier`, a test request
-    bound for Flex goes at the standard tier instead, once its model is 5 days into its window
-    (PREREG, Operations): the request is the same, so its answer is cached as Flex's would be,
-    and billed as served. With `resend_versions`, a test request answered by a version of its
-    model no longer pinned is sent again, its attempts counted afresh (PREREG, Operations: Model
-    IDs); never a canary's, whose start runs the end run is compared with."""
+    with its own, page by page. A batch the provider refuses, wholly or part way, leaves that
+    model's other requests pending while the other models go, and is raised once they have gone.
+    Refused past the cap in force; a model sent request by request stops once its next request's
+    price no longer fits in what the cap leaves it, the price of the models after it in this call
+    kept for them (`_room`). With `standard_tier`, a test request bound for Flex goes at the
+    standard tier instead, once its model is 5 days into its window (PREREG, Operations): the
+    request is the same, so its answer is cached as Flex's would be, and billed as served. With
+    `resend_versions`, a test request answered by a version of its model no longer pinned is sent
+    again, its attempts counted afresh (PREREG, Operations: Model IDs); never a canary's, whose
+    start runs the end run is compared with."""
     if (need := TAG_NEEDED.get(plans.group(stage))) and need not in tags_in_force():
         raise PermissionError(f"{stage} waits for the {need} tag (PREREG.md, What each tag fixes)")
     if resend_versions and stage not in TEST_STAGES:
@@ -513,7 +515,7 @@ def submit(stage: str, models: list[str] | None = None, workers: int = 8,
         if resend_versions:  # a stale answer's re-send counts its attempts afresh
             atts = _resent(atts)
         _run_meta()  # once, before any worker thread records
-        down, capped, over = [], [], 0.0
+        down, capped, refused, over = [], [], [], 0.0
         # every batch first, as it goes in seconds; then the models sent request by request
         mode_of = {r.model: meta[r.custom_id]["mode"] for r in todo}
         order = sorted(dict.fromkeys(r.model for r in todo), key=lambda m: mode_of[m] != "batch")
@@ -526,6 +528,10 @@ def submit(stage: str, models: list[str] | None = None, workers: int = 8,
                         batch_id, ids, error = provider.submit_batch(chunk), None, None
                     except providers.PartialBatch as e:  # recorded, so never sent again
                         batch_id, ids, error = e.batch_id, e.custom_ids, e
+                    except Exception as e:  # nothing taken: its requests wait, the others go
+                        print(f"{model}: batch refused: {type(e).__name__}: {e}")
+                        refused.append(e)
+                        break
                     ids = [r.custom_id for r in chunk] if ids is None else ids
                     append_jsonl(RUNS / stage / "batches.jsonl", {
                         "batch_id": batch_id, "model": model, "custom_ids": ids,
@@ -533,7 +539,8 @@ def submit(stage: str, models: list[str] | None = None, workers: int = 8,
                     })  # fmt: skip
                     print(f"{model}: batch {batch_id} with {len(ids)} requests")
                     if error:
-                        raise error
+                        refused.append(error)
+                        break
                 continue
             later = set(order[i + 1 :])  # their price stays set aside for them
             ahead = [meta[r.custom_id] for r in todo if r.model in later]
@@ -568,6 +575,8 @@ def submit(stage: str, models: list[str] | None = None, workers: int = 8,
             raise CapReached("; ".join(capped + down))
         if down:
             raise ProviderDown("; ".join(down))
+        if refused:  # the first; each was printed as it came
+            raise refused[0]
     return len(todo)
 
 
@@ -673,6 +682,12 @@ def tokens(usage: dict) -> tuple[int, int]:
     return inp, usage.get("output_tokens") or 0
 
 
+def cache_writes(usage: dict) -> int:
+    """Input tokens a provider reports writing to its prompt cache, which Azure bills for GPT-6
+    at `cache_write` times the input price (prices.toml)."""
+    return (usage.get("input_tokens_details") or {}).get("cache_write_tokens") or 0
+
+
 def searches(usage: dict) -> int:
     """xAI's billed document searches on C1 (B1 smoke test checks the usage field's name)."""
     return usage.get("num_sources_used") or usage.get("num_server_side_tools_used") or 0
@@ -693,11 +708,14 @@ def _refuse_expired(models: set[str]) -> None:
         raise ValueError(f"prices.toml's price has expired for {', '.join(gone)}: update it")
 
 
-def _usd(p: dict, inp: float, out: float, discount: str | None, n_searches: float) -> float:
-    """USD at price table `p`: tokens at the `batch` or `flex` multiplier where one applies,
-    xAI's document searches at their own price."""
+def _usd(p: dict, inp: float, out: float, discount: str | None, n_searches: float,
+         writes: float = 0.0) -> float:  # fmt: skip
+    """USD at price table `p`: tokens at the `batch` or `flex` multiplier where one applies, the
+    `writes` of them written to a prompt cache at `cache_write` times the input price, and xAI's
+    document searches at their own price."""
     rate = p.get(discount, 1.0) if discount else 1.0
-    tokens_usd = (inp * p["input"] + out * p["output"]) / 1e6 * rate
+    written = writes * p["input"] * (p.get("cache_write", 1.0) - 1.0)
+    tokens_usd = (inp * p["input"] + written + out * p["output"]) / 1e6 * rate
     return tokens_usd + p.get("per_search", 0.0) * n_searches
 
 
@@ -715,7 +733,7 @@ def cost(
             "input": p.get("list_input", p["input"]),
             "output": p.get("list_output", p["output"]),
         }
-    return _usd(p, *tokens(usage), discount, searches(usage))
+    return _usd(p, *tokens(usage), discount, searches(usage), cache_writes(usage))
 
 
 BILLED = {"ok", "refusal", "length", "parse_error", "model_mismatch"}
@@ -785,7 +803,8 @@ def _priced(rows: list[tuple[str, dict]], smoke: bool = False, each: dict | None
         flex_sent = m["mode"] == "flex" and m.get("sent_tier") != "standard"
         discount = "batch" if m["mode"] == "batch" else "flex" if flex_sent else None
         out = _p95(outs) * (2 if smoke else 1)
-        usd = _usd(p, statistics.median(ins), out, discount, _p95(found))
+        inp = statistics.median(ins)  # all of it written to a prompt cache, where that bills more
+        usd = _usd(p, inp, out, discount, _p95(found), writes=inp)
         by[(stage, model)] = by.get((stage, model), 0.0) + usd
         if each is not None:
             each[m["custom_id"]] = usd

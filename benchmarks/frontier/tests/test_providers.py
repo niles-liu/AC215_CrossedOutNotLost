@@ -253,7 +253,7 @@ def test_vertex_send(root):
         calls.append(kw)
         return gtypes.GenerateContentResponse.model_validate(gemini_response())
 
-    provider._clients = {2: ns(models=ns(generate_content=generate_content))}
+    provider._clients = {(2, None): ns(models=ns(generate_content=generate_content))}
     reply = provider.send(req("gemini-4-argon", parts=(TEXT, IMAGE)))
     assert reply.status == "ok" and reply.text == "# Page" and reply.latency_s is not None
     call = calls[0]
@@ -268,7 +268,7 @@ def test_vertex_send(root):
     def broken(**kw):
         raise genai_errors.ServerError(503, {"error": {"message": "overloaded"}})
 
-    provider._clients = {2: ns(models=ns(generate_content=broken))}
+    provider._clients = {(2, None): ns(models=ns(generate_content=broken))}
     reply = provider.send(req("gemini-4-argon", parts=(TEXT, IMAGE)))
     assert reply.status == "request_error" and reply.extra["error"].startswith("ServerError")
 
@@ -302,10 +302,11 @@ class Bucket:
 
 def test_vertex_batch_round_trip():
     provider, bucket, created = vertex.Vertex(), Bucket(), []
-    job_name = "projects/p/locations/global/batchPredictionJobs/1"
+    job_name = "projects/p/locations/us/batchPredictionJobs/1"
     provider._bucket = lambda: bucket
     batches = ns(create=lambda **kw: created.append(kw) or ns(name=job_name))
-    provider._clients = {2: ns(batches=batches)}
+    # a batch goes to the `us` multi-region, whatever $GOOGLE_CLOUD_LOCATION says
+    provider._clients = {(2, vertex.BATCH_LOCATION): ns(batches=batches)}
     reqs = [req("gemini-4-argon", parts=(TEXT, IMAGE), cid=c) for c in ("a", "b", "c")]
     assert provider.submit_batch(reqs) == job_name
     name = created[0]["config"].display_name
@@ -313,7 +314,8 @@ def test_vertex_batch_round_trip():
     assert created[0]["src"] == f"gs://bench-bucket/{name}/input.jsonl"
     assert created[0]["config"].dest == f"gs://bench-bucket/{name}/output"
     lines = [json.loads(line) for line in bucket.store[f"{name}/input.jsonl"].splitlines()]
-    assert lines[1]["request"] == provider.body(reqs[1]) | {"labels": {"bench_line": "1"}}
+    # not "1": Vertex reads a label that looks like a number as one, then refuses it
+    assert lines[1]["request"] == provider.body(reqs[1]) | {"labels": {"bench_line": "line-1"}}
 
     # Vertex echoes each request beside its response, in any order; "a" never came back.
     out = f"{name}/output/prediction-model-1/predictions.jsonl"
@@ -328,7 +330,7 @@ def test_vertex_batch_round_trip():
         create_time=NOW,
         end_time=NOW,
     )
-    provider._clients = {2: ns(batches=ns(get=lambda name: job))}
+    provider._clients = {(2, vertex.BATCH_LOCATION): ns(batches=ns(get=lambda name: job))}
     assert provider.batch_done(job_name)
     a, b, c = provider.batch_results(job_name, ["a", "b", "c"])
     assert (a.custom_id, a.status) == ("a", "request_error")

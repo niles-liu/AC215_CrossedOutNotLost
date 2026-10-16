@@ -330,6 +330,25 @@ def test_batch_cost_takes_the_batch_price(run):
     assert atts[0]["cost_usd"] == pytest.approx((inp * 2.0 + out * 10.0) / 1e6 * 0.5)
 
 
+def test_input_written_to_a_prompt_cache_bills_at_its_multiplier(monkeypatch):
+    monkeypatch.setattr(harness, "price", lambda model: {"input": 10.0, "output": 50.0,
+                                                         "flex": 0.5, "cache_write": 1.25})  # fmt: skip
+    usage = {"input_tokens": 4000, "input_tokens_details": {"cache_write_tokens": 3000},
+             "output_tokens": 800, "total_tokens": 4800}  # fmt: skip
+    usd = (1000 * 10.0 + 3000 * 12.5 + 800 * 50.0) / 1e6  # as Azure bills GPT-6
+    assert harness.cost("gpt", usage) == pytest.approx(usd)
+    assert harness.cost("gpt", usage, "flex") == pytest.approx(usd / 2)  # Flex halves writes too
+
+
+def test_dry_run_prices_all_input_as_written_where_the_cache_bills_more(run):
+    run(cells=[plans.Cell("fake", "R0", "C2")])
+    harness.submit("smoke")
+    harness.config("prices")["fake"]["cache_write"] = 1.25
+    (atts,) = responses("smoke").values()
+    inp, out = harness.tokens(atts[0]["usage"])
+    assert harness.dry_run(["pilot"]) == pytest.approx((inp * 2.0 * 1.25 + out * 10.0) / 1e6)
+
+
 def test_flex_is_billed_at_the_tier_served_and_timed_only_in_the_latency_sample(run):
     run(service_tier="flex")
     harness.submit("pilot")
@@ -775,6 +794,34 @@ def test_spending_from_outside_the_call_is_never_handed_on_as_an_overrun(
         harness.submit("pilot", workers=1)
     # fake2 starts with no room, and must not hand that on to fake3 as an overrun of its own
     assert [a[-1]["model"] for a in responses().values()] == ["fake"]
+
+
+def test_a_batch_refused_outright_leaves_its_requests_pending_and_the_others_go(run, monkeypatch):
+    second_model(batch=True)  # batched, so it goes first
+    run(cells=[plans.Cell("fake", "R0", "C2"), plans.Cell("fake2", "R0", "C2")])
+    submit_batch = fake.Fake.submit_batch
+
+    def refuse(self, reqs):
+        if reqs[0].model == "fake2":
+            raise RuntimeError("Batch API is not available for zero-data-retention accounts.")
+        return submit_batch(self, reqs)
+
+    monkeypatch.setattr(fake.Fake, "submit_batch", refuse)
+    with pytest.raises(RuntimeError, match="zero-data-retention"):
+        harness.submit("pilot")
+    status = harness.status("pilot")
+    assert status["fake"] == {"ok": 1} and status["fake2"] == {"pending": 1}
+    assert not harness.open_batches("pilot")
+
+
+def test_a_batch_failing_part_way_still_lets_the_other_models_go(run):
+    second_model(batch=True, fail_batch_after=1)  # takes one of its two requests, then fails
+    run(cells=[plans.Cell("fake", "R0", "C2"), plans.Cell("fake2", "R0", "C2"),
+               plans.Cell("fake2", "R1", "C2")])  # fmt: skip
+    with pytest.raises(PartialBatch):
+        harness.submit("pilot")
+    status = harness.status("pilot")
+    assert status["fake"] == {"ok": 1} and status["fake2"] == {"in batch": 1, "pending": 1}
 
 
 def test_every_batch_goes_before_the_models_sent_request_by_request(run):

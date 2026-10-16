@@ -23,7 +23,8 @@ its place in a primary endpoint.
 - **Anthropic** (Messages API, Message Batches): Claude Opus 5.5 `claude-opus-5-5`, Claude
   Sonnet 5.5 `claude-sonnet-5-5` and Claude Haiku 5.5 `claude-haiku-5-5`, plus Claude Fable 5.1
   `claude-fable-5-1`.
-- **Google** on Vertex AI (`generateContent`, Vertex batch prediction), location `global`: Gemini
+- **Google** on Vertex AI (`generateContent` at location `global`, Vertex batch prediction in the
+  `us` multi-region, as the project's organization allows no batch job at `global`): Gemini
   4 Argon `gemini-4-argon` and Gemini 3.8 Flash `gemini-3.8-flash`.
 - **OpenAI** through Azure OpenAI (Responses API, Flex tier): GPT-6 Astra `gpt-6-astra` and
   GPT-6 Sol `gpt-6-sol`, each pinned to the dated version its Azure deployment serves (Azure lists
@@ -633,8 +634,9 @@ is tagged in `prereg-2` (TBD (B2)).
 - **Cost:** each response's `usage` at the price list in force on the run date
   (`config/prices.toml`, each price with its date and source; Azure's for GPT-6, Vertex AI's for
   Gemini), thinking included, at batch prices where the request was batched and at Flex prices where
-  Azure reports the Flex tier served it; a hosted OCR arm's at its price per page. A promotional
-  price stops sending once past its last day, until the price list then in force is recorded; each
+  Azure reports the Flex tier served it, GPT-6's input written to Azure's prompt cache at the
+  cache-write price Azure bills; a hosted OCR arm's at its price per page. A promotional price
+  stops sending once past its last day, until the price list then in force is recorded; each
   model's $ per 1,000 pages is also reported at its list price, which the app pays once promotions
   end. A free arm's cost is its CPU-seconds per page, OCR included, at a named on-demand price per
   vCPU-hour, measured on a named, otherwise idle machine, with the operating system's power
