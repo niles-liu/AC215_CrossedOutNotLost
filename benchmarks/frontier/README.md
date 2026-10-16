@@ -9,7 +9,7 @@ work stands, what is left before kickoff, and how to run it. PLAN.md and PREREG.
 
 ## Where it stands, as of 2026-10-16
 
-Stage B1, the build, revised after the plan review. No paid call has been made.
+Stage B1, the build, is done. No paid call has been made.
 
 | Material | Status |
 |---|---|
@@ -19,18 +19,17 @@ Stage B1, the build, revised after the plan review. No paid call has been made.
 | **G2** US Congress bills | 45 test bills (6 strict), one struck page each, plus the strict bills' strike-free pages: 51 pages. G2-dev: 3 more bills, 6 pages. Coverage 98–100% on every kept page, and all 45,104 letters and digits agree with the strikes GPO drew; the 100-span check is the author's, at stage B2. |
 | **G5** BRESSAY | All 133 struck test pages and 10 strike-free, 143; R0 runs on a 50-page core (40 struck pages holding 239 struck sub-tokens, and the 10). Every transcription parses; the archive is pinned by Zenodo's md5 and its sha256. |
 | **G4** logbooks | Outline in PREREG (cell crops, about 10 dev and 50 test pages), paid from the $80 reserve, target MS3 (Thu 11/12); waits on the collection and its labels. |
-| **Hosted OCR** | Datalab's D-track and D-plain: deferred to stage B7, after the frontier models (10/16). |
+| **Hosted OCR** | Datalab's D-track and D-plain: deferred to stage B7, after the frontier models. |
 | **Inputs** | C1, C1′, C2 and C2-tiled for all 681 pages of G0–G2, and C2 and C2-tiled for G5's 143, identical on a rebuild and tied to their sources' sha256; C3 waits for an addendum. |
 | **Free arms** | Run on all 504 dev pages with power throttling off: every page passes the `clean_text` check. P-scan takes about 11.3 CPU-seconds a page on one thread (a mean over the 504; about 6.8 s of wall time at default threads, over an earlier 30-page pilot list), the other arms a third of a second or less. The pilot's 34 pages, scored offline: [results/dev-free-arms/](results/dev-free-arms/). |
 | **Prompts** | R0–R6 drafted with three paraphrases each (the JSON rungs offer `struck` and `clean` only); R6's examples from `G0.dev-002.p0`, which no dev list draws; the dev lists drawn (34, 24, 20 and 10 pages). |
-| **Code** | Every module in [Layout](#layout), with 346 tests, lint- and format-clean; 19 deliberate breakages of the endpoint and R-best code each fail them. |
+| **Code** | Every module in [Layout](#layout), with 356 tests, lint- and format-clean. |
 
 ## Before kickoff
 
 Kickoff starts the paid steps: the smoke tests, the `prereg-1` tag, then the stage B2 pilot. Open
-items only: delete each one when it is done. The build work and the account limits are done
-(`config/budget.toml`). Commit before the smoke tests: every response records the commit it ran
-at, marked dirty when anything under this folder is uncommitted.
+items only: delete each one when it is done. Commit before the smoke tests: every response records
+the commit it ran at, marked dirty when anything under this folder is uncommitted.
 
 At kickoff, in order:
 
