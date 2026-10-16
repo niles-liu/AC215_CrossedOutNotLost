@@ -8,11 +8,12 @@ back in as CSV, Cohen's κ; also G1's error-rate sample and relabel, and G2's sp
     python -m bench audit notations <stage>...  # dev outputs at R0 and R1 around every leak
     python -m bench audit ingest <dir> A.csv [B.csv] [--adjudicated FILE]
 
-The author labels what must be settled before prereg-2, each on one page with no practice items
-and no κ, the labels published: the pilot audit, a triage of dev outputs that hunts scorer bugs
-before the scorer is frozen, and G2's span check, which can change G2's labels. The annotators
-label the test audit, the G1 sample and the relabel; the G1 sample is labelled once prereg-2 has
-fixed its sha256, from the crop alone, before they see any result.
+The author labels everything, each task on one page with no practice items and no κ, the labels
+published: before prereg-2, the pilot audit, a triage of dev outputs that hunts scorer bugs before
+the scorer is frozen, and G2's span check, which can change G2's labels; after the test run, the
+test audit, the G1 sample and the relabel. The G1 sample is labelled from the crop alone, once the
+test run's answers are in and before they are scored. Two annotators (`who="AB"`, practice items,
+a shared quarter for κ) remain supported, for an addendum that adds them.
 
 Ingesting the relabel writes `data/gt/G1-corrections.jsonl` once every item is decided; then
 `g1 build` applies it and `harness score test` rescores every arm.
@@ -544,17 +545,16 @@ def register(sub) -> None:
     b = cmd.add_parser("build", help="sample a stage's disagreements into annotator pages")
     b.add_argument("stage", choices=["pilot", "test"])
     b.set_defaults(func=lambda a: write_pages(
-        RUNS / a.stage / "audit", f"Audit: {a.stage}", sample(a.stage),
-        who="A" if a.stage == "pilot" else "AB",  # the pilot: the author's triage
+        RUNS / a.stage / "audit", f"Audit: {a.stage}", sample(a.stage), who="A",  # the author's
     ))  # fmt: skip
     n = cmd.add_parser(
         "notations", help="dev outputs at R0 and R1 around every struck word left live"
     )
     n.add_argument("stage", nargs="+")
     n.set_defaults(func=lambda a: print(notations(a.stage)))
-    cmd.add_parser("g1").set_defaults(
+    cmd.add_parser("g1").set_defaults(  # the author's, before the test run is scored
         func=lambda a: write_pages(
-            RUNS / "g1-audit", "G1 error-rate sample", g1_items(), q1_only=True
+            RUNS / "g1-audit", "G1 error-rate sample", g1_items(), q1_only=True, who="A"
         )
     )
     cmd.add_parser("g2").set_defaults(  # the author's, before prereg-2 freezes G2's labels
@@ -565,7 +565,7 @@ def register(sub) -> None:
     r = cmd.add_parser("relabel", help="after the test run: words three flagships dispute")
     r.set_defaults(
         func=lambda a: write_pages(
-            RUNS / "test" / "g1-relabel", "G1 relabel", relabel_items(), q1_only=True, shared=1.0
+            RUNS / "test" / "g1-relabel", "G1 relabel", relabel_items(), q1_only=True, who="A"
         )
     )
     i = cmd.add_parser("ingest", help="labels back in: κ, practice scores and the noes")

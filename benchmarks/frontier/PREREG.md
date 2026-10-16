@@ -576,29 +576,23 @@ is tagged in `prereg-2` (TBD (B2)).
 - **Consequences.** A *no* on question 2 is a ground-truth error and on question 3 a scorer bug;
   each is fixed at its source and every affected score recomputed. No number is overridden by
   hand.
-- **Who labels.** The author labels what must be settled before `prereg-2`, alone, on one page with
-  no practice items, and publishes the labels: the pilot audit, a triage that hunts scorer and
-  ground-truth bugs before both are frozen, and G2's span check. Two annotators, people who had no
-  part in the package's development, named in the write-up with their consent, label the test
-  audit, G1's error-rate sample and its relabel. Each first labels 10 practice items with known
-  answers. They split the items, with a random 25% (seed `20261016`) labelled by both, the G1
-  sample's words included, and each checks every *no* the other gives on questions 2 and 3.
-  Agreement on question 1 is Cohen's κ over the shared items that ask it and both answered, with
-  a bootstrap CI (seed `20261022`); below 0.7, the definitions are revised and the round repeated.
-  An item is decided when every annotator it went to gives the same answer; the author
-  adjudicates the rest (disagreements, blank or missing answers), never an item already decided,
-  and the pre-adjudication labels are published.
+- **Who labels.** The author, alone, on one page per task with no practice items, publishing the
+  labels: before `prereg-2`, the pilot audit, a triage that hunts scorer and ground-truth bugs
+  before both are frozen, and G2's span check; after the test run, the test audit, G1's
+  error-rate sample and its relabel. An item is decided by the author's answer. With one labeller
+  there is no agreement statistic, so the labels are published for anyone to label again; an
+  addendum may add independent annotators before the test audit is labelled.
 - **G1's error rate:** 400 G1-test words drawn with seed `20261015`, 200 of them struck in the
   ground truth and 200 live words on lines carrying a strike, labelled from the page crop with
   question 1 only, without the ground truth or any arm's output. Its sha256 is fixed in
-  `prereg-2`; the annotators then label it alongside the test run, and are shown no result until
-  they finish. The error rate is reported separately for the struck words and for the live words
-  on struck lines, with Wilson intervals and the date its labels came in, *can't tell* left out and
-  counted. After the test run, words on which at least three of the four flagships' R-best arms
-  disagree with the ground truth (a leak or an over-deletion; a failed page disputes nothing) are
-  labelled by both annotators the same way, the struck characters part of the answer. Once every
-  one is decided, the corrections go to `data/gt/G1-corrections.jsonl` and apply to every arm:
-  they change labels on the pages drawn, never the draw or the error-rate sample.
+  `prereg-2`, and it is labelled once the test run's answers are in, before any of them is scored.
+  The error rate is reported separately for the struck words and for the live words on struck
+  lines, with Wilson intervals and the date its labels came in, *can't tell* left out and counted.
+  After the test run, words on which at least three of the four flagships' R-best arms disagree
+  with the ground truth (a leak or an over-deletion; a failed page disputes nothing) are labelled
+  the same way, the struck characters part of the answer. Once every one is decided, the
+  corrections go to `data/gt/G1-corrections.jsonl` and apply to every arm: they change labels on
+  the pages drawn, never the draw or the error-rate sample.
 - **G2's span check:** before `prereg-2`, the author's check of 100 aligned spans of G2-test (see
   G2), each asking whether every word boxed as struck is struck and no live neighbour is: TBD (B2).
 
@@ -670,8 +664,8 @@ is tagged in `prereg-2` (TBD (B2)).
   C2-tiled as the image condition).
 - **The caps,** each on everything spent so far, the smoke tests included, plus what is in flight:
   stages B1–B2's, set by the author from the stage B2 dry run once the smoke tests have run,
-  TBD (B1); and stages B1–B3's, set from the stage B3 dry run, no lower than the price of the cells
-  never dropped, TBD (B2). A reserve of $80 above the second is kept for G3's and G4's addenda and
+  $250; and stages B1–B3's, set from the stage B3 dry run, no lower than the price of the cells
+  never dropped, TBD (B2). A reserve of $150 above the second is kept for G3's and G4's addenda and
   stage B4: no request of stages B1–B3 is sent into it, though answers costing more than their
   price can run into it. A stage whose price, with what is spent and in flight, passes its cap is
   not sent, and a model sent request by request stops once its next request's price no longer
@@ -830,13 +824,12 @@ In order; each step ends in a check.
 
 1. If the dry run of stage B3, with what is spent and in flight, passes the cap, apply the drop
    order.
-2. Submit each model's cells, canary first and last, within its 7-day window, while the
-   annotators label the G1 error-rate sample. Run the free arms on the test pages, then the
-   latency sample and the free arms' latency pass on its pages.
-3. Collect, score and run the test audit, then the G1 relabel. Fix at the source and rescore;
-   never edit a number.
+2. Submit each model's cells, canary first and last, within its 7-day window. Run the free arms
+   on the test pages, then the latency sample and the free arms' latency pass on its pages.
+3. Collect; label the G1 error-rate sample before scoring; then score and run the test audit,
+   then the G1 relabel. Fix at the source and rescore; never edit a number.
 4. Report: the results table, the leakage-against-cost scatter, the failure gallery, and the
    per-stratum and per-cluster tables. Publish the responses, scores and labels.
 
-What the author still provides (accounts, the caps, the annotators) is listed in the private
-repository's README.md, under Before kickoff.
+What the author still provides is listed in the private repository's README.md, under Before the
+pilot.

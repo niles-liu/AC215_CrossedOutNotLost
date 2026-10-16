@@ -9,16 +9,18 @@ work stands, what is left before the pilot, and how to run it. PLAN.md and PRERE
 
 ## Where it stands, as of 2026-10-16
 
-Stage B1's build and smoke tests are done (10/16, about $7 spent).
+Stage B1's build and smoke tests are done (10/16, about $7 spent). The caps are penciled in:
+$250 for stages B1–B2, against a smoke-priced worst case of $248 and about $40–70 expected, and a
+$150 reserve.
 
 | Material | Status |
 |---|---|
 | **Models** | Pinned in `config/models.toml` with their stated cutoffs and C1 routes, every ID confirmed by the smoke tests; the latest cutoff is June 2026 (Claude), so G2's is 2026-06-30. The smoke tests also found that this project's Vertex batches run only in the `us` multi-region, that GPT-6 gets a PDF's page image and text while Gemini 3.8 Flash and the Groks get the page image alone, and that Azure bills GPT-6's cache writes at 1.25 times the input price. |
 | **G0** synthetic redlines | 21 dev and 53 test pages; every quota met, byte-identical on a rebuild; P-native finds every E1–E4 strike on G0-dev, the declared limitations apart. |
-| **G1** public redline corpus | 2 dev documents (477 pages) and 7 test documents (73 pages), furniture found per document; the confirmation check reproduces (55,171, 99.85%); the error-rate sample is drawn, for the annotators to label alongside the test run. |
+| **G1** public redline corpus | 2 dev documents (477 pages) and 7 test documents (73 pages), furniture found per document; the confirmation check reproduces (55,171, 99.85%); the error-rate sample is drawn, for the author to label before the test run is scored. |
 | **G2** US Congress bills | 45 test bills (6 strict), one struck page each, plus the strict bills' strike-free pages: 51 pages. G2-dev: 3 more bills, 6 pages. Coverage 98–100% on every kept page, and all 45,104 letters and digits agree with the strikes GPO drew; the 100-span check is the author's, at stage B2. |
 | **G5** BRESSAY | All 133 struck test pages and 10 strike-free, 143; R0 runs on a 50-page core (40 struck pages holding 239 struck sub-tokens, and the 10). Every transcription parses; the archive is pinned by Zenodo's md5 and its sha256. |
-| **G4** logbooks | Outline in PREREG (cell crops, about 10 dev and 50 test pages), paid from the $80 reserve, target MS3 (Thu 11/12); waits on the collection and its labels. |
+| **G4** logbooks | Outline in PREREG (cell crops, about 10 dev and 50 test pages), paid from the $150 reserve, target MS3 (Thu 11/12); waits on the collection and its labels. |
 | **Hosted OCR** | Datalab's D-track and D-plain: deferred to stage B7, after the frontier models. |
 | **Inputs** | C1, C1′, C2 and C2-tiled for all 681 pages of G0–G2, and C2 and C2-tiled for G5's 143, identical on a rebuild and tied to their sources' sha256; C3 waits for an addendum. |
 | **Free arms** | Run on all 504 dev pages with power throttling off: every page passes the `clean_text` check. P-scan takes about 11.3 CPU-seconds a page on one thread (a mean over the 504; about 6.8 s of wall time at default threads, over an earlier 30-page pilot list), the other arms a third of a second or less. The pilot's 34 pages, scored offline: [results/dev-free-arms/](results/dev-free-arms/). |
@@ -30,28 +32,20 @@ Stage B1's build and smoke tests are done (10/16, about $7 spent).
 Open items only: delete each one when it is done. Commit before any paid step: every response
 records the commit it ran at, marked dirty when anything under this folder is uncommitted.
 
-In order:
+1. **`prereg-1`:** fill the `TBD (B1)`s left in PREREG.md (the lists, by reference to
+   `config/prereg1.json`) and commit; then `plans freeze`, which refuses a dirty tree, a
+   `TBD (B1)` left, an `expect` no smoke answer reported, a held-back seed that doesn't match, a
+   cap that isn't a number or a drop order other than PREREG's; then commit `config/prereg1.json`
+   and tag that commit `prereg-1` here (the harness refuses a tag on a commit without it, and
+   stage B2 without the tag). Release PREREG.md, PLAN.md, `corpus_manifest.json` and
+   `config/prereg1.json` in the package's public repo, links to this README as plain text, and
+   upload them to Zenodo (PLAN.md, Pre-registration). Then the pilot.
 
-1. **The stage B1–B2 cap:** `harness dry-run b2 --smoke` prices stage B2 from the smoke tests,
-   every choice not yet made at its costliest; set `cap_b2_usd` from it. It overstates: PLAN's
-   token model puts stages B1–B2 at about $30–115. If the smoke tests think nearer 4k tokens a
-   request than 1.5k, raise `reserve_usd` to about $150, and the $80 in PREREG, PLAN and the G4
-   row above.
-2. **`prereg-1`:** settle who labels the test audit and G1's error-rate sample, which PREREG
-   fixes (two annotators as written, the author, or an addendum after the run); fill every
-   `TBD (B1)` left in PREREG.md (the cap, and the lists by reference to `config/prereg1.json`)
-   and commit; then `plans freeze`, which refuses a dirty tree, a `TBD (B1)` left, an `expect` no
-   smoke answer reported, a held-back seed that doesn't match, a cap that isn't a number or a
-   drop order other than PREREG's; then commit `config/prereg1.json` and tag that commit
-   `prereg-1` here (the harness refuses a tag on a commit without it, and stage B2 without the
-   tag). Release PREREG.md, PLAN.md, `corpus_manifest.json` and `config/prereg1.json` in the
-   package's public repo, links to this README as plain text, and upload them to Zenodo (PLAN.md,
-   Pre-registration). Then the pilot.
-
-Needed later, with lead time: the annotators, if PREREG keeps them, named with their consent by
-the start of stage B3 (they label the G1 sample alongside the test run, then the test audit); and
-G4's logbook pages, set aside before any of the project's training once the team picks the
-collection (ROADMAP, decision 4), labelled in time for MS3.
+Needed later, with lead time: G4's logbook pages, set aside before any of the project's training
+once the team picks the collection (ROADMAP, decision 4), labelled in time for MS3. The author
+labels the benchmark's audits and its G1 sample (PREREG, The audit; penciled in 10/16, and an
+addendum can still add annotators); the G1 sample comes after the test run's answers are in and
+before they are scored.
 
 ## Layout
 
@@ -139,7 +133,7 @@ python -m bench harness dry-run b3      # the test run, priced from local files:
 python -m bench plans freeze --stage 2  # config/prereg2.json, what prereg-2 tags (commit first);
                                         # commit it, then tag that commit prereg-2 and release:
                                         # stage B3 and the test pages wait for the tag
-python -m bench audit g1                # the G1 sample's pages, for the annotators
+python -m bench audit g1                # the G1 sample's page: label it before scoring the test run
 python -m bench harness submit canary-1 # stage B3, after prereg-2: canary-1 to -3 open each
                                         # model's window, canary-4 closes it
 python -m bench arms run --stage test   # the free arms' cost pass

@@ -176,9 +176,8 @@ Checked 2026-10-09.
 - **The K′ metric:** with no strike flag and blanked disagreements, the SOW's headline metric may
   need redefining. Whether consensus blanks are the struck cells is itself worth testing.
 - **The SOW's "3–8×" redundancy** needs a source, or rewording, before the cost comparison uses it.
-- **Labeling hours:** hand verification and the benchmark's annotation draw on the same people. The
-  benchmark's labelling now waits for its test run (about an hour each for the G1 sample, 2–3
-  hours for the test audit); before that, the author labels its pilot audit and G2 span check.
+- **Labeling hours:** the benchmark's labelling is Niles's alone (penciled in 10/16), so it no
+  longer draws on the people doing the project's hand verification.
 - **Handwriting transfer may stall.** The SOW's fallback: spend more labels on flagged pages.
 - **Synthetic data gives positives and stroke shapes, not hard negatives;** don't present it as
   hard negatives. Crop accuracy on HWG is not pipeline accuracy.

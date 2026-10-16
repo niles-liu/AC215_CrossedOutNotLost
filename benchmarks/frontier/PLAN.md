@@ -44,7 +44,7 @@ than a point worse.
 - The models get their best shot: both input routes, a prompt ladder, explicit per-model settings
   (effort or thinking budget, output limit, image resolution) and a tiled-image condition.
 - Ground truth is independent of the package where possible (G0, G2). Where it is not (G1), the
-  package is not scored against it as a contest, and independent annotators measure its error
+  package is not scored against it as a contest, and a hand-labelled sample measures its error
   rate.
 - The package runs [frozen](#package-under-test-frozen), never tuned on the test split.
 - Every loss sits in the same table as the wins, and the failure gallery shows every arm's worst
@@ -124,10 +124,11 @@ out. Everything else is exploratory.
   - **G1 is the package's development corpus** (CHANGELOG 0.9.0 to 0.12.0): its native heuristics
     and its scanned path were checked against these documents. The scanned pages are excluded,
     which removes the Copyright Office document, so G1 samples nine documents.
-  - **Its error rate is measured:** the two annotators label a sample of G1-test words from the
-    page image, without seeing the ground truth or any output; the sample is fixed at `prereg-2`
-    and labelled alongside the test run. Words at least three of the four flagships' R-best arms
-    dispute are relabelled the same way after the test run, and corrections apply to every arm.
+  - **Its error rate is measured:** the author labels a sample of G1-test words from the page
+    image, without seeing the ground truth or any output; the sample is fixed at `prereg-2` and
+    labelled once the test run's answers are in, before they are scored. Words at least three of
+    the four flagships' R-best arms dispute are relabelled the same way after the test run, and
+    corrections apply to every arm.
   - G1's documents are public, so a model may have seen them, or their final text, in training. G0
     and G2 are the controls.
 - **G2 US Congress bills.** GPO's bill XML marks struck text (`<deleted-phrase>`,
@@ -375,14 +376,15 @@ its code is hashed into `prereg-2`. The rules are in `PREREG.md`; the design:
   (leak, missed strike, over-deletion, hallucinated token). Its three questions, asked without
   showing the arm, tell an arm's error from a ground-truth error or a scorer bug; each bug is fixed
   at its source and no number is overridden by hand (`PREREG.md`, The audit).
-- **Who labels.** What must be settled before `prereg-2` the author labels alone, publishing the
-  labels: the pilot audit, a dev-only hunt for scorer bugs whose fixes `prereg-2` then freezes, and
-  the G2 span check, which can change G2's labels. Two annotators, people who had no part in the
-  package's development and named with their consent, label the rest after 10 practice items with
-  known answers: the G1 sample alongside the test run (about an hour each), then the test audit
-  (about 2 to 3 hours each) and the G1 relabel. A quarter of the items are labelled by both, for
-  Cohen's κ, and the author only adjudicates what they left undecided. So no labelling stands
-  between the pilot and the test run.
+- **Who labels.** The author, alone, publishing the labels.
+  - **Before `prereg-2`:** the pilot audit, a dev-only hunt for scorer bugs whose fixes `prereg-2`
+    then freezes, and the G2 span check, which can change G2's labels.
+  - **After the test run:** the G1 sample (about an hour, before the run is scored), then the test
+    audit (about 3 to 5 hours) and the G1 relabel.
+
+  So no labelling stands between the pilot and the test run. Independent annotators, people with
+  no part in the package's development, would be stronger, with a double-labelled share giving
+  Cohen's κ; the audit tool supports them, and an addendum can add them before the test audit.
 
 ## Package under test: frozen
 
@@ -509,9 +511,10 @@ several times longer than markdown.
   costliest), and stages B1–B3's at `prereg-2`, from a dry run of the test run once R-best and the
   image condition are chosen, no lower than the cells never dropped. If it doesn't fit, the
   flagships' C1 at R1 and R-best go first, then their C1′, the Fable 5.1 subset and the QA probe.
-- **A reserve of $80** above both caps is kept for G3 (about $5), G4 (about $35–60) and stage B4
-  (about $14), their most at 1.5k thinking tokens a request, so the test run can't send into the
-  app's own case; about $150 if the smoke tests think nearer 4k.
+- **A reserve of $150** above both caps is kept for G3 (about $5), G4 (about $35–60) and stage B4
+  (about $14), so the test run can't send into the app's own case. Those figures assume 1.5k
+  thinking tokens a request; the smoke tests saw several arms think well past 4k, where the three
+  come to about $150.
 - Stage B7 is priced when it comes: the hosted OCR arms, about $13 on the test pages, fit inside
   Datalab's free tier.
 
@@ -543,9 +546,10 @@ several times longer than markdown.
 - G1's ground truth is the package's own detectors, and G1 is its development corpus. Mitigated by
   masking, the independent error-rate sample, testing package-against-model contests on G2 only,
   and labelling P-scan's G1 results in-sample.
-- The package's author designs the benchmark, and alone labels the pilot audit and the G2 span
-  check. Mitigated by the pre-registration tags and archive, the independent annotators on
-  everything after `prereg-2`, the published labels, G0's fixed strata, and public responses.
+- The package's author designs the benchmark and labels its audits and the G1 sample. Mitigated by
+  the pre-registration tags and archive, audit pages that never show the arm, a G1 sample labelled
+  from crops before the test run is scored, the published labels, G0's fixed strata, and public
+  responses.
 - Synthetic pages and renders are cleaner than real scans; G2's printed bills and G5's scans are
   the checks until the printed-and-scanned pages run.
 - Contamination: G0 and G2 are the controls, and a held-back G0 seed set covers future models.
@@ -557,9 +561,8 @@ several times longer than markdown.
   recorded; each model's test requests run within a week, between canaries.
 - Prompt sensitivity: a seven-rung ladder chosen on dev, plus the paraphrase spread.
 - Scorer bugs: golden tests, the hash in `prereg-2`, and the audits.
-- Annotation: two annotators from outside the package's development label the test audit and the
-  G1 sample, with a quarter of the items double-labelled for κ; the author only adjudicates what
-  they left undecided.
+- Annotation: one labeller, the author, so no agreement statistic; the labels are published for
+  anyone to label again, and an addendum can add independent annotators.
 - Small samples: exact sign-flip tests over 45 G2 bills of one page each, bootstrap intervals over
   clusters, per-cluster results, no intervals where there are too few clusters to read one (G1,
   G2-strict), and "insufficient data" cells.
