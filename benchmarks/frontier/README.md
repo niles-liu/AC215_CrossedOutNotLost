@@ -28,30 +28,25 @@ Stage B1, the build, revised after the plan review. No paid call has been made.
 ## Before kickoff
 
 Kickoff starts the paid steps: the smoke tests, the `prereg-1` tag, then the stage B2 pilot. Open
-items only: delete each one when it is done. The build work is done.
-
-The author, before the smoke tests:
-
-1. **A Google budget alert** at twice the net amount, with credits excluded: Google bills Gemini
-   at twice the rates in `config/prices.toml` and credits half back, and a budget counting
-   credits sees the trial credit cover the spend, and never fires. The other accounts' limits are
-   set (`config/budget.toml`); `harness dry-run b3` resizes them at `prereg-2`.
+items only: delete each one when it is done. The build work and the account limits are done
+(`config/budget.toml`). Commit before the smoke tests: every response records the commit it ran
+at, marked dirty when anything under this folder is uncommitted.
 
 At kickoff, in order:
 
-2. **The smoke tests,** on the author's go: `harness submit smoke` and `smoke-batch`, then
+1. **The smoke tests,** on the author's go: `harness submit smoke` and `smoke-batch`, then
    `harness collect smoke-batch`. Pin each `expect` to the most specific string the responses
    report (GPT-6's are pre-filled from Azure's list: a mismatch stops the smoke stage until
    re-pinned); settle what PREREG leaves to them (Gemini's `ultra_high` in a batch, Sol's
    `detail: original`, the ladder models' `low` effort, Grok 4.3's batch and PDF input, GPT-6's
    `c1_route`, any `max_output` below 64,000, Flex); and clear every `# B1 smoke test checks:`
    note, `harness.searches`'s included.
-3. **The stage B1–B2 cap:** `harness dry-run b2 --smoke` prices stage B2 from the smoke tests,
+2. **The stage B1–B2 cap:** `harness dry-run b2 --smoke` prices stage B2 from the smoke tests,
    every choice not yet made at its costliest; set `cap_b2_usd` from it. It overstates: PLAN's
    token model puts stages B1–B2 at about $30–115. If the smoke tests think nearer 4k tokens a
    request than 1.5k, raise `reserve_usd` to about $150, and the $80 in PREREG, PLAN and the G4
    row above.
-4. **`prereg-1`:** fill every `TBD (B1)` in PREREG.md (the cap, GPT-6's route, the G2 cutoff
+3. **`prereg-1`:** fill every `TBD (B1)` in PREREG.md (the cap, GPT-6's route, the G2 cutoff
    once the IDs are pinned, the lists by reference to `config/prereg1.json`) and commit; then
    `plans freeze`, which refuses a dirty tree, a `TBD (B1)` left, an `expect` no smoke answer
    reported, a held-back seed that doesn't match, a cap that isn't a number or a drop order other

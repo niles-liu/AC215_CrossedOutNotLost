@@ -8,8 +8,9 @@
 # drop_order's items, first to last, until the dry run fits, and `plans` leaves those cells out;
 # only drop_order's cells can ever be dropped.
 # Account limits, 2026-10-16: Anthropic's workspace stops at $200 a month, xAI's account at $200
-# shared with other use; Azure alerts at $150, and Google is to alert at $150 of gross charges
-# (twice the net). prereg-2 lifts any below its provider's lines in `harness dry-run b3`.
+# shared with other use; Azure alerts at $150, and Google at $150 of gross charges over the run
+# (credits excluded, so about twice the net). prereg-2 lifts any below its provider's lines in
+# `harness dry-run b3`.
 cap_b2_usd = "TBD (B1)"
 cap_b3_usd = "TBD (B2)"
 reserve_usd = 80
