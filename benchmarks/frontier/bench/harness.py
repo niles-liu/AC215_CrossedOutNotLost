@@ -21,14 +21,16 @@ spend limit) stop sending to a model; a capacity limit (a 429 asking the client 
 gives when busy) waits longer instead, and never counts toward that stop. `submit` refuses stage
 B2 before the prereg-1 tag and stage B3 before prereg-2 (TAG_NEEDED), and a stage whose price,
 with what is spent and what is in flight, passes the cap in force (`plans.cap`), the smoke tests
-apart. A response reporting a model other than the pinned one
-is recorded as `model_mismatch`, and the stage then refuses to submit, collect or score until
-`expect` is re-pinned to the model that served (its answers then count, unsent again). A stage
-holding answers from two versions of a model is then refused at scoring: `submit
+apart; a model sent request by request stops once its next request's price no longer fits in what
+the cap leaves it, its other requests left pending. A response reporting a model other than the
+pinned one is recorded as `model_mismatch`, and the stage then refuses to submit, collect or
+score until `expect` is re-pinned to the model that served (its answers then count, unsent
+again). A stage holding answers from two versions of a model is then refused at scoring: `submit
 --resend-versions` sends its test requests the earlier version answered again, within the cap,
 or `score --split-versions` reports each version apart (PREREG, Operations). `submit` and
-`collect` hold a lock on the stage. The latency sample turns the SDKs' own retries off, so
-each timed call is one attempt.
+`collect` hold a lock on the stage, so two stages can be sent at once, but each `submit` then
+prices against the cap without the other's requests still to go: send one stage at a time. The
+latency sample turns the SDKs' own retries off, so each timed call is one attempt.
 
 The repeats and the effort ablation share answers (`plans.SHARED`): a request one of them holds
 a final answer to from the model now pinned, or holds in a batch not yet collected, is not sent
@@ -92,6 +94,11 @@ class ModelMismatch(RuntimeError):
 
 class ProviderDown(RuntimeError):
     """Request errors in a row: the provider is failing, so its requests are left pending."""
+
+
+class CapReached(RuntimeError):
+    """The cap in force leaves a model sent request by request no room for its next request at
+    its price, so its other requests are left pending (PREREG, Operations)."""
 
 
 # ------------------------------------------------------------------------------------ requests
@@ -377,15 +384,31 @@ def record(stage: str, model: dict, reply: Reply, meta: dict, attempt: int, batc
 # ---------------------------------------------------------------------------------- submitting
 
 
-def _send(stage: str, provider, req: Request, meta: dict, done: int, stop, trip: dict) -> None:
+def _send(stage: str, provider, req: Request, meta: dict, done: int, stop, trip: dict,
+          room: dict | None = None) -> None:  # fmt: skip
     """One request, resubmitted after a request error until it has had four attempts, and after a
     transient error up to MAX_TRANSIENT times this run (then it waits for the next run). The wait
     doubles with every retry, a capacity limit's from a longer start, and ends early when the run
     stops. Request errors and account errors count toward TRIP; a capacity limit neither counts
-    nor clears the count."""
+    nor clears the count. Under a cap, `room` holds what the cap leaves the model (`_room`): an
+    attempt goes only if its price fits in what is left, which sets that price aside until the
+    attempt's cost replaces it, so an attempt costing more than its price shrinks the room for
+    the rest. The attempts already out finish."""
     n, waits = done, 0
     while not stop.is_set():
+        if room is not None:
+            price_ = room["price"][req.custom_id]
+            with _LOCK:
+                if fits := room["left"] >= price_ - 1e-9:  # float sums: a nano-dollar's slack
+                    room["left"] -= price_
+            if not fits:
+                stop.set()
+                raise CapReached(f"{req.model}: the cap in force leaves no room for its next "
+                                 "request; its others wait (see `harness dry-run`)")  # fmt: skip
         row = record(stage, req.model_config, provider.send(req), meta, n + 1)
+        if room is not None:
+            with _LOCK:
+                room["left"] += price_ - (row["cost_usd"] or 0.0)
         status = row["status"]
         if status == "model_mismatch":
             stop.set()
@@ -437,15 +460,17 @@ def _chunks(reqs: list[Request]) -> list[list[Request]]:
 
 def submit(stage: str, models: list[str] | None = None, workers: int = 8,
            standard_tier: bool = False, resend_versions: bool = False) -> int:  # fmt: skip
-    """Send the stage's pending requests: batches per model where the stage batches it, else
-    `workers` at a time (one at a time for the latency sample, which times each call). A stage
-    sharing answers sends the others' pending requests with its own, page by page. Refused past
-    the cap in force. With `standard_tier`, a test request bound for Flex goes at the standard tier
-    instead, once its model is 5 days into its window (PREREG, Operations): the request is the
-    same, so its answer is cached as Flex's would be, and billed as served. With
-    `resend_versions`, a test request answered by a version of its model no longer pinned is sent
-    again, its attempts counted afresh (PREREG, Operations: Model IDs); never a canary's, whose
-    start runs the end run is compared with."""
+    """Send the stage's pending requests: batches per model where the stage batches it, all of
+    them first, then the rest `workers` at a time (one at a time for the latency sample, which
+    times each call). A stage sharing answers sends the others' pending requests with its own,
+    page by page. Refused past the cap in force; a model sent request by request stops once its
+    next request's price no longer fits in what the cap leaves it, the price of the models after
+    it in this call kept for them (`_room`). With `standard_tier`, a test request bound for Flex
+    goes at the standard tier instead, once its model is 5 days into its window (PREREG,
+    Operations): the request is the same, so its answer is cached as Flex's would be, and billed
+    as served. With `resend_versions`, a test request answered by a version of its model no longer
+    pinned is sent again, its attempts counted afresh (PREREG, Operations: Model IDs); never a
+    canary's, whose start runs the end run is compared with."""
     if (need := TAG_NEEDED.get(plans.group(stage))) and need not in tags_in_force():
         raise PermissionError(f"{stage} waits for the {need} tag (PREREG.md, What each tag fixes)")
     if resend_versions and stage not in TEST_STAGES:
@@ -470,7 +495,10 @@ def submit(stage: str, models: list[str] | None = None, workers: int = 8,
             meta = {c: m | {"sent_tier": "standard"} if m["mode"] == "flex" else m
                     for c, m in meta.items()}  # fmt: skip
             todo = [replace(r, service_tier=None) if r.service_tier == "flex" else r for r in todo]
-        _check_cap(stage, [meta[r.custom_id] for r in todo])
+        # one look at the usage seen so far prices the whole call, so the cap's arithmetic holds
+        # still while this call's own answers come in
+        seen = None if plans.group(stage) == "b1" else _observed()
+        _check_cap(stage, [meta[r.custom_id] for r in todo], seen)
         if not stage.startswith("smoke"):
             unpinned = sorted({r.model for r in todo if r.model_config["expect"].startswith("TBD")})
             if unpinned:
@@ -481,8 +509,11 @@ def submit(stage: str, models: list[str] | None = None, workers: int = 8,
         if resend_versions:  # a stale answer's re-send counts its attempts afresh
             atts = _resent(atts)
         _run_meta()  # once, before any worker thread records
-        down = []
-        for model in dict.fromkeys(r.model for r in todo):
+        down, capped, over = [], [], 0.0
+        # every batch first, as it goes in seconds; then the models sent request by request
+        mode_of = {r.model: meta[r.custom_id]["mode"] for r in todo}
+        order = sorted(dict.fromkeys(r.model for r in todo), key=lambda m: mode_of[m] != "batch")
+        for i, model in enumerate(order):
             mine = [r for r in todo if r.model == model]
             provider = providers.get(mine[0].model_config)
             if meta[mine[0].custom_id]["mode"] == "batch":
@@ -500,23 +531,37 @@ def submit(stage: str, models: list[str] | None = None, workers: int = 8,
                     if error:
                         raise error
                 continue
-            stop, trip = threading.Event(), {"n": 0}
+            later = set(order[i + 1 :])  # their price stays set aside for them
+            ahead = [meta[r.custom_id] for r in todo if r.model in later]
+            room = _room(stage, [meta[r.custom_id] for r in mine], ahead, seen, over)
+            stop, trip, stopped = threading.Event(), {"n": 0}, None
             with ThreadPoolExecutor(workers) as pool:
                 jobs = [pool.submit(_send, stage, provider, r, meta[r.custom_id],
-                                    len(counted(atts.get(r.custom_id))), stop, trip) for r in mine]  # fmt: skip
+                                    len(counted(atts.get(r.custom_id))), stop, trip, room)
+                        for r in mine]  # fmt: skip
                 try:
                     for job in as_completed(jobs):
                         job.result()
-                except ProviderDown as e:  # this provider is failing: leave its requests pending
+                except (ProviderDown, CapReached) as e:  # leave this model's requests pending
                     stop.set()
                     pool.shutdown(cancel_futures=True)
-                    down.append(str(e))
-                    continue
+                    # an attempt still out meanwhile may have met a mismatch: it stops the run
+                    for x in (j.exception() for j in jobs if j.done() and not j.cancelled()):
+                        if x is not None and not isinstance(x, (ProviderDown, CapReached)):
+                            raise x
+                    stopped = e
                 except BaseException:  # a mismatch, Ctrl+C: stop sending at all
                     stop.set()
                     pool.shutdown(cancel_futures=True)
                     raise
+            if room is not None:  # what its attempts already out cost past its room passes the
+                over += max(0.0, -room["left"])  # cap, rather than take the later models' price
+            if stopped is not None:
+                (capped if isinstance(stopped, CapReached) else down).append(str(stopped))
+                continue
             print(f"{model}: {len(mine)} requests sent")
+        if capped:
+            raise CapReached("; ".join(capped + down))
         if down:
             raise ProviderDown("; ".join(down))
     return len(todo)
@@ -707,14 +752,16 @@ def _p95(xs: list[float]) -> float:
     return statistics.quantiles(xs, n=20, method="inclusive")[-1] if len(xs) > 1 else float(xs[0])
 
 
-def _priced(rows: list[tuple[str, dict]], smoke: bool = False) -> tuple[dict, set]:
+def _priced(rows: list[tuple[str, dict]], smoke: bool = False, each: dict | None = None,
+            seen: tuple | None = None) -> tuple[dict, set]:  # fmt: skip
     """USD for requests, each given by its stage and its meta, from the usage seen so far: input
     tokens at the median seen for the same model, route and image size (few-shot requests
     apart); output and thinking at the 95th percentile seen per model and rung (per model with
     `smoke`, the smoke test having run few rungs, and doubled); a PDF's searches at the 95th
     percentile seen on its input. Nothing is sent, not even to count tokens. Returns USD per
-    (stage, model) and the cells it can't price."""
-    inp_seen, out_seen, searches_seen = _observed()
+    (stage, model) and the cells it can't price; `each`, if given, gets each request's USD by
+    custom ID. `seen` is a look at the usage (`_observed`) taken earlier, to price from instead."""
+    inp_seen, out_seen, searches_seen = seen if seen is not None else _observed()
     sizes = render.manifest()
     by: dict[tuple, float] = {}
     missing: set[str] = set()
@@ -736,6 +783,8 @@ def _priced(rows: list[tuple[str, dict]], smoke: bool = False) -> tuple[dict, se
         out = _p95(outs) * (2 if smoke else 1)
         usd = _usd(p, statistics.median(ins), out, discount, _p95(found))
         by[(stage, model)] = by.get((stage, model), 0.0) + usd
+        if each is not None:
+            each[m["custom_id"]] = usd
     return by, missing
 
 
@@ -757,22 +806,45 @@ def _cap_for(stages: list[str]) -> tuple[float | None, str | None]:
     return plans.cap(next(s for s in stages if plans.group(s) == top), config("budget")), top
 
 
-def _check_cap(stage: str, metas: list[dict]) -> None:
+def _check_cap(stage: str, metas: list[dict], seen: tuple | None = None) -> None:
     """`submit`'s guard (PREREG, Operations): the stage's requests about to go, priced as the dry
-    run prices them, plus what is in flight in any stage, plus what is spent, within the cap in
-    force; the smoke tests apart. A request it can't price, or a cap not yet set, refuses too."""
+    run prices them (from `seen`, the usage `submit` looked at, if given), plus what is in flight
+    in any stage, plus what is spent, within the cap in force; the smoke tests apart. A request
+    it can't price, or a cap not yet set, refuses too."""
     if plans.group(stage) == "b1" or not metas:
         return
     limit = plans.cap(stage, config("budget"))
     if limit is None:
         raise ValueError(f"{stage}: its group's cap is not set yet (config/budget.toml)")
-    by, missing = _priced([(stage, m) for m in metas] + _in_flight_meta())
+    by, missing = _priced([(stage, m) for m in metas] + _in_flight_meta(), seen=seen)
     if missing:
         raise ValueError(f"{stage}: can't price {', '.join(sorted(missing))}, so nothing is sent")
     so_far, ahead = spent(), sum(by.values())
     if so_far + ahead > limit:
         raise ValueError(f"{stage}: ${ahead:.2f} to send or in flight, with ${so_far:.2f} spent, "
                          f"passes the ${limit:.2f} cap; see `harness dry-run`")  # fmt: skip
+
+
+def _room(stage: str, mine: list[dict], ahead: list[dict], seen: tuple | None = None,
+          over: float = 0.0) -> dict | None:  # fmt: skip
+    """What the cap in force leaves a model sent request by request (`mine`), as it starts: the
+    cap, less what is spent, what is in flight in any stage's batches, and the price of the
+    requests to go after it in the same `submit` (`ahead`), all priced from `seen` as `_check_cap`
+    priced them; with each of its requests' price, which `_send` sets aside while the request is
+    out. A model sent earlier in the call may have spent past its room by what its attempts
+    already out cost over their price: that is `over`, given back here, so it passes the cap
+    rather than take this model's price. A room never starts below nothing, so spending from
+    outside the call (another stage's batch collected meanwhile) is never handed on as `over`.
+    Shared by the model's workers. None for the smoke tests, which come before any cap."""
+    if plans.group(stage) == "b1":
+        return None
+    limit = plans.cap(stage, config("budget"))
+    price_of: dict[str, float] = {}
+    _, unpriced = _priced([(stage, m) for m in mine], each=price_of, seen=seen)
+    by, missing = _priced([(stage, m) for m in ahead] + _in_flight_meta(), seen=seen)
+    if limit is None or unpriced or missing:  # `_check_cap` refused all three before any send
+        raise ValueError(f"{stage}: the cap can't be kept as requests go, so nothing more is sent")
+    return {"left": max(0.0, limit - spent() - sum(by.values()) + over), "price": price_of}
 
 
 def dry_run(stages: list[str], smoke: bool = False) -> float:

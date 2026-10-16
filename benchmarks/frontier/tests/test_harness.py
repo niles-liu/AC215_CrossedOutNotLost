@@ -3,6 +3,7 @@ check, resubmission, batches, shared answers, the dry run and the free arms' cos
 
 import json
 import math
+import time
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -36,7 +37,8 @@ def run(tmp_path, monkeypatch):
     monkeypatch.setattr(harness.plans, "items",
                         lambda stage, guard=True: [plans.Item(c, PAGE) for c in rungs["cells"]])  # fmt: skip
     # the cap's guard has its own tests; elsewhere a stage sends without usage to price from
-    monkeypatch.setattr(harness, "_check_cap", lambda stage, metas: None)
+    monkeypatch.setattr(harness, "_check_cap", lambda stage, metas, seen=None: None)
+    monkeypatch.setattr(harness, "_room", lambda stage, mine, ahead, seen=None, over=0.0: None)
     monkeypatch.setattr(harness, "_prompt",
                         lambda m, item: (None, (Part("text", text=f"{item.cell.rung} page"),)))  # fmt: skip
 
@@ -578,6 +580,7 @@ def test_the_words_p_scan_leaves_uncertain_reach_every_arms_score(run, monkeypat
 def guarded(run, monkeypatch):
     """The fixture's stage with the cap's guard in place, priced from a smoke test's usage."""
     monkeypatch.setattr(harness, "_check_cap", CHECK_CAP)
+    monkeypatch.setattr(harness, "_room", ROOM)
     run()
     harness.submit("smoke")  # exempt from the cap: it is what later stages are priced from
     (atts,) = responses("smoke").values()
@@ -585,7 +588,7 @@ def guarded(run, monkeypatch):
     return (inp * 2.0 + out * 10.0) / 1e6  # one request's price
 
 
-CHECK_CAP = harness._check_cap
+CHECK_CAP, ROOM = harness._check_cap, harness._room
 
 
 def test_the_cap_is_checked_before_anything_is_sent(guarded, run):
@@ -634,6 +637,153 @@ def test_batches_in_flight_in_any_stage_count_against_the_cap(guarded, run):
         harness.dry_run(["pilot"])  # the dry run counts the ladder's batch too
     budget["cap_b2_usd"] = harness.spent() + 1.1 * guarded
     assert harness.dry_run(["pilot"]) == pytest.approx(0.5 * guarded)  # the stage's own total
+
+
+def test_a_model_sent_request_by_request_stops_when_the_cap_leaves_no_room(guarded, run):
+    answer = " ".join(["word"] * 300)  # each answer costs far more than its price
+    run(cells=[plans.Cell("fake", r, "C2") for r in ("R0", "R1", "R2", "R3")], fake_text=answer)
+    budget = harness.config("budget")
+    budget["cap_b2_usd"] = harness.spent() + 4.5 * guarded  # room for the four at their price
+    with pytest.raises(harness.CapReached, match="fake: the cap in force leaves no room"):
+        harness.submit("pilot", workers=1)
+    assert len(responses()) == 1 and len(fake.CALLS) == 2  # one sent, after the smoke test's
+    with pytest.raises(ValueError, match="passes the"):
+        harness.submit("pilot")  # the other three wait, and no room is left for them
+
+
+def second_model(**options):
+    """A second fake model, `fake2`, priced like the first."""
+    harness.config("models")["fake2"] = {"provider": "fake", "id": "fake-2", "expect": "fake-2",
+                                         "role": "flagship", "batch": False, **options}  # fmt: skip
+    harness.config("prices")["fake2"] = harness.config("prices")["fake"]
+
+
+def slow(monkeypatch, model, seconds):
+    """Every send to `model` takes `seconds`, so a pool's attempts are all out at once."""
+    send = fake.Fake.send
+    monkeypatch.setattr(fake.Fake, "send", lambda self, req: (
+        time.sleep(seconds) if req.model == model else None) or send(self, req))  # fmt: skip
+
+
+def test_an_overrun_never_takes_the_price_set_aside_for_the_models_after_it(guarded, run):
+    second_model()
+    run(cells=[plans.Cell("fake2", "R0", "C2")])
+    harness.submit("smoke")  # fake2's own usage, priced like fake's
+    cells = [plans.Cell("fake", "R0", "C2"), plans.Cell("fake", "R1", "C2"),
+             plans.Cell("fake2", "R0", "C2")]  # fmt: skip
+    run(cells=cells, fake_text="one two three four five")  # fake's answers: 1.6 times the price
+    harness.config("budget")["cap_b2_usd"] = harness.spent() + 3.2 * guarded
+    with pytest.raises(harness.CapReached, match="fake: "):
+        harness.submit("pilot", workers=1)
+    # fake's second request would fit in the cap's room, but only by taking fake2's price
+    sent = sorted((a[0]["model"], a[0]["rung"]) for a in responses().values())
+    assert sent == [("fake", "R0"), ("fake2", "R0")]
+
+
+@pytest.mark.parametrize("workers", [1, 8])
+def test_attempts_already_out_pass_the_cap_rather_than_take_a_later_models_price(
+    guarded, run, monkeypatch, workers
+):
+    second_model()
+    run(cells=[plans.Cell("fake2", "R0", "C2")])
+    harness.submit("smoke")
+    # with 8 workers, all 8 of fake's attempts are out before any of them comes back
+    cells = [plans.Cell("fake", "R0", "C2", repeat=i) for i in range(1, workers + 1)]
+    cells += [plans.Cell("fake2", "R0", "C2", repeat=i) for i in range(1, 5)]
+    run(cells=cells, fake_text="one two three four five")  # fake's answers: 1.6 times the price
+    spent = harness.spent()
+    harness.config("budget")["cap_b2_usd"] = spent + (workers + 4) * guarded * (1 + 1e-9)
+    slow(monkeypatch, "fake", 0.5 if workers > 1 else 0)
+    assert harness.submit("pilot", workers=workers) == workers + 4  # fake2's four all went
+    sent = [a[-1]["model"] for a in responses().values()]
+    assert sent.count("fake") == workers and sent.count("fake2") == 4
+    assert harness.spent() - spent > (workers + 4) * guarded  # past the cap by fake's overrun
+
+
+def test_a_mismatch_still_out_when_the_cap_stops_a_model_stops_the_run(run, monkeypatch):
+    run(cells=[plans.Cell("fake", r, "C2") for r in ("R0", "R1")])
+
+    def send(stage, provider, req, meta, done, stop, trip, room=None):
+        if meta["rung"] == "R1":
+            raise harness.CapReached("fake: no room")
+        time.sleep(0.3)  # still out when R1 finds no room
+        raise harness.ModelMismatch("fake: reported another model")
+
+    monkeypatch.setattr(harness, "_send", send)
+    with pytest.raises(harness.ModelMismatch):
+        harness.submit("pilot", workers=2)
+
+
+def test_a_calls_own_answers_never_reprice_what_is_in_flight(run, monkeypatch, tmp_path):
+    monkeypatch.setattr(harness, "_check_cap", CHECK_CAP)
+    monkeypatch.setattr(harness, "_room", ROOM)
+    twenty = " ".join(["w"] * 20)
+    run(batch=True, fake_text=twenty)
+    second_model(batch=True, fake_text=twenty)
+    for model in ("fake", "fake2"):  # usage to price from: the 95th percentile of [1, 21] is 20
+        for k, out in enumerate((1, 21)):
+            harness.append_jsonl(tmp_path / "seed" / "responses.jsonl", {
+                "custom_id": f"seed-{model}-{k}", "status": "ok", "model": model, "rung": "R0",
+                "input": "C2", "page_id": PAGE, "fewshot": False, "cost_usd": 0.0,
+                "usage": {"input_tokens": 2, "output_tokens": out}})  # fmt: skip
+    cells = {"test": [plans.Cell("fake", "R0", "C2", repeat=i) for i in range(1, 41)],
+             "latency": [plans.Cell("fake", "R0", "C2"), plans.Cell("fake2", "R0", "C2")]}  # fmt: skip
+    monkeypatch.setattr(harness.plans, "items",
+                        lambda stage, guard=True: [plans.Item(c, PAGE) for c in cells[stage]])  # fmt: skip
+    budget = harness.config("budget")
+    budget["cap_b3_usd"] = 1.0
+    harness.submit("test")  # 40 of fake's requests in a batch, not yet collected
+    _, meta = harness.build("latency")
+    by, _ = harness._priced([("latency", m) for m in meta.values()] + harness._in_flight_meta())
+    one = (2 * 2.0 + 20 * 10.0) / 1e6  # a latency request's price, and what each one costs
+    budget["cap_b3_usd"] = harness.spent() + sum(by.values()) + 0.5 * one
+    # fake's answer moves its 95th percentile, which must not reprice the batch in flight mid-call
+    assert harness.submit("latency") == 2
+
+
+def test_spending_from_outside_the_call_is_never_handed_on_as_an_overrun(
+    guarded, run, monkeypatch, tmp_path
+):
+    second_model()
+    harness.config("models")["fake3"] = harness.config("models")["fake2"] | {
+        "id": "fake-3", "expect": "fake-3"}  # fmt: skip
+    harness.config("prices")["fake3"] = harness.config("prices")["fake"]
+    run(cells=[plans.Cell(m, "R0", "C2") for m in ("fake2", "fake3")])
+    harness.submit("smoke")  # their own usage, priced like fake's
+    run(cells=[plans.Cell(m, "R0", "C2") for m in ("fake", "fake2", "fake3")])
+    harness.config("budget")["cap_b2_usd"] = harness.spent() + 3 * guarded * (1 + 1e-9)  # all fit
+    send = fake.Fake.send
+
+    def meanwhile(self, req):  # another stage's batch, collected while fake is out, costs 2 more
+        if req.model == "fake":
+            harness.append_jsonl(tmp_path / "ladder" / "responses.jsonl", {
+                "custom_id": "x", "status": "ok", "model": "fake", "cost_usd": 2 * guarded})  # fmt: skip
+        return send(self, req)
+
+    monkeypatch.setattr(fake.Fake, "send", meanwhile)
+    with pytest.raises(harness.CapReached):
+        harness.submit("pilot", workers=1)
+    # fake2 starts with no room, and must not hand that on to fake3 as an overrun of its own
+    assert [a[-1]["model"] for a in responses().values()] == ["fake"]
+
+
+def test_every_batch_goes_before_the_models_sent_request_by_request(run):
+    second_model(batch=True)
+    run(cells=[plans.Cell("fake", "R0", "C2"), plans.Cell("fake2", "R0", "C2")])
+    _, meta = harness.build("pilot")
+    assert harness.submit("pilot") == 2
+    assert [meta[c]["model"] for c in fake.CALLS] == ["fake2", "fake"]
+
+
+def test_batches_in_flight_shrink_the_room_of_a_model_sent_request_by_request(guarded, run):
+    run(batch=True)
+    harness.submit("ladder")  # in flight, at half a request's price
+    cells = [plans.Cell("fake", r, "C2") for r in ("R0", "R1")]
+    run(batch=False, cells=cells, fake_text="one two three four five")  # 1.6 times the price
+    harness.config("budget")["cap_b2_usd"] = harness.spent() + 2.6 * guarded
+    with pytest.raises(harness.CapReached):
+        harness.submit("pilot", workers=1)
+    assert len(responses()) == 1  # the ladder's batch left no room for the second
 
 
 def test_the_smoke_tests_come_before_any_cap(guarded, run):
