@@ -1,3 +1,16 @@
+FROM node:22-slim AS frontend
+
+WORKDIR /frontend
+
+COPY src/frontend/package.json src/frontend/package-lock.json* ./
+
+RUN npm ci --ignore-scripts
+
+COPY src/frontend/ .
+
+RUN npm run build
+
+
 FROM python:3.14-slim AS builder
 
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
@@ -11,6 +24,8 @@ RUN uv sync --frozen --no-dev --group deploy --no-install-project
 COPY . .
 
 RUN uv sync --frozen --no-dev --group deploy
+
+COPY --from=frontend /frontend/dist /app/src/backend/static
 
 
 FROM python:3.14-slim
@@ -31,4 +46,4 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
 
-CMD ["gunicorn", "app:app", "--bind", "0.0.0.0:8000", "--workers", "2", "--worker-class", "uvicorn.workers.UvicornWorker"]
+CMD ["gunicorn", "src.backend.app:app", "--bind", "0.0.0.0:8000", "--workers", "2", "--worker-class", "uvicorn.workers.UvicornWorker"]

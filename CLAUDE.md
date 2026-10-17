@@ -7,12 +7,21 @@ Application repo (not a publishable Python package). Python 3.14+, managed with 
 
 ## Commands
 
+### Backend (Python)
 - Install: `uv sync` (core + dev, uv's default) or `uv sync --all-groups` (everything)
+- Run dev server: `uv run uvicorn src.backend.app:app --reload`
 - Test: `uv run pytest`
 - Lint: `uv run ruff check .`
 - Format: `uv run ruff format .`
 - Format check: `uv run ruff format --check .`
 - Type check: `uv run mypy .`
+
+### Frontend (TypeScript / React)
+- Install: `cd src/frontend && npm install`
+- Dev server: `cd src/frontend && npm run dev` (proxies API to backend on port 8000)
+- Build: `cd src/frontend && npm run build`
+
+### Docker & K8s
 - Docker build: `docker build -t climate-data-rescue .`
 - K8s deploy: `kubectl apply -k k8s/`
 
@@ -27,6 +36,9 @@ Add deps with `uv add <pkg>` (core) or `uv add --group <group> <pkg>`.
 
 ## Project structure
 
+- `src/backend/` — Python FastAPI backend (`app.py`, `sample_metrics.json`)
+- `src/frontend/` — TypeScript React frontend (Vite, Chart.js); built output goes to `src/frontend/dist/`
+- `model/` — shared Pydantic data schemas (`metrics.py`)
 - `benchmarks/frontier/` — frontier model comparison experiments (PLAN.md, PREREG.md); has its own pinned venv (`benchmarks/frontier/.venv`) and `requirements.txt`, separate from the project root
 - `k8s/` — Kubernetes manifests, an AWS EKS draft (Kustomize base with deployment, service, ALB ingress, configmap); the target is GKE
 - `tests/` — pytest test suite

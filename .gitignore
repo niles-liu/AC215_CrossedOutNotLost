@@ -22,5 +22,9 @@ data/
 
 .DS_Store
 
+node_modules/
+src/frontend/dist/
+*.tsbuildinfo
+
 # GCP Artifacts
 ac215-group8-*.json
