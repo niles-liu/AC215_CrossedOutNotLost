@@ -15,7 +15,7 @@ as [10.5281/zenodo.23425896](https://doi.org/10.5281/zenodo.23425896) (concept D
 10.5281/zenodo.23425895, where prereg-2 goes as a new version). The caps are $250 for stages
 B1–B2 and a $150 reserve.
 
-**Stage B2 is under way,** with $48.44 spent. Every stage below ran on 10/17; its outputs are in
+**Stage B2 is under way,** with $57.60 spent. Every stage below ran on 10/17; its outputs are in
 `runs/<stage>/` and its choices in `config/choices.toml`.
 
 | Stage | Commit | Answers | Cost (dry run) | Outcome |
@@ -24,8 +24,10 @@ B1–B2 and a $150 reserve.
 | Ladder | `9e3672b` | 672, one failed | $21.25 ($25.56) | R-best is R2 for every provider; the runner-up is R5 for Anthropic and Google, none for OpenAI and xAI. |
 | Ladder-tiled | `99d0b19` | 96, all `ok` | $2.00 ($3.65) | The image at R2: C2 for Anthropic and xAI, C2-tiled for Google and OpenAI. |
 | Paraphrases | `a372a33` | 864, all `ok` | $15.63 ($25.04) | R2 is stable across its four wordings; R1 is not. |
+| Repeats + ablation | `220d879` | 560, all `ok` | $9.16 ($18.98) | R2 moves at most 7 points run to run; low effort costs 20 to 93% less, measurably worse only for GPT-6 Sol. |
 
-Why, with the numbers in `runs/` (`rbest.json`, `image-detail.txt`, `spread.txt`):
+Why, with the numbers in `runs/` (`rbest.json`, `image-detail.txt`, `spread.txt`,
+`repeats/summary.txt`, `ablation/ablation.json`):
 - **GPT-6 Sol:** at every rung asking for marks, it marks 2.8 to 3.8% of live words on the whole
   page, against R0's 0.85%, past the one-point limit, so R2 is the rule's fallback. On tiles it
   marks 0.8% and passes.
@@ -38,6 +40,13 @@ Why, with the numbers in `runs/` (`rbest.json`, `image-detail.txt`, `spread.txt`
 - **Paraphrases:** across R2's wordings the unmarked share moves 0.4 to 9.7 points, marked live
   words more (Sol 1.0 to 4.0%, Grok 4.8 to 9.9%); across R1's it moves 27 to 58 points (Sonnet:
   0.6% to 59%). Endpoint 2 needs a flagship to pass in every R1 wording, so its weakest decides.
+- **Repeats:** over three runs at R2 the unmarked share moves 0 (Sonnet), 0.5 (Sol), 6.6 (Grok)
+  and 6.7 points (Gemini), about the size of R2's paraphrase spread. At R0 Gemini moves 32 points
+  (23 to 55%), Grok 11.
+- **Ablation,** low effort against the three runs at high: Sol leaves 1.8% unmarked against 0.9%
+  (p = 0.02) for 45% less; Grok 4.1 points more (p = 0.21) for 60% less; Gemini 2.4 fewer, inside
+  high's range, for 93% less ($2.52 against $36.53 per 1,000 pages); Sonnet misses one of 832
+  struck sub-tokens for 20% less. Over-deletion moves by 1.1 points at most.
 
 | Material | Status |
 |---|---|
@@ -58,13 +67,12 @@ Why, with the numbers in `runs/` (`rbest.json`, `image-detail.txt`, `spread.txt`
 Open items only: delete each one when it is done. Commit before any paid step: every response
 records its commit, marked dirty when anything under this folder is uncommitted.
 
-1. **Repeats with the ablation** ($17.09): `harness submit repeats` sends both (R0 and R2 three
-   times each, and R2 at low effort, on 20 dev pages); collect until `harness status` is all
-   final, score both, then `report ablation`.
-2. **Flagship-check** ($16.69), then the rest of stage B2 to `prereg-2`, as under
-   [Commands](#commands).
+1. **Flagship-check** ($16.69): `harness submit flagship-check` (each flagship at its provider's
+   R-best and any runner-up on the ladder's 24 pages); collect until `harness status` is all final,
+   score, then `report flagship-check` fills `flagship` in `config/choices.toml`. Then the rest of
+   stage B2 to `prereg-2`, as under [Commands](#commands).
 
-So far actuals came to 55 to 83% of the dry runs; GPT-6 Sol sends about 200 requests in 30 to 50
+So far actuals came to 48 to 83% of the dry runs; GPT-6 Sol's 140 to 216 requests take 28 to 60
 min at 8 workers (Flex held one for 27 min), and Vertex's `us` batches take 9 to 56 min.
 
 Needed later, with lead time:
