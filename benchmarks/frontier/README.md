@@ -15,7 +15,7 @@ as [10.5281/zenodo.23425896](https://doi.org/10.5281/zenodo.23425896) (concept D
 10.5281/zenodo.23425895, where prereg-2 goes as a new version). The caps are $250 for stages
 B1–B2 and a $150 reserve.
 
-**Stage B2's paid runs are done,** all on 10/17, $67.79 spent so far; outputs in `runs/<stage>/`,
+**Stage B2's paid runs are done,** all on 10/17, $67.84 spent so far; outputs in `runs/<stage>/`,
 choices in `config/choices.toml`.
 
 | Stage | Commit | Answers | Cost (dry run) | Outcome |
@@ -52,10 +52,13 @@ Why (the numbers are in each stage's `runs/` folder):
   from the model's R2, else R0 (a JSON rung from all of its rungs): Opus R1 at its R2, not R5.
   Expected spend is about $520 (likely $450–650). Lines with spent: Anthropic $94, Google $282
   (gross charges about twice, against the trial credit), Azure $338, xAI $264.
+- **GPT-6's prompt cache** (`runs/cache-probe/`, $0.05): with it off, both models answered at Flex
+  writing nothing to Azure's cache; the same request in the smoke test wrote 4,487 of its 4,490
+  input tokens, at 1.25 times input. B3 sends GPT-6 with it off; the stages before kept theirs.
 
 | Material | Status |
 |---|---|
-| **Models** | Ten, pinned in `config/models.toml` (IDs confirmed by smoke answers, cutoffs, C1 routes); G2's cutoff is 2026-06-30. Vertex batches run in `us` (`global` is refused); Azure bills GPT-6's cache writes at 1.25 times input, so B3 sends GPT-6 with the cache off (`prompt_cache`), pending the probe; xAI spends prepaid credit. |
+| **Models** | Ten, pinned in `config/models.toml` (IDs confirmed by smoke answers, cutoffs, C1 routes); G2's cutoff is 2026-06-30. Vertex batches run in `us` (`global` is refused); Azure bills GPT-6's cache writes at 1.25 times input, so B3 sends GPT-6 with the cache off (`prompt_cache`); xAI spends prepaid credit. |
 | **G0** synthetic redlines | 21 dev and 53 test pages, byte-identical on a rebuild. |
 | **G1** public redlines | 2 dev documents (477 pages), 7 test (73 pages); the error-rate sample is drawn. |
 | **G2** US Congress bills | 45 test bills (6 strict), 51 pages; dev: 3 bills, 6 pages. |
@@ -72,11 +75,8 @@ Why (the numbers are in each stage's `runs/` folder):
 Open items only: delete each one when it is done. Commit before any paid step: every response
 records its commit, marked dirty when anything under this folder is uncommitted.
 
-The rest of stage B2, as under [Commands](#commands):
-1. **Cache probe** ($0.08): `harness submit cache-probe` sends one dev page to each GPT-6 model
-   with Azure's prompt cache off. Pass: `ok`, and no cache writes in its usage; otherwise take
-   `prompt_cache` out of `config/models.toml`.
-2. **Freeze:** `prompts hash`; fill every `TBD (B2)` (the settings table with GPT-6's cache, the
+The rest of stage B2 is free, as under [Commands](#commands):
+1. **Freeze:** `prompts hash`; fill every `TBD (B2)` (the settings table with GPT-6's cache, the
    G2 span check, the cap) and bring PREREG up to the code on the marker list (Scoring, Parsing an
    output) and on M+P's no-reading line (Stage B4's prompt); `plans freeze --stage 2`, then tag
    `prereg-2` and publish.
@@ -165,7 +165,7 @@ python -m bench report flagship-check   # each flagship's rung: `flagship` in co
 python -m bench report ablation         # low effort against the repeats' runs at high
 python -m bench audit notations ladder paraphrases repeats   # struck words left live at R0, R1
 python -m bench audit g2                # the author's span check; `audit ingest` its labels
-python -m bench harness submit cache-probe   # GPT-6 with its prompt cache off: no cache writes?
+python -m bench harness submit cache-probe   # done 10/17: GPT-6 with its prompt cache off
 python -m bench prompts hash            # every assembled prompt's sha256
 python -m bench harness dry-run b3      # the test run, priced from local files: set cap_b3_usd,
                                         # no lower than the cells never dropped (run it again

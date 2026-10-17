@@ -52,20 +52,23 @@ Operations says what happens when a version changes mid-run.
 - **Fable 5.1** runs on a ceiling subset of 50 test pages of G0–G2, stratified by set and drawn
   with seed `20261018`, at R0, R1 and Anthropic's R-best, on C2.
 
-**Settings.** One row per model, fixed in `prereg-2` (TBD (B2)) and recorded with every
-response:
+**Settings.** One row per model, fixed in `prereg-2` and recorded with every response:
 
 | Model | Effort | Image | Discounted route |
 |---|---|---|---|
 | Opus, Sonnet and Haiku 5.5; Fable 5.1 | `effort: high` | as sent | Message Batches |
-| Gemini 4 Argon and 3.8 Flash | `thinking_level: high` | `ultra_high` (see below) | Vertex batch |
-| GPT-6 Astra and Sol | `reasoning.effort: high` | `detail: original` | Azure's Flex tier |
+| Gemini 4 Argon and 3.8 Flash | `thinking_level: high` | `ultra_high` | Vertex batch |
+| GPT-6 Astra and Sol | `reasoning.effort: high` | `detail: original` | Azure's Flex tier, prompt cache off |
 | Grok 4.7 | `reasoning_effort: high` | `detail: high` | none: sequential |
 | Grok 4.3 | `reasoning_effort: high` | `detail: high` | Batch API |
 
 - Images: a Gemini model's image parts take `media_resolution: ultra_high` if stage B1 shows
   Vertex batch prediction accepts it for that model, else `high` (on Gemini 3, 2,240 and 1,120
   tokens an image). GPT-6 Sol takes `detail: high` if stage B1 shows it refuses `original`.
+  Stage B1 took `ultra_high` for both Gemini models, and Sol took `original`.
+- GPT-6's prompt cache is off from stage B3 on (`prompt_cache_options` in `explicit` mode with
+  no breakpoint): Azure bills a cache write at 1.25 times input, and a probe of one dev page per
+  model showed nothing written. The stages before kept Azure's default.
 - Effort is set explicitly at each model's documented `high` level, or its nearest equivalent. The
   effort ablation runs R-best at the `low` value of the same setting on the repeats' 20 dev pages,
   each page's request sent with the repeats' three at `high`. It is read per ladder model as its
@@ -277,7 +280,7 @@ A seeded generator, `bench/g0.py`.
   live word just before or after it in reading order where there is one (words that normalize to
   nothing carry no label and are passed over); every span at such a boundary is drawn (up to 100),
   and the rest at random with seed `20261021`. A bad span fixes the rule and every G2 page is
-  rebuilt, so the rule is tagged in `prereg-2`: TBD (B2).
+  rebuilt, so the rule is tagged in `prereg-2`: all 100 spans passed, so it stands as above.
 - **Furniture,** found by position and rotation: GPO's typesetting slug (`VerDate … Jkt …`), the
   rotated margin line, the running foot (such as `•S 3923 RS`), margin line numbers (a number alone
   on its line, left of the text), running heads and page numbers, and the five words of GPO's
@@ -402,7 +405,7 @@ provider's chosen image condition, C2 or C2-tiled.
 ## Prompts
 
 The texts live in `prompts/ladder.toml`, as parts each rung joins; every assembled rung and
-paraphrase is hashed, as drafted in `prereg-1` and as tuned in `prereg-2` (TBD (B2)). Each rung
+paraphrase is hashed, as drafted in `prereg-1` and as tuned in `prereg-2` (unchanged). Each rung
 adds one thing to the rung before. Drafts, tuned on dev until `prereg-2`:
 
 - **R0** (user turn): "Transcribe this page to markdown. Output only the transcription."
@@ -442,7 +445,9 @@ and there is no runner-up. The rung is chosen on C2; the image condition is then
 by the same rule, against R0 on C2, C2 being the cheaper. Each flagship runs R-best and the
 runner-up on the ladder's pages and keeps whichever the same rule chooses, with R-best in R0's
 place: that rung is the flagship's R-best everywhere in this file. The choices are tagged in
-`prereg-2`: TBD (B2).
+`prereg-2`: R-best is R2 for every provider; the runner-up is R5 for Anthropic and Google, and
+none for OpenAI and xAI; the image condition is C2 for Anthropic and xAI, C2-tiled for Google
+and OpenAI; the flagships run R2, but Gemini 4 Argon R5.
 
 **Dev pages:** one generator seeded with `20261013` draws the pilot's 34 pages, then from those the
 ladder's 24, the repeats' 20 (the effort ablation's too) and the canary's 10, each on its own, so
@@ -462,28 +467,30 @@ each with a live answer and a struck one ("what is the rate?" where 5% is struck
 beside it), asked with R0's framing and again with R1's system line, on C2, to the flagships. An
 answer is scored as giving the live value, the struck value, both, or neither.
 
-**Stage B4's prompt,** a draft fixed in `prereg-2` (TBD (B2)): **M+P context**, R2's prompt and
-the page's image (C2), plus P-scan's reading of the page's scan, the app's second look: its struck
-words with their struck characters, and the live characters of its words in its reading order,
-introduced as "A strikethrough detector reports the following for this page. Use it, but trust the
-page where they disagree." It runs for the flagships on G0's and G2's test pages. P→M, the
-package's `provenance_text` to a model with no image, waits for an addendum.
+**Stage B4's prompt,** fixed in `prereg-2`: **M+P context**, R2's prompt and the page's image
+(C2), plus P-scan's reading of the page's scan, the app's second look: its struck words with
+their struck characters, and the live characters of its words in its reading order, introduced
+as "A strikethrough detector reports the following for this page. Use it, but trust the page
+where they disagree." On a page P-scan failed, its reading's place says "A strikethrough
+detector was run on this page but produced no reading." It runs for the flagships on G0's and
+G2's test pages. P→M, the package's `provenance_text` to a model with no image, waits for an
+addendum.
 
 ## Scoring
 
 The scorer, `score.py`, and the statistics, `stats.py`, are built and golden-tested before any
 paid call, and the sha256 of every code file, theirs and the endpoints' (`report.py`) among them,
-is tagged in `prereg-2` (TBD (B2)).
+is tagged in `prereg-2` (`config/prereg2.json`).
 
 - **Sub-tokens.** Each ground-truth word is split at its struck/live character boundaries, so
   `~~semi-~~monthly` is the struck sub-token `semi-` and the live sub-token `monthly`.
 - **Parsing an output.** Characters inside a marker on the fixed list (`~~…~~`; GitHub's single
   `~…~`, opened before a non-space and closed after one on the same line, never part of a `~~`;
-  `<del>`, `<s>`, `<strike>`; `[deleted: …]`) are marked, as is any character carrying
-  U+0334–U+0338; strike tags pair up by nesting, so all of an outer pair's inside is marked. Then
-  the markers and other markup are removed (heading `#`s, emphasis runs of `*` or `_`, list
-  markers, table rule rows, code fences, backslash escapes), other HTML tags, table pipes and
-  braces become word breaks, HTML entities are decoded, LaTeX written for a printed symbol reads as the
+  `<del>`, `<s>`, `<strike>`; `[deleted: …]`, `[red strikethrough: …]`, `[blue strikethrough: …]`)
+  are marked, as is any character carrying U+0334–U+0338; strike tags pair up by nesting, so all
+  of an outer pair's inside is marked. Then the markers and other markup are removed (heading
+  `#`s, emphasis runs of `*` or `_`, list markers, table rule rows, code fences, backslash
+  escapes), other HTML tags, table pipes and braces become word breaks, HTML entities are decoded, LaTeX written for a printed symbol reads as the
   symbol (`\cdot` as `·`, `\Delta` as `Δ`; font, sizing and fraction commands such as `\mathrm`,
   `\left` and `\frac`, and environments such as `\begin{aligned}`, are markup, an operator such as `\max` reads as its name, and any other command stays text; the
   lists are in `score.py`), and the rest is split on whitespace into tokens. Each kept character
@@ -633,7 +640,8 @@ is tagged in `prereg-2` (TBD (B2)).
   corrections go to `data/gt/G1-corrections.jsonl` and apply to every arm: they change labels on
   the pages drawn, never the draw or the error-rate sample.
 - **G2's span check:** before `prereg-2`, the author's check of 100 aligned spans of G2-test (see
-  G2), each asking whether every word boxed as struck is struck and no live neighbour is: TBD (B2).
+  G2), each asking whether every word boxed as struck is struck and no live neighbour is: all
+  100 passed (2026-10-17).
 
 ## Operations
 
@@ -704,7 +712,8 @@ is tagged in `prereg-2` (TBD (B2)).
 - **The caps,** each on everything spent so far, the smoke tests included, plus what is in flight:
   stages B1–B2's, set by the author from the stage B2 dry run once the smoke tests have run,
   $250; and stages B1–B3's, set from the stage B3 dry run, no lower than the price of the cells
-  never dropped, TBD (B2). A reserve of $150 above the second is kept for G3's and G4's addenda and
+  never dropped, $1,150 (its dry run of 2026-10-17: $910.27, $669.82 never dropped, beside
+  $67.84 spent). A reserve of $150 above the second is kept for G3's and G4's addenda and
   stage B4: no request of stages B1–B3 is sent into it, though answers costing more than their
   price can run into it. A stage whose price, with what is spent and in flight, passes its cap is
   not sent, and a model sent request by request stops once its next request's price no longer
