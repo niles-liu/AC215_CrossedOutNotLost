@@ -1,14 +1,16 @@
 FROM node:22-slim AS frontend
 
+RUN corepack enable && corepack prepare pnpm@10.11.0 --activate
+
 WORKDIR /frontend
 
-COPY src/frontend/package.json src/frontend/package-lock.json* ./
+COPY src/frontend/package.json src/frontend/pnpm-lock.yaml ./
 
-RUN npm ci --ignore-scripts
+RUN pnpm install --frozen-lockfile
 
 COPY src/frontend/ .
 
-RUN npm run build
+RUN pnpm build
 
 
 FROM python:3.14-slim AS builder

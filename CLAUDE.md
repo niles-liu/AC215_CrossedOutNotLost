@@ -17,9 +17,13 @@ Application repo (not a publishable Python package). Python 3.14+, managed with 
 - Type check: `uv run mypy .`
 
 ### Frontend (TypeScript / React)
-- Install: `cd src/frontend && npm install`
-- Dev server: `cd src/frontend && npm run dev` (proxies API to backend on port 8000)
-- Build: `cd src/frontend && npm run build`
+- Install: `cd src/frontend && pnpm install`
+- Dev server: `cd src/frontend && pnpm dev` (proxies API to backend on port 8000)
+- Build: `cd src/frontend && pnpm build`
+- Lint (Biome): `cd src/frontend && pnpm lint`
+- Lint fix: `cd src/frontend && pnpm lint:fix`
+- Format (Biome): `cd src/frontend && pnpm format`
+- Format fix: `cd src/frontend && pnpm format:fix`
 
 ### Docker & K8s
 - Docker build: `docker build -t climate-data-rescue .`

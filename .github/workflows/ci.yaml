@@ -36,26 +36,34 @@ jobs:
       - name: Test
         run: uv run pytest
 
-  build-frontend:
+  lint-and-build-frontend:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
+      - uses: pnpm/action-setup@v4
+
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+          cache: pnpm
+          cache-dependency-path: src/frontend/pnpm-lock.yaml
 
       - name: Install frontend dependencies
         working-directory: src/frontend
-        run: npm ci --ignore-scripts
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint (Biome)
+        working-directory: src/frontend
+        run: pnpm lint
 
       - name: Build frontend
         working-directory: src/frontend
-        run: npm run build
+        run: pnpm build
 
   build:
     runs-on: ubuntu-latest
-    needs: [lint-and-test, build-frontend]
+    needs: [lint-and-test, lint-and-build-frontend]
     steps:
       - uses: actions/checkout@v4
 
