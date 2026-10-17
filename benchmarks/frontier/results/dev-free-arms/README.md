@@ -75,7 +75,7 @@ How to read it:
 ## Data and code
 
 Scored with the code in the commit that last changed this folder, the scorer and arms as amended
-by deviations 1, 2 and 4 ([DEVIATIONS.md](../../DEVIATIONS.md)), on the files below (sha256):
+by deviations 1 to 3 ([DEVIATIONS.md](../../DEVIATIONS.md)), on the files below (sha256):
 
 ```
 76cb70842053bb371cac585c9b48ea4a4ad4ed366a86c787d7a111690f1305ab  corpus_manifest.json
@@ -84,7 +84,7 @@ f9f97ff17ac537ae27f8e180d50dadf2a34b8d5b9b19f560e97ad552874dd9eb  requirements.t
 949bd6719d4ee5d4cfdaa83570d1a590e4222aedadc4fbbb9833c9da88c83586  data/inputs/manifest.jsonl
 f04e89c71d328b54fa2d2b07d0501513b3324e2f7783113539366c28c5849b02  data/gt/G0.jsonl
 c7b2fe607b6313ab1c38ee45938211b7abb39f5e7402177e655f72f203f369fd  data/gt/G1.jsonl
-ef353a078b82a0b2cbc2be139152dc57f52f0b1b2bfc9f811902e56d69881b17  data/gt/G2.jsonl
+ea857edb9dc8ad4731964b20c9b6d83cf6162cbad790baabe4892e37c2b6d67a  data/gt/G2.jsonl
 ```
 
 The package's fingerprint, recorded with every free-arm output: version 0.12.1, the shipped

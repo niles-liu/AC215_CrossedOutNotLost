@@ -79,7 +79,7 @@ def metrics(rows: list[dict]) -> dict:
     the cost unknown (NaN) when any row lacks a price, never a silent zero. `read_leakage` is
     leakage among the struck sub-tokens the output read (live or marked), for handwriting, where
     a system that can't read a struck word leaves it absent rather than live. The strike columns
-    (exploratory, deviation 2) say how well a system finds strikes apart from how well it reads:
+    (exploratory, deviation 3) say how well a system finds strikes apart from how well it reads:
     the share of struck sub-tokens marked, the share it read at all, the share marked among those
     read, and the share of its marks that fall on struck text. On a failed page the first three
     take their worst (its struck text unread in strikes read, read but missed in found of those

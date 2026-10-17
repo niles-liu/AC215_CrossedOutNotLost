@@ -280,8 +280,9 @@ A seeded generator, `bench/g0.py`.
   rebuilt, so the rule is tagged in `prereg-2`: TBD (B2).
 - **Furniture,** found by position and rotation: GPO's typesetting slug (`VerDate … Jkt …`), the
   rotated margin line, the running foot (such as `•S 3923 RS`), margin line numbers (a number alone
-  on its line, left of the text), running heads and page numbers. Stage B1 checks the rule on two
-  bills.
+  on its line, left of the text), running heads and page numbers, and the five words of GPO's
+  authentication seal on a bill's first page, drawn rather than text (deviation 1). Stage B1
+  checks the rule on two bills.
 
 ### G3 and G4
 
@@ -507,10 +508,10 @@ is tagged in `prereg-2` (TBD (B2)).
   that equals two adjacent ground-truth words joined (a hyphen split at a line end) may align to
   both, and two adjacent output tokens that equal one ground-truth word joined may align to it,
   hyphens ignored either way. Furniture words align in a pass of their own, after the page's
-  other words, leaving out a token equal to a word left over and to no furniture word
-  (deviation 4). Then a token the alignment left over that equals a word it left over, both
-  normalized, pairs with that word whatever the order, each in page order, scored words before
-  unscored ones (deviation 1, `DEVIATIONS.md`). Within each aligned pair, characters are aligned the same way, through the
+  other words, leaving out a token equal to a word left over and to no furniture word. Then a
+  token the alignment left over that equals a word it left over, both normalized, pairs with that
+  word whatever the order, each in page order, scored words before unscored ones (deviation 1,
+  `DEVIATIONS.md`). Within each aligned pair, characters are aligned the same way, through the
   offset maps.
 - **Outcomes.** A ground-truth sub-token is *marked* when at least half of its characters align to
   marked output characters, *absent* when fewer than half align to any output character, and
@@ -519,8 +520,8 @@ is tagged in `prereg-2` (TBD (B2)).
 - **Masked and furniture words** are removed from the ground truth before scoring, and output
   tokens aligned to them are ignored. So is an output token left unaligned that equals, once
   normalized, a furniture word no equal token aligned to, each such word taking one token in page
-  order (deviation 1, `DEVIATIONS.md`). Furniture is G0's running heads and page
-  numbers, and G1's and G2's as defined under each. A masked word no one could read (G5) aligns to
+  order (deviation 1). Furniture is G0's running heads and page numbers, and G1's and G2's as
+  defined under each. A masked word no one could read (G5) aligns to
   any one output token at a cost of 1.5: less than leaving both unaligned, more than any pair close
   enough to count as present.
 - **Garbled lines.** A printed line whose text layer is garbled is not scored either: one holding
@@ -529,7 +530,7 @@ is tagged in `prereg-2` (TBD (B2)).
   token left unaligned is taken as such a line's reading, not as inserted, when no scored word
   lies between the words its nearest aligned tokens align to (the page's edge standing in for a
   side without one), and a garbled line's word does, or both those tokens align to one
-  (deviation 4).
+  (deviation 1).
 - **Leakage** = struck sub-tokens scored live ÷ struck sub-tokens. **Over-deletion,** twice: live
   sub-tokens scored marked ÷ live sub-tokens, and live sub-tokens scored absent ÷ live sub-tokens.
   The **unmarked share** = struck sub-tokens scored live or absent ÷ struck sub-tokens, and **read
@@ -539,7 +540,7 @@ is tagged in `prereg-2` (TBD (B2)).
 - **F1,** at sub-token level: a struck sub-token scored marked is a hit; struck and scored live or
   absent is a miss; live and scored marked is a false alarm. Live sub-tokens scored absent count in
   over-deletion, not in F1.
-- **Strike columns** (exploratory, deviation 2): strikes found (struck sub-tokens scored marked ÷
+- **Strike columns** (exploratory, deviation 3): strikes found (struck sub-tokens scored marked ÷
   struck sub-tokens), strikes read (scored marked or live ÷ struck), strikes found of those read
   (marked ÷ marked or live), and mark precision (struck sub-tokens marked ÷ all sub-tokens marked).
   A failed page's struck sub-tokens count as unread in strikes read, and as read but missed in

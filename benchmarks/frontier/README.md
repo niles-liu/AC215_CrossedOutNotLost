@@ -17,7 +17,8 @@ for stages B1–B2 (about $40–70 expected) and a $150 reserve.
 
 Stage B2 has started: the pilot ran on 10/17 at `e0e1276`, 136 answers, all `ok`, for $2.70 (the
 dry run priced it at $6.08). Its audit is labelled (125 items, `runs/pilot/audit/labels.jsonl`),
-and it is scored (`runs/pilot/results.csv`) under four deviations ([DEVIATIONS.md](DEVIATIONS.md)).
+and it is scored (`runs/pilot/results.csv`) under three deviations ([DEVIATIONS.md](DEVIATIONS.md)): how a page is scored, P-scan's OCR
+setting, and what is reported (the strike columns and the routing rule).
 The pilot's routes (`runs/pilot/routes.csv`): P-native for born-digital pages; for images of
 print, P-scan free and Sonnet 5.5 paid.
 
@@ -33,7 +34,7 @@ print, P-scan free and Sonnet 5.5 paid.
 | **Inputs** | C1, C1′, C2 and C2-tiled for G0–G2's 681 pages; C2 and C2-tiled for G5's 143. |
 | **Free arms** | Run on all 504 dev pages. P-scan's 470 beyond the pilot ran on 6 to 8 workers, so their timings are not priced; it failed one page, which the package refused (G1-dev `p111`, deviation 2). On one thread a scan arm takes about 7 to 11 CPU-seconds a page, the same with the classifier on or off when timed together (P-scan's 19 came from a slower run), and about 6.8 s of wall time at default threads; the other arms a third of a second or less. |
 | **Prompts** | R0–R6, three paraphrases each; R6's examples from `G0.dev-002.p0`; dev lists of 34, 24, 20 and 10 pages. |
-| **Code** | Every module in [Layout](#layout), 403 tests, lint- and format-clean. |
+| **Code** | Every module in [Layout](#layout), 404 tests, lint- and format-clean. |
 
 ## Next
 
@@ -51,11 +52,6 @@ Needed later, with lead time:
   account limit below its models' lines in `harness dry-run b3`.
 - **Stage B4's prompt:** say what M+P gives a model on a page P-scan failed;
   `prompts.m_plus_p` refuses one until then.
-- **Before `prereg-2`:** decide whether to pre-register a later package release's run on the
-  test pages, reported apart from the endpoints ([PACKAGE-NOTES.md](PACKAGE-NOTES.md), the
-  fixes the dev pages show); and with the G2 span check (stage B2, step 3), add GPO's
-  authentication seal on each bill's first page to G2's furniture. It is an image, so the
-  ground truth lacks its words, and every reader of the page image counts them as inserted.
 - **Labels:** the author labels the audits and G1's error-rate sample (PREREG, The audit), the
   G1 sample once the test run's answers are in and before they are scored.
 - **G4:** the logbook pages, set aside before any of the project's training once the team picks
@@ -66,7 +62,6 @@ Needed later, with lead time:
 | Path | What it holds |
 |---|---|
 | `PLAN.md`, `PREREG.md`, `DEVIATIONS.md` | The reasons, the binding rules, and each change to a rule since `prereg-1`. |
-| `PACKAGE-NOTES.md` | What the dev pages show the package could fix, and how to run a later release through the benchmark. |
 | `requirements.in`, `requirements.txt` | The pinned environment, built into `.venv/`. |
 | `corpus_manifest.json` | The corpus's 10 documents (G1 uses nine), each with its source URL and sha256. |
 | `config/` | Models, prices, seeds, the budget, R-best choices, the dev pages, and what the tags fix (`prereg1.json`, and `prereg2.json` at `prereg-2`). |
