@@ -6,25 +6,25 @@
 # qualified, and the flagship then keeps R-best.
 
 [anthropic]
-rbest = "TBD (B2)"
-runner_up = "TBD (B2)"
+rbest = "R2"
+runner_up = "R5"
 image = "TBD (B2)"
 flagship = "TBD (B2)"
 
 [google]
-rbest = "TBD (B2)"
-runner_up = "TBD (B2)"
+rbest = "R2"
+runner_up = "R5"
 image = "TBD (B2)"
 flagship = "TBD (B2)"
 
 [openai]
-rbest = "TBD (B2)"
-runner_up = "TBD (B2)"
+rbest = "R2"
+runner_up = "none"
 image = "TBD (B2)"
 flagship = "TBD (B2)"
 
 [xai]
-rbest = "TBD (B2)"
-runner_up = "TBD (B2)"
+rbest = "R2"
+runner_up = "none"
 image = "TBD (B2)"
 flagship = "TBD (B2)"

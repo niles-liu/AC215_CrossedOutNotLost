@@ -22,6 +22,15 @@ setting, and what is reported (the strike columns and the routing rule).
 The pilot's routes (`runs/pilot/routes.csv`): P-native for born-digital pages; for images of
 print, P-scan free and Sonnet 5.5 paid.
 
+The ladder ran on 10/17 at `9e3672b`: 672 answers, all final, for $21.25 (dry run $25.56), so
+$30.81 is spent in all. One is a failed page: Gemini 3.8 Flash at R6 on G1's `p300` stopped at
+the output cap after 61k thinking tokens. `report rbest ladder` (`runs/ladder/rbest.json`), now in
+`config/choices.toml`: R-best is R2 for every provider; the runner-up is R5 for Anthropic and
+Google and none for OpenAI and xAI. GPT-6 Sol's R2 is the rule's fallback: every rung asking for
+marks marks 2.8 to 3.8% of live words, against R0's 0.85%, past the one-point limit, and R2 goes
+least past it. Grok 4.3 leaves 59% of struck sub-tokens unmarked at R2, the only rung within the
+limit (R3 to R6 mark 6 to 13% of live words).
+
 | Material | Status |
 |---|---|
 | **Models** | Ten, pinned in `config/models.toml`: IDs (each confirmed by a smoke answer), cutoffs and C1 routes; G2's cutoff is 2026-06-30. Vertex batches run in the `us` multi-region, as the project's organization refuses `global`; Azure bills GPT-6's cache writes at 1.25 times the input price; xAI's team spends prepaid credit. |
@@ -41,10 +50,12 @@ print, P-scan free and Sonnet 5.5 paid.
 Open items only: delete each one when it is done. Commit before any paid step: every response
 records the commit it ran at, marked dirty when anything under this folder is uncommitted.
 
-1. **The ladder:** `harness dry-run ladder` ($25.56, the pilot's actual about half its price),
-   then `harness submit ladder`: the batches go in seconds, GPT-6 Sol's 168 requests take about an
-   hour, and `harness collect ladder` brings the batches in, within hours. Then the rest of stage
-   B2 as under [Commands](#commands), to `prereg-2`. The tree must be clean when it starts.
+1. **Ladder-tiled:** `harness dry-run ladder-tiled` ($3.65), `harness submit ladder-tiled` (R2 on
+   C2-tiled, 24 pages per ladder model), `harness collect` until `harness status` shows every
+   request final, `harness score ladder-tiled`, then `report rbest` for the image condition.
+   Then paraphrases ($25.58), repeats with the ablation ($17.67) and flagship-check ($16.69), as
+   under [Commands](#commands), to `prereg-2`. The ladder's actual came to 83% of its dry run;
+   GPT-6 Sol sent 168 requests in 28 min at 8 workers. The tree must be clean when each starts.
 
 Needed later, with lead time:
 - **Before the test run:** read each GPT-6 deployment's tokens-per-minute limit in Azure (Azure
