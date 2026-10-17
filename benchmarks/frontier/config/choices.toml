@@ -8,23 +8,23 @@
 [anthropic]
 rbest = "R2"
 runner_up = "R5"
-image = "TBD (B2)"
+image = "C2"
 flagship = "TBD (B2)"
 
 [google]
 rbest = "R2"
 runner_up = "R5"
-image = "TBD (B2)"
+image = "C2-tiled"
 flagship = "TBD (B2)"
 
 [openai]
 rbest = "R2"
 runner_up = "none"
-image = "TBD (B2)"
+image = "C2-tiled"
 flagship = "TBD (B2)"
 
 [xai]
 rbest = "R2"
 runner_up = "none"
-image = "TBD (B2)"
+image = "C2"
 flagship = "TBD (B2)"

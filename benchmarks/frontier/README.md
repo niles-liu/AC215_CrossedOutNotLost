@@ -31,6 +31,16 @@ marks marks 2.8 to 3.8% of live words, against R0's 0.85%, past the one-point li
 least past it. Grok 4.3 leaves 59% of struck sub-tokens unmarked at R2, the only rung within the
 limit (R3 to R6 mark 6 to 13% of live words).
 
+Ladder-tiled ran on 10/17 at `99d0b19`: R2 on C2-tiled, 96 answers, all `ok`, for $2.00 (dry
+run $3.65), so $32.81 is spent in all. `report rbest` (`runs/ladder-tiled/rbest.json`, the
+numbers behind it in `image-detail.txt`), now in `config/choices.toml`: the image condition is C2
+for Anthropic and xAI and C2-tiled for Google and OpenAI. Sonnet 5.5 leaves nothing unmarked
+either way, so the cheaper C2 holds. Gemini 3.8 Flash leaves 5.8% of struck sub-tokens unmarked
+on tiles against 10.1% on the whole page, more than the two-point margin. GPT-6 Sol marks 2.8% of
+live words on the whole page and 0.8% on tiles, against R0's 0.85%, so tiles are the first of
+Sol's options within the limit. Grok 4.3 marks 12.1% of live words on tiles, against R0's 3.9%,
+so it keeps C2.
+
 | Material | Status |
 |---|---|
 | **Models** | Ten, pinned in `config/models.toml`: IDs (each confirmed by a smoke answer), cutoffs and C1 routes; G2's cutoff is 2026-06-30. Vertex batches run in the `us` multi-region, as the project's organization refuses `global`; Azure bills GPT-6's cache writes at 1.25 times the input price; xAI's team spends prepaid credit. |
@@ -50,12 +60,12 @@ limit (R3 to R6 mark 6 to 13% of live words).
 Open items only: delete each one when it is done. Commit before any paid step: every response
 records the commit it ran at, marked dirty when anything under this folder is uncommitted.
 
-1. **Ladder-tiled:** `harness dry-run ladder-tiled` ($3.65), `harness submit ladder-tiled` (R2 on
-   C2-tiled, 24 pages per ladder model), `harness collect` until `harness status` shows every
-   request final, `harness score ladder-tiled`, then `report rbest` for the image condition.
-   Then paraphrases ($25.58), repeats with the ablation ($17.67) and flagship-check ($16.69), as
-   under [Commands](#commands), to `prereg-2`. The ladder's actual came to 83% of its dry run;
-   GPT-6 Sol sent 168 requests in 28 min at 8 workers. The tree must be clean when each starts.
+1. **Paraphrases:** `harness dry-run paraphrases` ($25.04), `harness submit paraphrases` (R0, R1
+   and R2, three paraphrases each), `harness collect` until `harness status` shows every request
+   final, then `harness score paraphrases`. Then repeats with the ablation ($17.09) and
+   flagship-check ($16.69), as under [Commands](#commands), to `prereg-2`. Actuals so far came to
+   55 to 83% of their dry runs; GPT-6 Sol sent 168 requests in 28 min at 8 workers, and Vertex's
+   `us` batches took 9 to 56 min. The tree must be clean when each starts.
 
 Needed later, with lead time:
 - **Before the test run:** read each GPT-6 deployment's tokens-per-minute limit in Azure (Azure
