@@ -48,7 +48,7 @@ NB, SP, SY = (slice(2 + i * BINS, 2 + (i + 1) * BINS) for i in range(3))
 KEEP = ("struck", "leakage", "unmarked", "over_marked", "over_absent", "f1")  # a subset's metrics
 OUTCOMES = ("struck", "struck_live", "struck_marked", "struck_absent",
             "live", "live_live", "live_marked", "live_absent")  # fmt: skip
-WHOLE = ("leakage", "over_marked", "f1")  # the cascade's whole-page metrics
+WHOLE = ("leakage", "unmarked", "over_marked", "over_absent", "f1")  # the cascade's whole pages
 # the effort ablation's tests: per page, the error counts and the sub-tokens they can occur in
 TESTED = {"leakage": (("struck_live",), "struck"),
           "unmarked": (("struck_live", "struck_absent"), "struck"),
@@ -78,8 +78,14 @@ def metrics(rows: list[dict]) -> dict:
     """Pooled over the rows' sub-tokens (PREREG, Scoring); cost and seconds per page are Q5's,
     the cost unknown (NaN) when any row lacks a price, never a silent zero. `read_leakage` is
     leakage among the struck sub-tokens the output read (live or marked), for handwriting, where
-    a system that can't read a struck word leaves it absent rather than live."""
+    a system that can't read a struck word leaves it absent rather than live. The strike columns
+    (exploratory, deviation 2) say how well a system finds strikes apart from how well it reads:
+    the share of struck sub-tokens marked, the share it read at all, the share marked among those
+    read, and the share of its marks that fall on struck text. On a failed page the first three
+    take their worst (its struck text unread in strikes read, read but missed in found of those
+    read); it makes no marks, so mark precision leaves it out."""
     c = {k: sum(r.get(k, 0) for r in rows) for k in COUNTS}
+    unread = sum(r.get("struck_live", 0) for r in rows if r.get("failed"))
     hits, misses = c["struck_marked"], c["struck_live"] + c["struck_absent"]
     tokens, n = c["struck"] + c["live"], len(rows)
     priced = all(r.get("priced", True) for r in rows)
@@ -98,6 +104,10 @@ def metrics(rows: list[dict]) -> dict:
         "over_absent": _rate(c["live_absent"], c["live"]),
         "unmarked": _rate(misses, c["struck"]),
         "f1": _rate(2 * hits, 2 * hits + misses + c["live_marked"]),
+        "strikes_found": _rate(hits, c["struck"]),
+        "strikes_read": _rate(hits + c["struck_live"] - unread, c["struck"]),
+        "strikes_found_of_read": _rate(hits, hits + c["struck_live"]),
+        "mark_precision": _rate(hits, hits + c["live_marked"]),
         "halluc_per_1000": _rate(1000 * c["inserted"], tokens),
         "halluc_digit_per_1000": _rate(1000 * c["inserted_digit"], tokens),
         "cer": _rate(c["cer_num"], c["cer_den"]),
@@ -712,6 +722,189 @@ def cascade(rows: list[dict]) -> list[dict]:
     return out
 
 
+# ---------------------------------------------------------------------------------- routing
+
+ROUTE_KINDS = {  # PREREG, Routing: each page kind's sets, its inputs, and the free arms reading it
+    "born-digital": (("G0", "G2"), ("C1", "C1p"), ("P-native", "B-naive", "B-pm4llm")),
+    "images of print": (("G0", "G2"), ("C2", "C2-tiled"), ("P-scan",)),  # not P-scan-shipped,
+    "handwriting": (("G5",), ("C2", "C2-tiled"), ("P-scan",)),  # in no endpoint or route
+}
+FREE = {a for _, _, free in ROUTE_KINDS.values() for a in free}
+MARGIN = 0.01  # one point: R-best's tolerance and endpoint 2's
+GUARD = ("struck", "struck_live", "struck_absent", "live", "live_marked", "live_absent")
+GUARDED = {  # each guarded rate: the counts it sums, and what it is out of
+    "misses": (("struck_live", "struck_absent"), "struck"),
+    "leakage": (("struck_live",), "struck"),
+    "over_marked": (("live_marked",), "live"),
+    "over_absent": (("live_absent",), "live"),
+}
+SHOWN = ("unmarked", "leakage", "over_marked", "over_absent", "strikes_found_of_read",
+         "halluc_per_1000", "halluc_digit_per_1000", "failure_rate", "usd_per_1000_list",
+         "s_per_page")  # a route's columns, beside it  # fmt: skip
+
+
+def _systems(rows: list[dict], kind: str) -> dict[str, dict[str, dict]]:
+    """A kind's systems: its free arms, and each cell on one of its inputs (an arm
+    `model:rung:input`, so no paraphrase, effort or repeat), that scored every one of its pages;
+    per system, its rows by page."""
+    sets, inputs, free = ROUTE_KINDS[kind]
+    mine = [r for r in rows if r["set"] in sets]
+    pages = {r["page_id"] for r in mine}
+    by: dict[str, dict[str, dict]] = {}
+    for r in mine:
+        parts = r["arm"].split(":")
+        if r["arm"] in free or (len(parts) == 3 and parts[2] in inputs):
+            by.setdefault(r["arm"], {})[r["page_id"]] = r
+    return {a: v for a, v in sorted(by.items()) if set(v) == pages}
+
+
+def _fallback(rows: dict[str, dict], free: dict[str, dict]) -> dict[str, dict]:
+    """A paid system's pages, each it failed scored as the free default's output on that page:
+    what the app shows when a paid call fails."""
+    return {pid: (free[pid] if r.get("failed") else r) for pid, r in rows.items()}
+
+
+def _cascades(systems: dict[str, dict[str, dict]], pscan: dict[str, dict]) -> dict:
+    """Each paid system's cascade in the model meta's band: per page, P-scan's outcomes with the
+    words it leaves uncertain the model's instead, priced as P-scan plus the model wherever any
+    word is handed off; a page the model failed is P-scan's alone, and counts as the cascade's
+    failure (`own_failed`). Its text, and so its inserted tokens, is P-scan's."""
+    out = {}
+    for arm, pages in systems.items():
+        if arm in FREE or not all(r.get("subsets") for r in pages.values()):
+            continue
+        rows = {}
+        for pid, r in pages.items():
+            alone = pscan[pid]
+            theirs, mine = alone["subsets"]["uncertain"], r["subsets"]["uncertain"]
+            sent = bool(theirs.get("struck", 0) + theirs.get("live", 0))
+            take = sent and not r.get("failed")
+            rows[pid] = {k: alone.get(k, 0) + take * (mine.get(k, 0) - theirs.get(k, 0))
+                         for k in OUTCOMES}  # fmt: skip
+            rows[pid] |= {"page_id": pid, "cluster": r["cluster"], "failed": alone.get("failed"),
+                          "own_failed": bool(alone.get("failed") or (sent and r.get("failed"))),
+                          "inserted": alone.get("inserted", 0),
+                          "inserted_digit": alone.get("inserted_digit", 0),
+                          "priced": alone.get("priced", True)
+                          and (not sent or r.get("priced", True)),
+                          "cost_list_usd": (alone.get("cost_list_usd") or 0)
+                          + sent * (r.get("cost_list_usd") or 0)}  # fmt: skip
+        out[f"cascade:{arm}"] = rows
+    return out
+
+
+def _paired(a: dict[str, dict], b: dict[str, dict]) -> np.ndarray:
+    """Per-cluster sums of the GUARD counts on the same pages: a's, then b's."""
+    sums: dict[str, np.ndarray] = {}
+    for pid, x in a.items():
+        row = np.array([x.get(k, 0) for k in GUARD] + [b[pid].get(k, 0) for k in GUARD], float)
+        sums[x["cluster"]] = sums.get(x["cluster"], 0) + row
+    return np.array([sums[k] for k in sorted(sums)]).reshape(-1, 2 * len(GUARD))
+
+
+def _worse(c: np.ndarray, rate: str) -> dict:
+    """a's rate minus b's, pooled, with its paired cluster-bootstrap interval; a is shown to be
+    more than a point worse when the interval's lower end is at or above +1 point."""
+    errs, den = GUARDED[rate]
+    k, s, e = len(GUARD), GUARD.index(den), [GUARD.index(x) for x in errs]
+
+    def diff(x: np.ndarray) -> np.ndarray:
+        a = x[..., e].sum(axis=-1) / x[..., s]
+        return a - x[..., [i + k for i in e]].sum(axis=-1) / x[..., s + k]
+
+    with np.errstate(divide="ignore", invalid="ignore"):
+        est = float(diff(c.sum(axis=0))) if len(c) else math.nan
+    lo, hi = bootstrap_ci(c, diff)
+    return {"diff": est, "lo": lo, "hi": hi, "shown_worse": bool(lo >= MARGIN)}
+
+
+def routes(stage: str = "test") -> tuple[list[dict], list[dict]]:
+    """PREREG, Routing: per page kind, the free default (the free system with the fewest misses),
+    the reference (the fewest misses among the systems not shown to be more than a point worse
+    than the free default on either over-deletion), the paid option (the cheapest paid system at
+    list price not shown to be more than a point worse than the reference on misses, leakage and
+    both over-deletions, ties to the faster) and a cascade that passes the same test at no more
+    than half the paid option's price, which it then replaces. Paid systems' failed pages score
+    as the free default's output, but a route's failure rate is the system's own. Returns each
+    route with its columns (routes.csv) and every system's guards (route_guards.csv); a route's
+    accuracy is "as selected", chosen on the same pages. An unpriced system sorts last on price,
+    and no cascade replaces a paid option unless both are priced."""
+    rows = [r for r in scores(stage) if r["set"] != STRICT and "struck" in r]
+    _refuse_partial(rows, stage)
+    timed = _speeds(stage)
+    out, guards = [], []
+    for kind, (_, _, free_arms) in ROUTE_KINDS.items():
+        systems = _systems(rows, kind)
+        if not (free := [a for a in systems if a in free_arms]):
+            continue
+        cost = {a: metrics(list(v.values())) for a, v in systems.items()}
+        stats = dict(cost)
+
+        def price(a: str) -> float:
+            v = cost[a]["usd_per_1000_list"]
+            return math.inf if math.isnan(v) else v
+
+        def speed(a: str) -> float:  # a model's seconds come from the latency sample alone
+            v = cost[a]["s_per_page"]
+            v = timed.get(a, math.nan) if math.isnan(v) else v
+            return math.inf if math.isnan(v) else v
+
+        def failures(a: str) -> float:  # its own, not the fallback's
+            v = list((systems.get(a) or cascades[a]).values())
+            return _rate(sum(bool(r.get("own_failed", r.get("failed"))) for r in v), len(v))
+
+        default = min(free, key=lambda a: (stats[a]["unmarked"], price(a), a))
+        scored = {a: (v if a in FREE else _fallback(v, systems[default]))
+                  for a, v in systems.items()}  # fmt: skip
+        stats |= {a: metrics(list(v.values())) for a, v in scored.items() if a not in FREE}
+        cascades = _cascades(systems, systems["P-scan"]) if "P-scan" in systems else {}
+        for a, v in cascades.items():
+            cost[a] = stats[a] = metrics(list(v.values()))
+
+        def test(a: str, b: str, rates) -> dict[str, dict]:
+            c = _paired(scored.get(a) or cascades[a], scored[b])
+            res = {r: _worse(c, r) for r in rates}
+            guards.extend({"kind": kind, "system": a, "against": b, "rate": r, **g,
+                           "clusters": len(c)} for r, g in res.items())  # fmt: skip
+            return res
+
+        eligible = [a for a in systems
+                    if not any(g["shown_worse"] for g in
+                               test(a, default, ("over_marked", "over_absent")).values())]  # fmt: skip
+        reference = min(eligible, key=lambda a: (stats[a]["unmarked"], price(a), speed(a), a))
+        passes = {a: not any(g["shown_worse"] for g in test(a, reference, GUARDED).values())
+                  for a in [*systems, *cascades] if a != reference}  # fmt: skip
+        passes[reference] = True
+        paid = min((a for a in systems if a not in FREE and passes[a]),
+                   key=lambda a: (price(a), speed(a), a), default=None)  # fmt: skip
+        half = paid and math.isfinite(price(paid)) and price(paid) / 2
+        cascade = half and min((a for a in cascades
+                                if passes[a] and math.isfinite(price(a)) and price(a) <= half),
+                               key=lambda a: (price(a), speed(a), a), default=None)  # fmt: skip
+        roles = {"free default": default, "reference": reference,
+                 "paid option": cascade or paid, "replaced paid option": cascade and paid}  # fmt: skip
+        for role, a in roles.items():
+            if a:
+                s = speed(a)
+                out.append({"kind": kind, "role": role, "system": a, "pages": stats[a]["pages"],
+                            "within_a_point": passes[a], **{k: stats[a][k] for k in SHOWN},
+                            "failure_rate": failures(a), "s_per_page": s if s < math.inf else math.nan,
+                            "usd_per_1000_list": cost[a]["usd_per_1000_list"]})  # fmt: skip
+    return out, guards
+
+
+def _speeds(stage: str) -> dict[str, float]:
+    """Seconds per page per arm from the latency sample's scores, for a stage whose model rows
+    carry none (Q5: elsewhere calls run in parallel, batched or queued)."""
+    path = RUNS / "latency" / "scores.jsonl"
+    if stage == "latency" or not path.exists():
+        return {}
+    by: dict[str, list[dict]] = {}
+    for r in read_jsonl(path):
+        by.setdefault(r["arm"], []).append(r)
+    return {a: metrics(v)["s_per_page"] for a, v in by.items()}
+
+
 def tables(stage: str) -> list[dict]:
     """Per arm and set, every metric (results.csv), a row that agrees with G1's ground truth by
     its construction flagged, and per cluster beside it (clusters.csv); per G0 stratum
@@ -890,9 +1083,25 @@ def register(sub) -> None:
     t = cmd.add_parser("tables")
     t.add_argument("stage")
     t.set_defaults(func=_tables)
+    r = cmd.add_parser("routes", help="the app's routing default per page kind (PREREG, Routing)")
+    r.add_argument("stage", nargs="?", default="test")
+    r.set_defaults(func=_routes)
     cmd.add_parser("canary").set_defaults(
         func=lambda a: print(_json({"provenance": provenance(), "canary": canary()}))
     )
+
+
+def _routes(args) -> None:
+    """`report routes`: routes.csv and route_guards.csv, with the code beside them."""
+    picked, guards = routes(args.stage)
+    _csv(RUNS / args.stage / "routes.csv", picked)
+    _csv(RUNS / args.stage / "route_guards.csv", guards)
+    (RUNS / args.stage / "routes-provenance.json").write_text(
+        _json(provenance()) + "\n", encoding="utf-8", newline="\n"
+    )
+    for r in picked:
+        print(f"{r['kind']:16} {r['role']:13} {r['system']:28} misses {r['unmarked']:.3f} "
+              f"leakage {r['leakage']:.3f} ${r['usd_per_1000_list']:.2f}/1,000")  # fmt: skip
 
 
 def _tables(args) -> None:

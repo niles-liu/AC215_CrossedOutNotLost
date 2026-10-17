@@ -545,3 +545,92 @@ def test_the_canary_reports_each_models_window_and_what_falls_outside(monkeypatc
     (tmp_path / "test" / "responses.jsonl").write_text(json.dumps(reply) + "\n", "utf-8")
     monkeypatch.setattr(report, "RUNS", tmp_path)
     assert report._sent_times()["test"]["m"] == [day]  # a batched request: sent when submitted
+
+
+def test_the_strike_columns_set_finding_strikes_apart_from_reading():
+    row = {"struck": 10, "struck_marked": 6, "struck_live": 2, "struck_absent": 2, "live": 20,
+           "live_marked": 2}  # fmt: skip
+    m = report.metrics([row])
+    assert (m["strikes_found"], m["strikes_read"]) == (0.6, 0.8)
+    assert (m["strikes_found_of_read"], m["mark_precision"]) == (0.75, 0.75)
+    assert m["strikes_found"] == pytest.approx(1 - m["unmarked"])
+    assert m["strikes_found_of_read"] == pytest.approx(1 - m["read_leakage"])
+
+
+def _route_row(arm, i, sl=0, sm=20, sa=0, lm=0, la=0, usd=0.0, failed=False):
+    """One G0 page of 20 struck and 100 live sub-tokens, for the routing tests."""
+    return {"arm": arm, "page_id": f"G0.p{i}", "set": "G0", "cluster": f"G0.p{i}", "struck": 20,
+            "struck_live": sl, "struck_marked": sm, "struck_absent": sa, "live": 100,
+            "live_live": 100 - lm - la, "live_marked": lm, "live_absent": la, "failed": failed,
+            "priced": True, "cost_usd": usd, "cost_list_usd": usd}  # fmt: skip
+
+
+def test_routes_guard_the_reference_and_price_the_paid_option(monkeypatch, tmp_path):
+    monkeypatch.setattr(report, "RUNS", tmp_path)  # no latency sample
+    rows = []
+    for i in range(8):
+        rows += [
+            _route_row("P-scan", i, sl=4, sm=16, usd=0.0001),
+            _route_row("good:R2:C2", i, usd=0.02),
+            _route_row("cheap:R2:C2", i, sl=int(i == 0), sm=20 - int(i == 0), usd=0.005),
+            _route_row("markall:R2:C2", i, lm=100, usd=0.001),  # no misses: every word marked
+            _route_row("dropper:R2:C2", i, sm=0, sa=20, usd=0.001),  # no leaks: strikes left out
+            _route_row("partial:R2:C2:p1", i, usd=0.0001),  # a paraphrase is not a system
+        ]  # fmt: skip
+    monkeypatch.setattr(report, "scores", lambda stage: rows)
+    picked, guards = report.routes("test")
+    got = {r["role"]: r["system"] for r in picked if r["kind"] == "images of print"}
+    assert got == {"free default": "P-scan", "reference": "good:R2:C2",
+                   "paid option": "cheap:R2:C2"}  # fmt: skip
+    assert not any(g["system"] == "partial:R2:C2:p1" for g in guards)
+    marked = [g for g in guards if g["system"] == "markall:R2:C2" and g["rate"] == "over_marked"]
+    assert marked[0]["against"] == "P-scan" and marked[0]["shown_worse"]
+
+
+def test_a_cheaper_cascade_replaces_the_paid_option_and_failures_are_each_systems_own(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setattr(report, "RUNS", tmp_path)
+    (tmp_path / "latency").mkdir()  # the latency sample times the model alone
+    (tmp_path / "latency" / "scores.jsonl").write_text(
+        json.dumps({"arm": "good:R2:C2", "latency_s": 12.0}) + "\n", encoding="utf-8"
+    )
+    rows = []
+    for i in range(8):  # P-scan misses only the one word it leaves uncertain, on pages 6 and 7
+        hard = i >= 6
+        rows += [
+            _route_row("P-scan", i, sl=int(hard), sm=20 - int(hard), usd=0.0001)
+            | {"inserted": 6, "subsets": {"uncertain": {"struck": 1, "struck_live": 1} if hard else {}}},
+            _route_row("good:R2:C2", i, usd=0.02, failed=i == 6)
+            | {"subsets": {"uncertain": {"struck": 1, "struck_marked": 1} if hard else {}}},
+        ]  # fmt: skip
+    monkeypatch.setattr(report, "scores", lambda stage: rows)
+    picked, _ = report.routes("test")
+    got = {r["role"]: r for r in picked if r["kind"] == "images of print"}
+    assert got["paid option"]["system"] == "cascade:good:R2:C2"
+    assert got["replaced paid option"]["system"] == "good:R2:C2"
+    assert got["reference"]["failure_rate"] == 1 / 8  # its own failure, not the fallback's
+    assert got["paid option"]["failure_rate"] == 1 / 8  # the page it handed off and failed
+    assert got["paid option"]["halluc_per_1000"] == pytest.approx(1000 * 6 / 120)  # P-scan's text
+    assert got["reference"]["s_per_page"] == 12.0
+    for r in rows:  # an unpriced model: no cascade can be shown to cost half as much
+        if r["arm"] == "good:R2:C2":
+            r["priced"] = False
+    picked, _ = report.routes("test")
+    got = {r["role"]: r for r in picked if r["kind"] == "images of print"}
+    assert "replaced paid option" not in got and got["paid option"]["system"] == "good:R2:C2"
+    assert math.isnan(got["paid option"]["usd_per_1000_list"])
+
+
+def test_a_failed_page_reads_none_of_its_strikes():
+    ok = {"struck": 10, "struck_marked": 8, "struck_live": 2, "live": 10, "live_live": 10}
+    failed = {"struck": 10, "struck_live": 10, "live": 10, "live_absent": 10, "failed": True}
+    m = report.metrics([ok, failed])
+    assert m["strikes_read"] == 0.5 and m["strikes_found_of_read"] == 0.4
+
+
+def test_a_paid_systems_failed_page_scores_as_the_free_defaults_output():
+    free = {"p": {"struck_live": 4, "failed": False}}
+    paid = {"p": {"struck_live": 20, "failed": True}}
+    assert report._fallback(paid, free) == free
+    assert report._fallback(free, paid) == free  # pages it answered stay its own
