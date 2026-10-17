@@ -15,8 +15,9 @@ as [10.5281/zenodo.23425896](https://doi.org/10.5281/zenodo.23425896) (concept D
 10.5281/zenodo.23425895, where prereg-2 goes as a new version). The caps are $250 for stages
 B1–B2 and a $150 reserve.
 
-**Stage B2's paid runs are done,** all on 10/17, $67.84 spent so far; outputs in `runs/<stage>/`,
-choices in `config/choices.toml`.
+**Stage B2 is done,** all on 10/17, $67.84 spent in all: `prereg-2` tags the commit holding
+`config/prereg2.json` (PREREG.md sha256 `3d3c5d44…`); outputs in `runs/<stage>/`, choices in
+`config/choices.toml`. Stage B3's cap is $1,150.
 
 | Stage | Commit | Answers | Cost (dry run) | Outcome |
 |---|---|---|---|---|
@@ -75,11 +76,12 @@ Why (the numbers are in each stage's `runs/` folder):
 Open items only: delete each one when it is done. Commit before any paid step: every response
 records its commit, marked dirty when anything under this folder is uncommitted.
 
-The rest of stage B2 is free, as under [Commands](#commands):
-1. **Freeze:** `prompts hash`; fill every `TBD (B2)` (the settings table with GPT-6's cache, the
-   G2 span check, the cap) and bring PREREG up to the code on the marker list (Scoring, Parsing an
-   output) and on M+P's no-reading line (Stage B4's prompt); `plans freeze --stage 2`, then tag
-   `prereg-2` and publish.
+1. **Publish `prereg-2`:** PREREG.md and `config/prereg2.json` into the package's repo by PR,
+   the release `prereg-2` on the merge, then a new version of the Zenodo record (the author,
+   by hand).
+2. **Stage B3, the test run** (expected about $520): the account checks below first, then each
+   model's canaries, test cells, Fable, QA and latency inside its 7-day window, as under
+   [Commands](#commands).
 
 For sizing stage B3: B2's actuals ran 48 to 83% of the dry runs; GPT-6 Sol's 140 to 216 requests
 took 28 to 60 min at 8 workers; batches took up to 56 min (Vertex `us`) and 80 (Opus 5.5).
