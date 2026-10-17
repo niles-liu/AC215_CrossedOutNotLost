@@ -44,6 +44,13 @@ MIN_LIVE = 0.10  # a struck page with this share of its words live goes before a
 LOOKAHEAD = 30  # the next page's first words, see align_bill
 # Furniture, by position on GPO's US Letter pages (page fractions) and by rotation.
 TOP, BOTTOM, LINE_NUMBERS = 0.085, 0.93, 0.235
+# GPO's authentication seal on a bill's first page: drawn, not text, in the top band's left part
+SEAL, SEAL_RIGHT, SEAL_PATHS = (
+    ("AUTHENTICATED", "U.S.", "GOVERNMENT", "INFORMATION", "GPO"),
+    0.35,
+    10,
+)
+SEAL_LINE = [-1, 0]  # the seal's words' line: none of the text layer's
 INLINE = {
     "deleted-phrase", "added-phrase", "term", "quote", "short-title", "external-xref",
     "internal-xref", "act-name", "italic", "bold", "header-in-text", "sponsor", "cosponsor",
@@ -115,8 +122,8 @@ def xml_text(xml: bytes) -> tuple[str, list[bool]]:
 
 def page_words(page: pymupdf.Page) -> list[dict]:
     """The page's words with the furniture rule applied: rotated lines, the top and bottom bands
-    (page number, running foot, GPO's slug) and the margin line numbers, each a number alone on
-    its line."""
+    (page number, running foot, GPO's slug), the margin line numbers, each a number alone on its
+    line, and the words of GPO's seal, drawn on a bill's first page, which the text layer lacks."""
     rotated = [
         pymupdf.Rect(line["bbox"])
         for block in page.get_text("dict")["blocks"]
@@ -145,6 +152,15 @@ def page_words(page: pymupdf.Page) -> list[dict]:
                 "line": [block, line],
             }
         )
+    drawn = [d["rect"] for d in page.get_drawings()
+             if d["rect"].x1 <= SEAL_RIGHT * w and d["rect"].y1 <= TOP * h]  # fmt: skip
+    if len(drawn) >= SEAL_PATHS:
+        box = pymupdf.Rect(drawn[0])
+        for r in drawn[1:]:
+            box |= r
+        frac = [round(v, 5) for v in (box.x0 / w, box.y0 / h, box.x1 / w, box.y1 / h)]
+        out[:0] = [{"text": t, "bbox": frac, "struck": [], "masked": False, "furniture": True,
+                    "line": SEAL_LINE} for t in SEAL]  # fmt: skip
     return out
 
 
@@ -365,12 +381,13 @@ def check() -> bool:
     for p in pages:
         with pymupdf.open(ROOT / p["pdf"]) as doc:
             lines = drawn(doc[p["page"]])
-        if [t for t, _ in lines] != [w["text"] for w in p["words"]]:
+        words = [w for w in p["words"] if w["line"] != SEAL_LINE]  # the text layer's
+        if [t for t, _ in lines] != [w["text"] for w in words]:
             ok = False
             print(f"FAIL {p['page_id']}: the drawn-line check reads other words than the page's")
             continue
         off = []
-        for w, (_, crossed) in zip(p["words"], lines):
+        for w, (_, crossed) in zip(words, lines):
             if w["furniture"] or w["masked"]:
                 continue
             for i, line in enumerate(crossed):

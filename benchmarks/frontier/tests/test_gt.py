@@ -180,3 +180,19 @@ def test_corrections_relabel_words_and_refuse_a_different_word(tmp_path, monkeyp
     path.write_text("".join(json.dumps(f) + "\n" for f in fixes), encoding="utf-8")
     with pytest.raises(ValueError, match="'Q' is not in word 0"):
         g1._correct(pages)
+
+
+def test_gpos_drawn_seal_on_a_first_page_is_furniture_with_its_words():
+    doc = pymupdf.open()
+    page = doc.new_page(width=612, height=792)
+    page.insert_text((72, 200), "SEC. 2. Short title.", fontsize=12)
+    for i in range(12):  # the seal's paths, in the top band's left part
+        page.draw_line((55 + 4 * i, 10), (58 + 4 * i, 30))
+    words = g2.page_words(page)
+    seal = [w["text"] for w in words if w["furniture"] and w["line"] == g2.SEAL_LINE]
+    assert seal == list(g2.SEAL) and not any(
+        w["furniture"] for w in words if w["line"] != g2.SEAL_LINE
+    )
+    plain = doc.new_page(width=612, height=792)
+    plain.insert_text((72, 200), "SEC. 3. Findings.", fontsize=12)
+    assert not any(w["furniture"] for w in g2.page_words(plain))
