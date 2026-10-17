@@ -12,12 +12,12 @@ SOW wording stays here and in ROADMAP, and PREREG.md changes only by a logged de
 **Stage B1 is done:** the build, the smoke tests (about $7) and `prereg-1`, tagged on `5eb0cdf`
 (PREREG.md sha256 `af555b03…`), released in the package's repo on `907b6e1` (#45) and on Zenodo
 as [10.5281/zenodo.23425896](https://doi.org/10.5281/zenodo.23425896) (concept DOI
-10.5281/zenodo.23425895, where prereg-2 goes as a new version). The caps are $250 for stages
-B1–B2 and a $150 reserve.
+10.5281/zenodo.23425895). The caps are $250 for stages B1–B2 and a $150 reserve.
 
 **Stage B2 is done,** all on 10/17, $67.84 spent in all: `prereg-2` tags the commit holding
-`config/prereg2.json` (PREREG.md sha256 `3d3c5d44…`); outputs in `runs/<stage>/`, choices in
-`config/choices.toml`. Stage B3's cap is $1,150.
+`config/prereg2.json` (PREREG.md sha256 `3d3c5d44…`), released in the package's repo on `fb06166`
+(#46) and on Zenodo as [10.5281/zenodo.23442237](https://doi.org/10.5281/zenodo.23442237);
+outputs in `runs/<stage>/`, choices in `config/choices.toml`. Stage B3's cap is $1,150.
 
 | Stage | Commit | Answers | Cost (dry run) | Outcome |
 |---|---|---|---|---|
@@ -76,10 +76,7 @@ Why (the numbers are in each stage's `runs/` folder):
 Open items only: delete each one when it is done. Commit before any paid step: every response
 records its commit, marked dirty when anything under this folder is uncommitted.
 
-1. **Publish `prereg-2`:** PREREG.md and `config/prereg2.json` into the package's repo by PR,
-   the release `prereg-2` on the merge, then a new version of the Zenodo record (the author,
-   by hand).
-2. **Stage B3, the test run** (expected about $520): the account checks below first, then each
+1. **Stage B3, the test run** (expected about $520): the account checks below first, then each
    model's canaries, test cells, Fable, QA and latency inside its 7-day window, as under
    [Commands](#commands).
 
