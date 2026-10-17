@@ -42,6 +42,9 @@ Why (the numbers are in each stage's `runs/` folder):
   p = 0.02); Gemini drops from $36.53 to $2.52 per 1,000 pages with no loss.
 - **Flagships:** Gemini 4 Argon leaves 9.1% unmarked at R2 and 1.1% at R5, so R5; Opus 5.5 0.1%
   and 0%, so the cheaper R2.
+- **Notations** (`runs/ladder/notations.csv`): of the bracketed labels Gemini 3.8 Flash wrote at
+  R0, `[red strikethrough: …]` and `[blue strikethrough: …]` wrap only struck words on dev and
+  joined the scorer; `[DEL: …]` wraps 8 live words, so it stays out. One repeats answer changes.
 
 | Material | Status |
 |---|---|
@@ -55,7 +58,7 @@ Why (the numbers are in each stage's `runs/` folder):
 | **Inputs** | C1, C1′, C2 and C2-tiled for G0–G2's 681 pages; C2 and C2-tiled for G5's 143. |
 | **Free arms** | Run on all 504 dev pages; P-scan failed G1-dev `p111` (deviation 2). On one thread a scan arm takes 7 to 11 CPU-seconds a page, the others a third of a second or less; runs on several workers are not priced. |
 | **Prompts** | R0–R6, three paraphrases each; R6's examples from `G0.dev-002.p0`; dev lists of 34, 24, 20 and 10 pages. |
-| **Code** | Every module in [Layout](#layout), 404 tests, lint- and format-clean. |
+| **Code** | Every module in [Layout](#layout), 409 tests, lint- and format-clean. |
 
 ## Next
 
@@ -63,13 +66,13 @@ Open items only: delete each one when it is done. Commit before any paid step: e
 records its commit, marked dirty when anything under this folder is uncommitted.
 
 The rest of stage B2 is free, as under [Commands](#commands):
-1. **Notations and labels:** `audit notations ladder paraphrases repeats` lists the struck words
-   left live at R0 and R1, and any notation that qualifies joins the scorer; then the author's G2
-   span check (`audit g2`, its labels back by `audit ingest`), which fixes the G2 alignment rule.
+1. **G2 span check:** the author's (`audit g2`, its labels back by `audit ingest`), which fixes
+   the G2 alignment rule.
 2. **Stage B4's prompt:** say what M+P gives a model on a page P-scan failed (`prompts.m_plus_p`
    refuses one until then), then `prompts hash`.
-3. **Freeze:** `harness dry-run b3` sets `cap_b3_usd`; fill every `TBD (B2)`, `plans freeze
-   --stage 2`, then tag `prereg-2` and publish it.
+3. **Freeze:** `harness dry-run b3` sets `cap_b3_usd`; fill every `TBD (B2)` and bring PREREG's
+   marker list (Scoring, Parsing an output) up to `score.py`'s; `plans freeze --stage 2`, then tag
+   `prereg-2` and publish it.
 
 For sizing stage B3: B2's actuals ran 48 to 83% of the dry runs; GPT-6 Sol's 140 to 216 requests
 took 28 to 60 min at 8 workers; batches took up to 56 min (Vertex `us`) and 80 (Opus 5.5).

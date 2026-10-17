@@ -60,7 +60,11 @@ from rapidfuzz.distance import Indel, Levenshtein
 COMBINING = frozenset("̴̵̶̷̸")
 # a fence line (three or more backticks or tildes, as CommonMark allows), info string only
 FENCE = re.compile(r"^[ \t]*(?:`{3,}|~{3,})[^\s`~]*[ \t]*$", re.M)
-MARKERS = re.compile(r"~~(.+?)~~|\[deleted:\s*(.*?)\]", re.S | re.I)
+MARKERS = re.compile(
+    r"~~(.+?)~~|\[deleted:\s*(.*?)\]"
+    r"|\[(?:red|blue) strikethrough:\s*(.*?)\]",  # from the notations audit (PREREG, Scoring)
+    re.S | re.I,
+)
 TILDE = re.compile(r"(?<![~\\])~(?=[^\s~])([^~\n]*?[^\s~\\])~(?!~)")  # GFM's single tildes
 STRIKE_TAG = re.compile(r"<(/?)(?:del|s|strike)\b[^>]*>", re.I)
 DROP = re.compile(

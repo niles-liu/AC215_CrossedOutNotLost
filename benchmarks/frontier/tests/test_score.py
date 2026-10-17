@@ -44,9 +44,16 @@ def test_struck_word_marked():
 
 
 @pytest.mark.parametrize("marker", ["<del>fifth</del>", "<s>fifth</s>", "<strike>fifth</strike>",
-                                    "[deleted: fifth]", "<DEL class='x'>fifth</DEL>"])  # fmt: skip
+                                    "[deleted: fifth]", "<DEL class='x'>fifth</DEL>",
+                                    "[red strikethrough: fifth]",
+                                    "[Blue Strikethrough: fifth]"])  # fmt: skip
 def test_every_marker_on_the_list(marker):
     assert outcomes(STRUCK, f"The {marker} clause")[1] == ("fifth", "marked")
+
+
+@pytest.mark.parametrize("notation", ["[DEL: fifth]", "[INS-RED: fifth]", "[added: fifth]"])
+def test_notations_the_audit_left_out(notation):
+    assert outcomes(STRUCK, f"The {notation} clause")[1] == ("fifth", "live")
 
 
 def test_struck_word_absent():
