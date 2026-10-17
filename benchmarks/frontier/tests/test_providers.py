@@ -383,6 +383,8 @@ def test_azure_body(root, deployments):
     assert body["service_tier"] == "default"  # the standard tier, never a deployment's Priority
     flex = azure.Azure().body(dataclasses.replace(req("gpt-6-astra"), service_tier="flex"))
     assert flex == body | {"service_tier": "flex"}
+    uncached = azure.Azure().body(dataclasses.replace(req("gpt-6-astra"), prompt_cache="off"))
+    assert uncached == body | {"prompt_cache_options": {"mode": "explicit"}}  # no breakpoint
 
 
 def test_azure_has_no_batch_for_gpt6():

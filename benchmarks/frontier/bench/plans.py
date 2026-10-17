@@ -7,7 +7,7 @@ freeze.
     python -m bench plans freeze --stage 2  # what prereg-2 tags -> config/prereg2.json
 
 Stages: smoke and smoke-batch (stage B1), pilot, ladder, ladder-tiled, paraphrases, flagship-check,
-repeats and ablation (B2), canary-1 to canary-4 (three at the start of a model's test window, one
+repeats, ablation and cache-probe (B2), canary-1 to canary-4 (three at the start of a model's test window, one
 at its end), test, fable, qa and latency (B3), and b4. `b2` and `b3` name those groups (GROUPS):
 each has its own cap. The repeats and the effort ablation, sent together, answer an identical
 request once (SHARED): the ablation's runs at high are the repeats'.
@@ -44,9 +44,12 @@ SEQUENTIAL = {"smoke", "latency"}
 SHARED = ("repeats", "ablation")
 GROUPS = {
     "b2": ("pilot", "ladder", "ladder-tiled", "paraphrases", "flagship-check", "repeats",
-           "ablation"),
+           "ablation", "cache-probe"),
     "b3": ("canary-1", "canary-2", "canary-3", "test", "fable", "qa", "latency", "canary-4"),
 }  # fmt: skip
+# Stages sent with Azure's implicit prompt cache on, before the cache probe: a model's
+# `prompt_cache` setting leaves their requests, and so their custom IDs, as they were sent.
+CACHE_ON = ("smoke", "smoke-batch", *GROUPS["b2"][:-1])
 # The cells the cap may drop, in the order config/budget.toml's drop_order gives: the flagships'
 # C1 at R1 and R-best, their C1′, the Fable subset and the QA probe (PREREG, Operations).
 DROPS = ("test:C1 marks", "test:C1prime", "fable", "qa")
@@ -279,6 +282,8 @@ def items(stage: str, guard: bool = True) -> list[Item]:
         add(dev_pages()["repeats"], [Cell(k, best(k), "C2", **x) for k in ladder
                                      for x in ({"repeat": 1}, {"repeat": 2}, {"repeat": 3},
                                                {"effort": "low"})])  # fmt: skip
+    elif stage == "cache-probe":  # whether Azure serves GPT-6 with its prompt cache off
+        add(dev_pages()["pilot"][:1], [Cell(k, "R0", "C2") for k in models if prov[k] == "openai"])
     elif stage.startswith("canary-"):
         n = int(stage.removeprefix("canary-"))
         gone = "fable" in dropped()  # a dropped subset has no window to bracket

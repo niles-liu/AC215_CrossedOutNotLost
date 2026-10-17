@@ -147,6 +147,8 @@ class Azure:
             body["instructions"] = req.system
         # Flex takes images and PDFs and answers with service_tier "flex" (stage B1). "default" is
         # the standard tier, even on a deployment set to Priority.
+        if req.prompt_cache == "off":  # no implicit breakpoint and none given: nothing cached
+            body["prompt_cache_options"] = {"mode": "explicit"}
         return body | {
             "max_output_tokens": req.max_tokens,
             "reasoning": {"effort": req.effort},

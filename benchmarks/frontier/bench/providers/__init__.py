@@ -41,6 +41,7 @@ class Request:
     max_tokens: int = OUTPUT_LIMIT
     service_tier: str | None = None  # Azure's `flex` (half price); None is the standard tier
     retries: int = 2  # the SDK's transport retries, inside a timed call
+    prompt_cache: str | None = None  # "off": Azure's implicit prompt cache off for GPT-6
 
 
 @dataclass

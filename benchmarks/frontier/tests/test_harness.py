@@ -393,6 +393,34 @@ def test_dry_run_prices_pending_requests_from_usage_seen(run):
     )
 
 
+def test_a_rung_not_yet_answered_is_priced_from_r2_unless_it_answers_in_json(run):
+    run(cells=[plans.Cell("fake", "R2", "C2")], fake_text="a short answer")
+    harness.submit("smoke")
+    run(cells=[plans.Cell("fake", "R5", "C2")], fake_text=" ".join(["word"] * 40))  # JSON, long
+    harness.submit("smoke")
+    inp = harness.tokens(next(iter(responses("smoke").values()))[0]["usage"])[0]
+    run(cells=[plans.Cell("fake", "R1", "C2")])
+    assert harness.dry_run(["pilot"]) == pytest.approx((inp * 2.0 + 3 * 10.0) / 1e6)  # R2's
+    run(cells=[plans.Cell("fake", "R6", "C2")])
+    pooled = harness._p95([3, 40])  # every rung's: R6 answers in JSON
+    assert harness.dry_run(["pilot"]) == pytest.approx((inp * 2.0 + pooled * 10.0) / 1e6)
+
+
+def test_a_model_s_prompt_cache_setting_spares_the_stages_sent_with_it_on(run):
+    run(prompt_cache="off")
+    harness.config("prices")["fake"]["cache_write"] = 1.25
+    harness.submit("smoke")  # sent before the probe: as it was, cache on
+    harness.submit("cache-probe")
+    (cached,) = responses("smoke").values()
+    (probe,) = responses("cache-probe").values()
+    assert "prompt_cache" not in cached[0]["settings"]
+    assert probe[0]["settings"]["prompt_cache"] == "off"
+    assert probe[0]["custom_id"] != cached[0]["custom_id"]
+    inp, out = harness.tokens(probe[0]["usage"])
+    no_writes = (inp * 2.0 + out * 10.0) / 1e6
+    assert harness.dry_run(["latency"]) == pytest.approx(no_writes)
+
+
 def test_dry_run_refuses_an_unpriced_model(run, monkeypatch):
     run()
     harness.submit("smoke")

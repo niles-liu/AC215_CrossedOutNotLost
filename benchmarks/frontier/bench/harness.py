@@ -153,6 +153,8 @@ def build(
         system, parts = _prompt(model, item)
         how = plans.mode(stage, model)
         sets = settings(model, cell) | ({"service_tier": "flex"} if how == "flex" else {})
+        if "prompt_cache" in model and stage not in plans.CACHE_ON:
+            sets["prompt_cache"] = model["prompt_cache"]
         texts = [system, *(p.text for p in parts if p.kind == "text")]
         key = {"id": model["id"], "settings": sets, "system": system,
                "parts": [[p.kind, p.sha256 or p.text] for p in parts], "repeat": cell.repeat}  # fmt: skip
@@ -165,7 +167,7 @@ def build(
         retries = 0 if stage == "latency" else 2
         reqs.append(Request(cid, cell.model, model, system, parts, effort=cell.effort,
                             max_tokens=sets["max_tokens"], service_tier=sets.get("service_tier"),
-                            retries=retries))  # fmt: skip
+                            retries=retries, prompt_cache=sets.get("prompt_cache")))  # fmt: skip
         meta[cid] = {
             "custom_id": cid, "arm": cell.arm, "page_id": item.page_id, "qa_id": item.qa_id,
             **asdict(cell), "mode": how, "settings": sets,
@@ -802,15 +804,30 @@ def _p95(xs: list[float]) -> float:
     return statistics.quantiles(xs, n=20, method="inclusive")[-1] if len(xs) > 1 else float(xs[0])
 
 
+def _outs(out_seen: dict, model: str, rung: str) -> list[int] | None:
+    """Output tokens seen for a model at a rung. For a rung it hasn't answered yet (a flagship's
+    R1, the QA probe): its R2's, else its R0's, where the rung answers in text; every rung's,
+    JSON's included, where it answers in JSON (R4–R6)."""
+    if outs := out_seen.get((model, rung)):
+        return outs
+    if not (rung in prompts.RUNGS and prompts.json_answer(rung)):
+        for near in ("R2", "R0"):
+            if outs := out_seen.get((model, near)):
+                return outs
+    return out_seen.get((model,))
+
+
 def _priced(rows: list[tuple[str, dict]], smoke: bool = False, each: dict | None = None,
             seen: tuple | None = None) -> tuple[dict, set]:  # fmt: skip
     """USD for requests, each given by its stage and its meta, from the usage seen so far: input
     tokens at the median seen for the same model, route and image size (few-shot requests
-    apart); output and thinking at the 95th percentile seen per model and rung (per model with
-    `smoke`, the smoke test having run few rungs, and doubled); a PDF's searches at the 95th
-    percentile seen on its input. Nothing is sent, not even to count tokens. Returns USD per
-    (stage, model) and the cells it can't price; `each`, if given, gets each request's USD by
-    custom ID. `seen` is a look at the usage (`_observed`) taken earlier, to price from instead."""
+    apart), all of it written to a prompt cache where that bills more unless the request turns
+    the cache off; output and thinking at the 95th percentile seen per model and rung (`_outs`
+    for a rung not yet answered; per model with `smoke`, the smoke test having run few rungs,
+    and doubled); a PDF's searches at the 95th percentile seen on its input. Nothing is sent,
+    not even to count tokens. Returns USD per (stage, model) and the cells it can't price;
+    `each`, if given, gets each request's USD by custom ID. `seen` is a look at the usage
+    (`_observed`) taken earlier, to price from instead."""
     inp_seen, out_seen, searches_seen = seen if seen is not None else _observed()
     sizes = render.manifest()
     by: dict[tuple, float] = {}
@@ -820,8 +837,7 @@ def _priced(rows: list[tuple[str, dict]], smoke: bool = False, each: dict | None
         px = tuple(sizes.get(m["page_id"], {}).get("c2_px", ()))
         few = m["fewshot"]
         ins = inp_seen.get((model, m["input"], px, few), inp_seen.get((model, m["input"], few)))
-        outs = (out_seen.get((model,)) if smoke
-                else out_seen.get((model, m["rung"]), out_seen.get((model,))))  # fmt: skip
+        outs = out_seen.get((model,)) if smoke else _outs(out_seen, model, m["rung"])
         pdf = m["input"] in PDF_INPUTS and p and p.get("per_search")
         found = searches_seen.get((model, m["input"])) if pdf else [0]
         if p is None or not ins or not outs or not found:
@@ -831,8 +847,9 @@ def _priced(rows: list[tuple[str, dict]], smoke: bool = False, each: dict | None
         flex_sent = m["mode"] == "flex" and m.get("sent_tier") != "standard"
         discount = "batch" if m["mode"] == "batch" else "flex" if flex_sent else None
         out = _p95(outs) * (2 if smoke else 1)
-        inp = statistics.median(ins)  # all of it written to a prompt cache, where that bills more
-        usd = _usd(p, inp, out, discount, _p95(found), writes=inp)
+        inp = statistics.median(ins)
+        writes = 0.0 if m.get("settings", {}).get("prompt_cache") == "off" else inp
+        usd = _usd(p, inp, out, discount, _p95(found), writes=writes)
         by[(stage, model)] = by.get((stage, model), 0.0) + usd
         if each is not None:
             each[m["custom_id"]] = usd

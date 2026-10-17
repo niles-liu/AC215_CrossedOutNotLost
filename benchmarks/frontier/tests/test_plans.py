@@ -57,6 +57,18 @@ def test_gpt6_goes_at_flex_but_the_smoke_test_and_latency_sample_use_the_standar
     assert {plans.mode(stage, flex) for stage in ("smoke", "latency")} == {"sequential"}
 
 
+def test_the_cache_probe_sends_one_dev_page_to_gpt6_alone_after_the_stages_sent_cached(
+    arms, monkeypatch
+):
+    cfg = {k: plans.config(k) for k in ("choices", "budget")}
+    cfg["models"] = plans.config("models") | {"gpt": {"role": "ladder", "provider": "openai"}}
+    monkeypatch.setattr(plans, "config", cfg.__getitem__)
+    monkeypatch.setattr(plans, "dev_pages", lambda: {"pilot": [DEV, TEST]})
+    assert [(i.cell.arm, i.page_id) for i in plans.items("cache-probe")] == [("gpt:R0:C2", DEV)]
+    assert plans.group("cache-probe") == "b2" and "cache-probe" not in plans.CACHE_ON
+    assert {"smoke", "smoke-batch", *plans.GROUPS["b2"]} - set(plans.CACHE_ON) == {"cache-probe"}
+
+
 def test_every_model_runs_r0_r1_and_r_best_on_c2_and_r0_on_c1(arms):
     for page in (TEST, BILL):
         sent = arms("test", page)

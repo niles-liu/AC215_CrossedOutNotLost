@@ -5,6 +5,8 @@
 #   role       flagship | ladder | other | ceiling
 #   batch      true when the run goes through the provider's batch API
 #   service_tier  "flex" for GPT-6: Azure's half-price tier, as Azure offers GPT-6 no batch
+#   prompt_cache  "off" for GPT-6 from the cache probe on (plans.CACHE_ON): Azure bills a cache
+#              write at 1.25 times input, and few test requests would read one back
 #   cutoff     the stated training cutoff (or the release date where none is stated), with its
 #              source, as read on 2026-10-14 (Gemini 4 Argon's on 2026-10-15)
 #   c1_route   what the model gets from a PDF upload (C1): "image+text" (page images and the
@@ -84,6 +86,7 @@ expect = "gpt-6-astra-2026-09-03"   # Azure's x-ms-served-model
 role = "flagship"
 batch = false
 service_tier = "flex"
+prompt_cache = "off"
 image_detail = "original"
 deployment_env = "AZURE_OPENAI_DEPLOYMENT_GPT6_ASTRA"
 cutoff = "2026-04-30"
@@ -97,6 +100,7 @@ expect = "gpt-6-sol-2026-09-22"     # Azure's x-ms-served-model
 role = "ladder"
 batch = false
 service_tier = "flex"
+prompt_cache = "off"
 image_detail = "original"
 deployment_env = "AZURE_OPENAI_DEPLOYMENT_SOL"
 cutoff = "2026-04-20"
