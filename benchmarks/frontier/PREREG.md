@@ -150,17 +150,28 @@ a logged reason.
 
 - **Page kinds:** born-digital pages are G0 and G2 on C1 or C1′, with P-native; images of print
   are G0 and G2 on C2 or C2-tiled, with P-scan; handwriting is G5; logbooks are G4.
-- **Misses:** leakage on born-digital pages and images of print; on handwriting and logbooks, the
-  unmarked share (struck sub-tokens left live or absent), since a system that cannot read a struck
-  word leaves it absent rather than live.
-- **Routes:** the free default is the free system with the fewest misses. The paid option is the
-  cheapest system not shown to be more than 1 point worse than the one with the fewest misses (its
-  difference's paired cluster-bootstrap 95% interval reaching below +1 point) on misses and on
-  marked over-deletion, ties going to the faster.
-- **Cascades:** a cascade (P-scan, then a model on the words P-scan leaves uncertain; see
-  [Scoring](#scoring)) replaces a route when it passes the same test at no more than half the
-  route's cost.
+- **Systems:** on each kind, its free arms, and each cell on one of its inputs (a model at one
+  rung and input, so no paraphrase, effort or repeat) that scored every one of its test pages. A
+  paid system's failed page scores as the free default's output on that page; the free
+  default's own failures score worst case.
+- **Misses:** on every kind, the unmarked share (struck sub-tokens left live or absent; deviation 3,
+  `DEVIATIONS.md`).
+- **Routes:** a system is *not shown to be more than 1 point worse* than another on a rate when
+  their difference's paired cluster-bootstrap 95% interval reaches below +1 point.
+  - The free default is the free system with the fewest misses.
+  - The reference is the system with the fewest misses among those not shown to be more than 1
+    point worse than the free default on marked over-deletion or on absent over-deletion.
+  - The paid option is the cheapest paid system at list price not shown to be more than 1 point
+    worse than the reference on misses, on leakage, on marked over-deletion and on absent
+    over-deletion, ties going to the faster.
+- **Cascades:** a cascade (P-scan, then a model on the words P-scan leaves uncertain in the model
+  meta's band; see [Scoring](#scoring)), scored on whole pages, replaces the paid option when it
+  passes the same test at no more than half its cost.
 - **Reporting:** a route's accuracy is reported "as selected": it was chosen on the same pages.
+  Beside each route: its failure rate and inserted tokens per 1,000, those holding a digit apart.
+  `report routes` computes the routes and every guard (`routes.csv`, `route_guards.csv`).
+- **Limitation:** a loss confined to three clusters or fewer can never be shown, at this level,
+  to pass the margin, whatever the sample's size; the override above covers it.
 
 ## Ground truth
 
@@ -328,13 +339,18 @@ Exploratory, in the test run.
 - **B-naive:** PyMuPDF `page.get_text()` on the born-digital page. Every word is output live.
 - **B-pm4llm:** `pymupdf4llm.to_markdown(doc, pages=[p], use_ocr=False)` at the pinned version.
 - **P-native:** `detect_pdf(path, method="vector")` on the single-page born-digital PDF.
-- **P-scan:** `detect_pdf(scan, ocr=rapidocr_backend(), scan_config=ScanConfig.confidence_free(),
-  dpi=200)`, where `scan` is C2's pixels as an image-only PDF (`scan.pdf`, built by `render.py`).
+- **P-scan:** `detect_pdf(scan, ocr=rapidocr_backend(params={"Global.use_cls": False}),
+  scan_config=ScanConfig.confidence_free(), dpi=200)`, where `scan` is C2's pixels as an
+  image-only PDF (`scan.pdf`, built by `render.py`). RapidOCR's text-line orientation classifier
+  is off (deviation 2,
+  `DEVIATIONS.md`); a page the call refuses (a word box past the page's edge) is a failed page.
+  **P-scan-shipped,** the same call with `rapidocr_backend()` as released, is reported beside it
+  and enters no endpoint.
 
 The package is scored from its word records, never its `~~` markdown. P-native's output is the
 page's PyMuPDF words in extraction order, with the `char_span` of every `final` record marked.
 P-scan's is the words the OCR backend returned, captured by a pass-through wrapper around
-`rapidocr_backend()` that hands them on unchanged, put in the package's own reading order
+its `rapidocr_backend(...)` that hands them on unchanged, put in the package's own reading order
 (`markdown.ordered_rows`) and marked the same way. On every page the unmarked words must equal
 the call's own `clean_text` as a multiset of tokens (the orders differ), or the harness stops.
 
@@ -465,9 +481,12 @@ is tagged in `prereg-2` (TBD (B2)).
   `<del>`, `<s>`, `<strike>`; `[deleted: …]`) are marked, as is any character carrying
   U+0334–U+0338; strike tags pair up by nesting, so all of an outer pair's inside is marked. Then
   the markers and other markup are removed (heading `#`s, emphasis runs of `*` or `_`, list
-  markers, table rule rows, code fences, backslash escapes), other HTML tags and table pipes
-  become word breaks, HTML entities are decoded, and the rest is split on whitespace into tokens.
-  Each kept character carries its mark. A JSON answer (R4–R6) is flattened word by word: a
+  markers, table rule rows, code fences, backslash escapes), other HTML tags, table pipes and
+  braces become word breaks, HTML entities are decoded, LaTeX written for a printed symbol reads as the
+  symbol (`\cdot` as `·`, `\Delta` as `Δ`; font, sizing and fraction commands such as `\mathrm`,
+  `\left` and `\frac`, and environments such as `\begin{aligned}`, are markup, an operator such as `\max` reads as its name, and any other command stays text; the
+  lists are in `score.py`), and the rest is split on whitespace into tokens. Each kept character
+  carries its mark. A JSON answer (R4–R6) is flattened word by word, its LaTeX read the same way: a
   `struck` verdict marks the first occurrence of `chars` in `text`, or the whole word where
   `chars` is empty or not found; `clean` counts as live, and so does a stray `unsure` (the prompts
   offer `struck` and `clean` alone). The last JSON object in the output is the answer; an item
@@ -487,17 +506,30 @@ is tagged in `prereg-2` (TBD (B2)).
   normalized edit distance (Levenshtein distance ÷ the longer token's length). An output token
   that equals two adjacent ground-truth words joined (a hyphen split at a line end) may align to
   both, and two adjacent output tokens that equal one ground-truth word joined may align to it,
-  hyphens ignored either way. Within each aligned pair, characters are aligned the same way,
-  through the offset maps.
+  hyphens ignored either way. Furniture words align in a pass of their own, after the page's
+  other words, leaving out a token equal to a word left over and to no furniture word
+  (deviation 4). Then a token the alignment left over that equals a word it left over, both
+  normalized, pairs with that word whatever the order, each in page order, scored words before
+  unscored ones (deviation 1, `DEVIATIONS.md`). Within each aligned pair, characters are aligned the same way, through the
+  offset maps.
 - **Outcomes.** A ground-truth sub-token is *marked* when at least half of its characters align to
   marked output characters, *absent* when fewer than half align to any output character, and
   *live* otherwise. A pair whose normalized edit distance exceeds 0.5 counts as absent plus an
   inserted token. A misread word (distance up to 0.5) is present.
 - **Masked and furniture words** are removed from the ground truth before scoring, and output
-  tokens aligned to them are ignored. Furniture is G0's running heads and page numbers, and G1's
-  and G2's as defined under each. A masked word no one could read (G5) aligns to any one output
-  token at a cost of 1.5: less than leaving both unaligned, more than any pair close enough to
-  count as present.
+  tokens aligned to them are ignored. So is an output token left unaligned that equals, once
+  normalized, a furniture word no equal token aligned to, each such word taking one token in page
+  order (deviation 1, `DEVIATIONS.md`). Furniture is G0's running heads and page
+  numbers, and G1's and G2's as defined under each. A masked word no one could read (G5) aligns to
+  any one output token at a cost of 1.5: less than leaving both unaligned, more than any pair close
+  enough to count as present.
+- **Garbled lines.** A printed line whose text layer is garbled is not scored either: one holding
+  a word with an unassigned code point or a character of the Ethiopic or an Indic script, which
+  is what a math font mapped to the wrong Unicode gives (`⋅ሺ0.955ሻെ` for `·(0.955) −`). An output
+  token left unaligned is taken as such a line's reading, not as inserted, when no scored word
+  lies between the words its nearest aligned tokens align to (the page's edge standing in for a
+  side without one), and a garbled line's word does, or both those tokens align to one
+  (deviation 4).
 - **Leakage** = struck sub-tokens scored live ÷ struck sub-tokens. **Over-deletion,** twice: live
   sub-tokens scored marked ÷ live sub-tokens, and live sub-tokens scored absent ÷ live sub-tokens.
   The **unmarked share** = struck sub-tokens scored live or absent ÷ struck sub-tokens, and **read
@@ -507,6 +539,11 @@ is tagged in `prereg-2` (TBD (B2)).
 - **F1,** at sub-token level: a struck sub-token scored marked is a hit; struck and scored live or
   absent is a miss; live and scored marked is a false alarm. Live sub-tokens scored absent count in
   over-deletion, not in F1.
+- **Strike columns** (exploratory, deviation 2): strikes found (struck sub-tokens scored marked ÷
+  struck sub-tokens), strikes read (scored marked or live ÷ struck), strikes found of those read
+  (marked ÷ marked or live), and mark precision (struck sub-tokens marked ÷ all sub-tokens marked).
+  A failed page's struck sub-tokens count as unread in strikes read, and as read but missed in
+  strikes found of those read: each column's worst.
 - **Hallucinated tokens:** inserted output tokens, reported per 1,000 ground-truth tokens, with
   those holding a digit counted separately.
 - **Live-text error rates:** CER and WER of the output with marked text removed, against the
@@ -526,7 +563,8 @@ is tagged in `prereg-2` (TBD (B2)).
 - **The cascade** (exploratory): each model's outcomes on the words P-scan leaves uncertain (a
   P-scan token aligned to the word with `cnn_prob` strictly inside a band, where the package has
   decided neither way), against P-scan's own on the same words; and the whole pages' leakage,
-  marked over-deletion and F1 with the model answering those words and P-scan the rest, against
+  unmarked share, both over-deletions and F1 with the model answering those words and P-scan the
+  rest, against
   P-scan's alone. Each is read in the model meta's band (`p_lo`, `p_hi`) and in three fixed ones,
   (0.05, 0.95), (0.3, 0.7) and (0.4, 0.6), each with the share of sub-tokens and of pages handed
   off and its $ per 1,000 pages: P-scan on every page, and the model on the pages handed off. From
