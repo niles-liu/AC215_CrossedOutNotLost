@@ -28,13 +28,11 @@ choices in `config/choices.toml`.
 | Flagship-check | `46f170c` | 144, all `ok` | $10.19 ($16.69) | Each flagship runs R2, except Gemini 4 Argon at R5. |
 
 Why (the numbers are in each stage's `runs/` folder):
-- **GPT-6 Sol:** every rung asking for marks marks 2.8 to 3.8% of live words (R0: 0.85%), past the
-  one-point limit, so R2 is the rule's fallback; on tiles it marks 0.8%.
-- **Grok 4.3:** R2 is its only rung within the limit (59% unmarked); tiles mark 12.1% of live
-  words, so C2.
-- **Gemini 3.8 Flash:** tiles leave 5.8% unmarked against 10.1%, so C2-tiled. Its failed page hit
-  the output cap at R6.
-- **Sonnet 5.5:** nothing unmarked at R2 either way, so C2.
+- **Rung:** R2 is GPT-6 Sol's fallback (every marking rung marks 2.8 to 3.8% of live words, R0
+  0.85%, past the one-point limit) and Grok 4.3's only rung within the limit.
+- **Image:** tiles cut Gemini 3.8 Flash's unmarked share from 10.1% to 5.8% and Sol's marked live
+  words to 0.8%, so C2-tiled; Grok's tiles mark 12.1% of live words and Sonnet 5.5 leaves nothing
+  unmarked either way, so C2.
 - **Wording and noise:** at R2 the unmarked share moves up to 9.7 points across wordings and 6.7
   across repeat runs; at R1 wordings move it 27 to 58 points, so Endpoint 2's weakest R1 wording
   decides.
@@ -45,10 +43,12 @@ Why (the numbers are in each stage's `runs/` folder):
 - **Notations** (`runs/ladder/notations.csv`): of the bracketed labels Gemini 3.8 Flash wrote at
   R0, `[red strikethrough: …]` and `[blue strikethrough: …]` wrap only struck words on dev and
   joined the scorer; `[DEL: …]` wraps 8 live words, so it stays out. One repeats answer changes.
+- **M+P on a page P-scan failed:** the same prompt and page, with the detector's block saying it
+  produced no reading.
 
 | Material | Status |
 |---|---|
-| **Models** | Ten, pinned in `config/models.toml` with IDs (each confirmed by a smoke answer), cutoffs and C1 routes; G2's cutoff is 2026-06-30. Vertex batches run in `us`, as the organization refuses `global`; Azure bills GPT-6's cache writes at 1.25 times input; xAI spends prepaid credit. |
+| **Models** | Ten, pinned in `config/models.toml` (IDs confirmed by smoke answers, cutoffs, C1 routes); G2's cutoff is 2026-06-30. Vertex batches run in `us` (`global` is refused); Azure bills GPT-6's cache writes at 1.25 times input; xAI spends prepaid credit. |
 | **G0** synthetic redlines | 21 dev and 53 test pages, byte-identical on a rebuild. |
 | **G1** public redlines | 2 dev documents (477 pages), 7 test (73 pages); the error-rate sample is drawn. |
 | **G2** US Congress bills | 45 test bills (6 strict), 51 pages; dev: 3 bills, 6 pages. |
@@ -66,13 +66,11 @@ Open items only: delete each one when it is done. Commit before any paid step: e
 records its commit, marked dirty when anything under this folder is uncommitted.
 
 The rest of stage B2 is free, as under [Commands](#commands):
-1. **G2 span check:** the author's (`audit g2`, its labels back by `audit ingest`), which fixes
-   the G2 alignment rule.
-2. **Stage B4's prompt:** say what M+P gives a model on a page P-scan failed (`prompts.m_plus_p`
-   refuses one until then), then `prompts hash`.
-3. **Freeze:** `harness dry-run b3` sets `cap_b3_usd`; fill every `TBD (B2)` and bring PREREG's
-   marker list (Scoring, Parsing an output) up to `score.py`'s; `plans freeze --stage 2`, then tag
-   `prereg-2` and publish it.
+1. **G2 span check:** the author labels the 100 spans in `runs/g2-audit/A.html` (built 10/17) and
+   saves `A.csv` beside it; `audit ingest runs/g2-audit A.csv`, which fixes the G2 alignment rule.
+2. **Freeze:** `prompts hash`; `harness dry-run b3` sets `cap_b3_usd`; fill every `TBD (B2)` and
+   bring PREREG up to the code on the marker list (Scoring, Parsing an output) and on M+P's
+   no-reading line (Stage B4's prompt); `plans freeze --stage 2`, then tag `prereg-2` and publish.
 
 For sizing stage B3: B2's actuals ran 48 to 83% of the dry runs; GPT-6 Sol's 140 to 216 requests
 took 28 to 60 min at 8 workers; batches took up to 56 min (Vertex `us`) and 80 (Opus 5.5).
