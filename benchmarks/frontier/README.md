@@ -7,7 +7,7 @@ tables (accuracy, cost, speed) set the app's routing default. The binding rules 
 next and the commands. Both went public at `prereg-1`, so course, milestone and SOW wording stays
 here and in ROADMAP, and PREREG.md now changes only by a logged deviation (`DEVIATIONS.md`).
 
-## Where it stands, as of 2026-10-16
+## Where it stands, as of 2026-10-17
 
 Stage B1 is done: the build, the smoke tests (about $7) and `prereg-1`. The tag is on `5eb0cdf`
 (PREREG.md sha256 `af555b03…`), the release is in the package's public repo on `907b6e1` (#45),
@@ -15,9 +15,15 @@ and the files are on Zenodo as [10.5281/zenodo.23425896](https://doi.org/10.5281
 (all versions: 10.5281/zenodo.23425895, where prereg-2 goes as a new version). The caps are $250
 for stages B1–B2 (about $40–70 expected) and a $150 reserve.
 
+Stage B2 has started: the pilot ran on 10/17 at `e0e1276`, 136 answers, all `ok`, for $2.70 (the
+dry run priced it at $6.08). Its audit is labelled (125 items, `runs/pilot/audit/labels.jsonl`),
+and it is scored (`runs/pilot/results.csv`) under four deviations ([DEVIATIONS.md](DEVIATIONS.md)).
+The pilot's routes (`runs/pilot/routes.csv`): P-native for born-digital pages; for images of
+print, P-scan free and Sonnet 5.5 paid.
+
 | Material | Status |
 |---|---|
-| **Models** | Ten, pinned in `config/models.toml`: IDs (each confirmed by a smoke answer), cutoffs and C1 routes; G2's cutoff is 2026-06-30. Vertex batches run in the `us` multi-region, as the project's organization refuses `global`; Azure bills GPT-6's cache writes at 1.25 times the input price; xAI's team spends prepaid credit, which BV tops up. |
+| **Models** | Ten, pinned in `config/models.toml`: IDs (each confirmed by a smoke answer), cutoffs and C1 routes; G2's cutoff is 2026-06-30. Vertex batches run in the `us` multi-region, as the project's organization refuses `global`; Azure bills GPT-6's cache writes at 1.25 times the input price; xAI's team spends prepaid credit. |
 | **G0** synthetic redlines | 21 dev and 53 test pages, byte-identical on a rebuild. |
 | **G1** public redline corpus | 2 dev documents (477 pages) and 7 test documents (73 pages); the error-rate sample is drawn. |
 | **G2** US Congress bills | 45 test bills (6 strict), 51 pages; G2-dev: 3 bills, 6 pages. |
@@ -25,22 +31,31 @@ for stages B1–B2 (about $40–70 expected) and a $150 reserve.
 | **G4** logbooks | Outlined in PREREG (cell crops, about 10 dev and 50 test pages), paid from the reserve, due MS3 (Thu 11/12). |
 | **Hosted OCR** | Datalab's D-track and D-plain, deferred to stage B7. |
 | **Inputs** | C1, C1′, C2 and C2-tiled for G0–G2's 681 pages; C2 and C2-tiled for G5's 143. |
-| **Free arms** | Run on all 504 dev pages. P-scan takes about 11.3 CPU-seconds a page on one thread (about 6.8 s of wall time at default threads); the other arms a third of a second or less. |
+| **Free arms** | Run on all 504 dev pages. P-scan's 470 beyond the pilot ran on 6 to 8 workers, so their timings are not priced; it failed one page, which the package refused (G1-dev `p111`, deviation 2). On one thread a scan arm takes about 7 to 11 CPU-seconds a page, the same with the classifier on or off when timed together (P-scan's 19 came from a slower run), and about 6.8 s of wall time at default threads; the other arms a third of a second or less. |
 | **Prompts** | R0–R6, three paraphrases each; R6's examples from `G0.dev-002.p0`; dev lists of 34, 24, 20 and 10 pages. |
-| **Code** | Every module in [Layout](#layout), 360 tests, lint- and format-clean. |
+| **Code** | Every module in [Layout](#layout), 403 tests, lint- and format-clean. |
 
 ## Next
 
 Open items only: delete each one when it is done. Commit before any paid step: every response
 records the commit it ran at, marked dirty when anything under this folder is uncommitted.
 
-1. **The pilot:** `harness submit pilot`, then stage B2 as under [Commands](#commands), to
-   `prereg-2`.
+1. **The ladder:** `harness dry-run ladder` ($25.56, the pilot's actual about half its price),
+   then `harness submit ladder`: the batches go in seconds, GPT-6 Sol's 168 requests take about an
+   hour, and `harness collect ladder` brings the batches in, within hours. Then the rest of stage
+   B2 as under [Commands](#commands), to `prereg-2`. The tree must be clean when it starts.
 
 Needed later, with lead time:
 - **Before the test run:** read each GPT-6 deployment's tokens-per-minute limit in Azure (Azure
   counts every request's 64k output cap against it, so 8 workers want about 1M), and lift any
   account limit below its models' lines in `harness dry-run b3`.
+- **Stage B4's prompt:** say what M+P gives a model on a page P-scan failed;
+  `prompts.m_plus_p` refuses one until then.
+- **Before `prereg-2`:** decide whether to pre-register a later package release's run on the
+  test pages, reported apart from the endpoints ([PACKAGE-NOTES.md](PACKAGE-NOTES.md), the
+  fixes the dev pages show); and with the G2 span check (stage B2, step 3), add GPO's
+  authentication seal on each bill's first page to G2's furniture. It is an image, so the
+  ground truth lacks its words, and every reader of the page image counts them as inserted.
 - **Labels:** the author labels the audits and G1's error-rate sample (PREREG, The audit), the
   G1 sample once the test run's answers are in and before they are scored.
 - **G4:** the logbook pages, set aside before any of the project's training once the team picks
@@ -50,10 +65,11 @@ Needed later, with lead time:
 
 | Path | What it holds |
 |---|---|
-| `PLAN.md`, `PREREG.md` | The reasons, and the binding rules; `DEVIATIONS.md` appears with the first deviation. |
+| `PLAN.md`, `PREREG.md`, `DEVIATIONS.md` | The reasons, the binding rules, and each change to a rule since `prereg-1`. |
+| `PACKAGE-NOTES.md` | What the dev pages show the package could fix, and how to run a later release through the benchmark. |
 | `requirements.in`, `requirements.txt` | The pinned environment, built into `.venv/`. |
 | `corpus_manifest.json` | The corpus's 10 documents (G1 uses nine), each with its source URL and sha256. |
-| `config/` | Models, prices, seeds, the budget, R-best choices, the dev pages, and what the tags fix (`prereg1.json`, `prereg2.json`). |
+| `config/` | Models, prices, seeds, the budget, R-best choices, the dev pages, and what the tags fix (`prereg1.json`, and `prereg2.json` at `prereg-2`). |
 | `prompts/` | The prompt ladder with its paraphrases, the QA and stage B4 prompts, R6's worked examples. |
 | `bench/` | The code: `fetch` and `corpus` (downloads), `g0`, `g1`, `g2`, `g5` (ground truth and checks), `render` (inputs), `arms` (the free arms), `prompts` and `plans` (requests), `providers/` (one adapter each, and a fake), `harness`, `score`, `stats`, `audit`, `report`, and `common`. |
 | `tests/` | Golden tests for every module. |
@@ -89,7 +105,8 @@ python -m bench g2 build && python -m bench g2 check     # G2-test and G2-dev
 python -m bench g5 build && python -m bench g5 check     # G5 (seed 20261023)
 python -m bench plans draw              # the dev pages (seed 20261013)
 python -m bench render build && python -m bench render check
-python -m bench arms run --set G0 G1 G2 --split dev   # the free arms on every dev page (hours)
+python -m bench arms run --set G0 G1 G2 --split dev   # the free arms on every dev page (hours;
+                                        # --workers 6 for P-scan's: about 6 pages a minute)
 python -m bench prompts fewshot         # R6's worked examples, from G0.dev-002.p0
 python -m pytest tests                  # every golden test
 python -m bench g0 heldback             # done once: the private held-back seed, never redrawn
@@ -133,6 +150,7 @@ python -m bench report endpoints test   # each claim, with and without failed pa
 python -m bench report tables test      # every metric per arm, set and cluster, $ per 1,000
                                         # pages, the calibration and the cascade
 python -m bench report tables latency   # Q5's seconds per page
+python -m bench report routes test      # the app's routes per page kind, with every guard
 python -m bench report canary           # drift between each model's canary runs, and its window
 python -m bench audit build test        # the test audit; `audit ingest` its labels
 python -m bench audit relabel           # G1 words three flagships dispute
