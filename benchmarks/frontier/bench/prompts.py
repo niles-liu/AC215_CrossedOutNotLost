@@ -99,23 +99,24 @@ def m_plus_p(model: dict, page_id: str):
     """Stage B4's M+P context: R2's prompt and the page's image, plus P-scan's reading of the
     page's scan, the app's second look (P-scan's cached output, so the free arms run first): its
     struck words with their struck characters, and its clean text, the live characters of its
-    words in its reading order."""
+    words in its reading order. On a page P-scan failed, the context says it gave no reading."""
     rec = _p_scan().get(("P-scan", page_id))
     if rec is None:
         raise FileNotFoundError(f"no P-scan output for {page_id}; run `python -m bench arms run`")
-    if rec.get("error"):  # stage B4's prompt has no rule yet for a page P-scan failed
-        raise ValueError(f"P-scan failed on {page_id} ({rec['error']}): no reading to give")
-    struck, live = [], []
-    for word, spans in rec["words"]:
-        mask = [any(s <= i < e for s, e in spans) for i in range(len(word))]
-        if chars := "".join(c for c, m in zip(word, mask) if m):
-            struck.append(f"{word} [{chars}]")
-        if rest := "".join(c for c, m in zip(word, mask) if not m):
-            live.append(rest)
     system, instruction = text("R2")
     p = _toml("probes")["m_plus_p"]
-    listed = "\n".join(struck) or "(none)"
-    context = f"{p['intro']}\n\n{p['struck']}\n{listed}\n\n{p['clean']}\n{' '.join(live)}"
+    if rec.get("error"):
+        context = p["none"]
+    else:
+        struck, live = [], []
+        for word, spans in rec["words"]:
+            mask = [any(s <= i < e for s, e in spans) for i in range(len(word))]
+            if chars := "".join(c for c, m in zip(word, mask) if m):
+                struck.append(f"{word} [{chars}]")
+            if rest := "".join(c for c, m in zip(word, mask) if not m):
+                live.append(rest)
+        listed = "\n".join(struck) or "(none)"
+        context = f"{p['intro']}\n\n{p['struck']}\n{listed}\n\n{p['clean']}\n{' '.join(live)}"
     return system, _place(instruction, [], [*page_parts(page_id, "C2"), Part("text", text=context)])
 
 

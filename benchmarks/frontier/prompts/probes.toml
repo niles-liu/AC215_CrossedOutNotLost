@@ -9,6 +9,8 @@ user = "Answer this question about the page: {question} Reply with the answer on
 intro = "A strikethrough detector reports the following for this page. Use it, but trust the page where they disagree."
 struck = "Struck words (the struck characters in brackets):"
 clean = "The page's text with struck text removed:"
+# A page P-scan failed: the same prompt and page, and this in place of its reading.
+none = "A strikethrough detector was run on this page but produced no reading."
 
 [text_only]
 # No image: the page's provenance_text, in which deleted text reads [deleted: …].

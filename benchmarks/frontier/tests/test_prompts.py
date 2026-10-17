@@ -34,6 +34,10 @@ def test_m_plus_p_hands_the_model_p_scans_reading_of_the_page(monkeypatch):
     assert image == IMAGE and instruction.text == prompts.text("R2")[1]
     assert "semi-monthly [semi-]\nfee [fee]" in context.text
     assert context.text.endswith("The monthly applies")  # the live characters, in its order
+    monkeypatch.setattr(prompts, "_p_scan", lambda: {("P-scan", "p"): {"error": "refused"}})
+    _, (image, context, instruction) = prompts.m_plus_p({"provider": "google"}, "p")
+    assert image == IMAGE and instruction.text == prompts.text("R2")[1]
+    assert context.text == "A strikethrough detector was run on this page but produced no reading."
     monkeypatch.setattr(prompts, "_p_scan", lambda: {})
     with pytest.raises(FileNotFoundError, match="no P-scan output"):
         prompts.m_plus_p({"provider": "google"}, "p")
