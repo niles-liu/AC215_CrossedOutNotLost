@@ -15,8 +15,8 @@ as [10.5281/zenodo.23425896](https://doi.org/10.5281/zenodo.23425896) (concept D
 10.5281/zenodo.23425895, where prereg-2 goes as a new version). The caps are $250 for stages
 B1–B2 and a $150 reserve.
 
-**Stage B2 is under way,** with $57.60 spent. Every stage below ran on 10/17; its outputs are in
-`runs/<stage>/` and its choices in `config/choices.toml`.
+**Stage B2's paid runs are done,** all on 10/17, $67.79 spent so far; outputs in `runs/<stage>/`,
+choices in `config/choices.toml`.
 
 | Stage | Commit | Answers | Cost (dry run) | Outcome |
 |---|---|---|---|---|
@@ -25,28 +25,23 @@ B1–B2 and a $150 reserve.
 | Ladder-tiled | `99d0b19` | 96, all `ok` | $2.00 ($3.65) | The image at R2: C2 for Anthropic and xAI, C2-tiled for Google and OpenAI. |
 | Paraphrases | `a372a33` | 864, all `ok` | $15.63 ($25.04) | R2 is stable across its four wordings; R1 is not. |
 | Repeats + ablation | `220d879` | 560, all `ok` | $9.16 ($18.98) | R2 moves at most 7 points run to run; low effort costs 20 to 93% less, measurably worse only for GPT-6 Sol. |
+| Flagship-check | `46f170c` | 144, all `ok` | $10.19 ($16.69) | Each flagship runs R2, except Gemini 4 Argon at R5. |
 
-Why, with the numbers in `runs/` (`rbest.json`, `image-detail.txt`, `spread.txt`,
-`repeats/summary.txt`, `ablation/ablation.json`):
-- **GPT-6 Sol:** at every rung asking for marks, it marks 2.8 to 3.8% of live words on the whole
-  page, against R0's 0.85%, past the one-point limit, so R2 is the rule's fallback. On tiles it
-  marks 0.8% and passes.
-- **Grok 4.3:** R2 is its only rung within the limit, and leaves 59% of struck sub-tokens
-  unmarked. Tiles mark 12.1% of live words (R0: 3.9%), so it keeps C2.
-- **Gemini 3.8 Flash:** tiles leave 5.8% unmarked against the whole page's 10.1%, past the
-  two-point margin. Its failed page is R6 on G1's `p300`: the output cap, after 61k thinking
-  tokens.
-- **Sonnet 5.5:** nothing unmarked at R2 either way, so the cheaper C2.
-- **Paraphrases:** across R2's wordings the unmarked share moves 0.4 to 9.7 points, marked live
-  words more (Sol 1.0 to 4.0%, Grok 4.8 to 9.9%); across R1's it moves 27 to 58 points (Sonnet:
-  0.6% to 59%). Endpoint 2 needs a flagship to pass in every R1 wording, so its weakest decides.
-- **Repeats:** over three runs at R2 the unmarked share moves 0 (Sonnet), 0.5 (Sol), 6.6 (Grok)
-  and 6.7 points (Gemini), about the size of R2's paraphrase spread. At R0 Gemini moves 32 points
-  (23 to 55%), Grok 11.
-- **Ablation,** low effort against the three runs at high: Sol leaves 1.8% unmarked against 0.9%
-  (p = 0.02) for 45% less; Grok 4.1 points more (p = 0.21) for 60% less; Gemini 2.4 fewer, inside
-  high's range, for 93% less ($2.52 against $36.53 per 1,000 pages); Sonnet misses one of 832
-  struck sub-tokens for 20% less. Over-deletion moves by 1.1 points at most.
+Why (the numbers are in each stage's `runs/` folder):
+- **GPT-6 Sol:** every rung asking for marks marks 2.8 to 3.8% of live words (R0: 0.85%), past the
+  one-point limit, so R2 is the rule's fallback; on tiles it marks 0.8%.
+- **Grok 4.3:** R2 is its only rung within the limit (59% unmarked); tiles mark 12.1% of live
+  words, so C2.
+- **Gemini 3.8 Flash:** tiles leave 5.8% unmarked against 10.1%, so C2-tiled. Its failed page hit
+  the output cap at R6.
+- **Sonnet 5.5:** nothing unmarked at R2 either way, so C2.
+- **Wording and noise:** at R2 the unmarked share moves up to 9.7 points across wordings and 6.7
+  across repeat runs; at R1 wordings move it 27 to 58 points, so Endpoint 2's weakest R1 wording
+  decides.
+- **Low effort:** 20 to 93% cheaper, measurably worse only for Sol (1.8% unmarked against 0.9%,
+  p = 0.02); Gemini drops from $36.53 to $2.52 per 1,000 pages with no loss.
+- **Flagships:** Gemini 4 Argon leaves 9.1% unmarked at R2 and 1.1% at R5, so R5; Opus 5.5 0.1%
+  and 0%, so the cheaper R2.
 
 | Material | Status |
 |---|---|
@@ -58,7 +53,7 @@ Why, with the numbers in `runs/` (`rbest.json`, `image-detail.txt`, `spread.txt`
 | **G4** logbooks | Outlined in PREREG (cell crops, about 10 dev and 50 test pages), paid from the reserve, due MS3 (Thu 11/12). |
 | **Hosted OCR** | Datalab's D-track and D-plain, deferred to stage B7. |
 | **Inputs** | C1, C1′, C2 and C2-tiled for G0–G2's 681 pages; C2 and C2-tiled for G5's 143. |
-| **Free arms** | Run on all 504 dev pages; P-scan failed one, which the package refused (G1-dev `p111`, deviation 2). Runs on several workers are not priced. On one thread a scan arm takes about 7 to 11 CPU-seconds a page (6.8 s of wall time at default threads), the other arms a third of a second or less. |
+| **Free arms** | Run on all 504 dev pages; P-scan failed G1-dev `p111` (deviation 2). On one thread a scan arm takes 7 to 11 CPU-seconds a page, the others a third of a second or less; runs on several workers are not priced. |
 | **Prompts** | R0–R6, three paraphrases each; R6's examples from `G0.dev-002.p0`; dev lists of 34, 24, 20 and 10 pages. |
 | **Code** | Every module in [Layout](#layout), 404 tests, lint- and format-clean. |
 
@@ -67,20 +62,22 @@ Why, with the numbers in `runs/` (`rbest.json`, `image-detail.txt`, `spread.txt`
 Open items only: delete each one when it is done. Commit before any paid step: every response
 records its commit, marked dirty when anything under this folder is uncommitted.
 
-1. **Flagship-check** ($16.69): `harness submit flagship-check` (each flagship at its provider's
-   R-best and any runner-up on the ladder's 24 pages); collect until `harness status` is all final,
-   score, then `report flagship-check` fills `flagship` in `config/choices.toml`. Then the rest of
-   stage B2 to `prereg-2`, as under [Commands](#commands).
+The rest of stage B2 is free, as under [Commands](#commands):
+1. **Notations and labels:** `audit notations ladder paraphrases repeats` lists the struck words
+   left live at R0 and R1, and any notation that qualifies joins the scorer; then the author's G2
+   span check (`audit g2`, its labels back by `audit ingest`), which fixes the G2 alignment rule.
+2. **Stage B4's prompt:** say what M+P gives a model on a page P-scan failed (`prompts.m_plus_p`
+   refuses one until then), then `prompts hash`.
+3. **Freeze:** `harness dry-run b3` sets `cap_b3_usd`; fill every `TBD (B2)`, `plans freeze
+   --stage 2`, then tag `prereg-2` and publish it.
 
-So far actuals came to 48 to 83% of the dry runs; GPT-6 Sol's 140 to 216 requests take 28 to 60
-min at 8 workers (Flex held one for 27 min), and Vertex's `us` batches take 9 to 56 min.
+For sizing stage B3: B2's actuals ran 48 to 83% of the dry runs; GPT-6 Sol's 140 to 216 requests
+took 28 to 60 min at 8 workers; batches took up to 56 min (Vertex `us`) and 80 (Opus 5.5).
 
 Needed later, with lead time:
 - **Before the test run:** read each GPT-6 deployment's tokens-per-minute limit in Azure (it
   counts every request's 64k output cap, so 8 workers want about 1M), and lift any account limit
   below its models' lines in `harness dry-run b3`.
-- **Stage B4's prompt:** say what M+P gives a model on a page P-scan failed; `prompts.m_plus_p`
-  refuses one until then.
 - **Labels:** the author labels the audits and G1's error-rate sample (PREREG, The audit), the
   sample once the test run's answers are in and before they are scored.
 - **G4:** the logbook pages, set aside before any of the project's training once the team picks

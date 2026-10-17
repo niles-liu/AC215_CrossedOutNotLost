@@ -9,22 +9,22 @@
 rbest = "R2"
 runner_up = "R5"
 image = "C2"
-flagship = "TBD (B2)"
+flagship = "R2"
 
 [google]
 rbest = "R2"
 runner_up = "R5"
 image = "C2-tiled"
-flagship = "TBD (B2)"
+flagship = "R5"
 
 [openai]
 rbest = "R2"
 runner_up = "none"
 image = "C2-tiled"
-flagship = "TBD (B2)"
+flagship = "R2"
 
 [xai]
 rbest = "R2"
 runner_up = "none"
 image = "C2"
-flagship = "TBD (B2)"
+flagship = "R2"
