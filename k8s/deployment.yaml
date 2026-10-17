@@ -5,7 +5,7 @@ metadata:
   labels:
     app: climate-data-rescue
 spec:
-  replicas: 2
+  replicas: 1
   selector:
     matchLabels:
       app: climate-data-rescue
@@ -16,16 +16,16 @@ spec:
     spec:
       containers:
         - name: climate-data-rescue
-          image: ACCOUNT_ID.dkr.ecr.REGION.amazonaws.com/climate-data-rescue:latest
+          image: us-central1-docker.pkg.dev/ac215-group8/climate-data-rescue/app:latest
           ports:
             - containerPort: 8000
           resources:
             requests:
-              cpu: 250m
-              memory: 512Mi
+              cpu: 100m
+              memory: 256Mi
             limits:
-              cpu: "1"
-              memory: 1Gi
+              cpu: 500m
+              memory: 512Mi
           readinessProbe:
             httpGet:
               path: /health
@@ -41,5 +41,3 @@ spec:
           envFrom:
             - configMapRef:
                 name: climate-data-rescue-config
-            - secretRef:
-                name: climate-data-rescue-secrets

@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+PROJECT_ID="ac215-group8"
+REGION="us-central1"
+ZONE="${REGION}-a"
+CLUSTER_NAME="climate-data-rescue"
+REPO_NAME="climate-data-rescue"
+IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO_NAME}/app:latest"
+
+echo "==> Setting project to ${PROJECT_ID}"
+gcloud config set project "${PROJECT_ID}"
+
+echo "==> Enabling required APIs"
+gcloud services enable \
+  container.googleapis.com \
+  artifactregistry.googleapis.com
+
+echo "==> Creating Artifact Registry repo (if not exists)"
+gcloud artifacts repositories create "${REPO_NAME}" \
+  --repository-format=docker \
+  --location="${REGION}" \
+  --description="Climate Data Rescue images" \
+  2>/dev/null || true
+
+echo "==> Configuring Docker auth"
+gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+
+echo "==> Building Docker image"
+docker build --platform linux/amd64 -t "${IMAGE}" .
+
+echo "==> Pushing image"
+docker push "${IMAGE}"
+
+echo "==> Creating GKE cluster (if not exists)"
+gcloud container clusters create "${CLUSTER_NAME}" \
+  --zone="${ZONE}" \
+  --num-nodes=1 \
+  --machine-type=e2-medium \
+  --disk-size=20 \
+  2>/dev/null || true
+
+echo "==> Getting cluster credentials"
+gcloud container clusters get-credentials "${CLUSTER_NAME}" --zone="${ZONE}"
+
+echo "==> Deploying to GKE"
+kubectl apply -k k8s/
+
+echo "==> Waiting for rollout"
+kubectl rollout status deployment/climate-data-rescue --timeout=120s
+
+echo "==> Fetching external IP (Ctrl-C once you see it)"
+kubectl get svc climate-data-rescue -w

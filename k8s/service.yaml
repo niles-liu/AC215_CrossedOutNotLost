@@ -5,7 +5,7 @@ metadata:
   labels:
     app: climate-data-rescue
 spec:
-  type: ClusterIP
+  type: LoadBalancer
   selector:
     app: climate-data-rescue
   ports:

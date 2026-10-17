@@ -21,3 +21,6 @@ runs/
 data/
 
 .DS_Store
+
+# GCP Artifacts
+ac215-group8-*.json

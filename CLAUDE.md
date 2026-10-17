@@ -63,7 +63,11 @@ Credential files (e.g. a GCP service-account JSON) go in `../secrets/`, outside 
 
 - Docker multi-stage build: builder installs deps with uv, final image runs as non-root `app` user
 - Serves on port 8000 via gunicorn + uvicorn workers; health endpoint at `/health`
-- K8s manifests in `k8s/` are an AWS EKS draft with ALB ingress (HTTPS/443, redirect); the target is GKE (see ROADMAP.md)
+- K8s manifests in `k8s/` target GKE Standard (zonal, 1x e2-small, LoadBalancer service)
+- Image registry: Artifact Registry at `us-central1-docker.pkg.dev/ac215-group8/climate-data-rescue/`
+- Deploy: `bash deploy.sh` (builds, pushes, creates cluster if needed, applies k8s manifests)
+- CI/CD: GitHub Actions (`.github/workflows/ci.yaml`) — lint, test, build on PRs; deploy to GKE on push to main
+- CI deploy requires `GCP_SA_KEY` GitHub secret (the service account JSON contents)
 - Secrets go in K8s Secrets (not committed), non-sensitive config in `k8s/configmap.yaml`
 - Deploy deps are in the `deploy` group — never install `dev` in production images
 

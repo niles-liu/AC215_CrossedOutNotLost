@@ -1,0 +1,63 @@
+{
+  "benchmark": "Climate Data Rescue - Strikethrough Detection",
+  "date": "2026-10-15",
+  "dataset": "NARA Ship Logbook Scans (dry-bulb temperature column)",
+  "num_pages": 500,
+  "models": [
+    {
+      "name": "GPT-4o",
+      "provider": "OpenAI",
+      "type": "prompted_vlm",
+      "accuracy": 0.872,
+      "f1_score": 0.841,
+      "precision": 0.893,
+      "recall": 0.795,
+      "latency_ms": 1250,
+      "cost_per_1k_pages": 4.20
+    },
+    {
+      "name": "Claude 3.5 Sonnet",
+      "provider": "Anthropic",
+      "type": "prompted_vlm",
+      "accuracy": 0.889,
+      "f1_score": 0.862,
+      "precision": 0.878,
+      "recall": 0.847,
+      "latency_ms": 980,
+      "cost_per_1k_pages": 3.75
+    },
+    {
+      "name": "Gemini 1.5 Pro",
+      "provider": "Google",
+      "type": "prompted_vlm",
+      "accuracy": 0.854,
+      "f1_score": 0.823,
+      "precision": 0.861,
+      "recall": 0.788,
+      "latency_ms": 1100,
+      "cost_per_1k_pages": 3.50
+    },
+    {
+      "name": "pdf-strikethrough-detect (CNN)",
+      "provider": "Baseline",
+      "type": "zero_shot_cnn",
+      "accuracy": 0.743,
+      "f1_score": 0.698,
+      "precision": 0.812,
+      "recall": 0.613,
+      "latency_ms": 45,
+      "cost_per_1k_pages": 0.00
+    },
+    {
+      "name": "Fine-tuned CNN (HWG)",
+      "provider": "Ours",
+      "type": "fine_tuned_cnn",
+      "accuracy": 0.912,
+      "f1_score": 0.894,
+      "precision": 0.921,
+      "recall": 0.869,
+      "latency_ms": 52,
+      "cost_per_1k_pages": 0.00
+    }
+  ]
+}
