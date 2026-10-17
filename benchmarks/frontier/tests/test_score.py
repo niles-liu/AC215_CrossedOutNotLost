@@ -180,6 +180,54 @@ def test_furniture_and_masked_words_are_not_scored_and_absorb_output():
     assert counts["wer_num"] == 0 and counts["cer_num"] == 0
 
 
+def test_furniture_typed_out_of_order_is_ignored_too():
+    # margin line numbers last in the ground truth's reading order, typed beside their lines
+    pg = page("Be", "it", ("enacted", [[0, 7]]), "by",
+              {"text": "1", "furniture": True}, {"text": "2", "furniture": True})  # fmt: skip
+    counts = score_page(pg, parse("1 Be it\n2 ~~enacted~~ by"))
+    assert counts["inserted"] == 0 and counts["struck_marked"] == 1
+    assert counts["live_live"] == 3 and counts["cer_num"] == 0
+
+
+def test_a_furniture_word_takes_one_out_of_order_token():
+    pg = page("clause", {"text": "7", "furniture": True})
+    assert score_page(pg, parse("7 7 clause"))["inserted"] == 1
+
+
+def test_a_furniture_word_paired_with_another_number_still_takes_its_own():
+    # the alignment pairs the output's 10 with the key's 1 (distance 0.5), leaving the output's 1
+    pg = page("alpha", {"text": "10", "furniture": True}, "beta", {"text": "1", "furniture": True})
+    assert score_page(pg, parse("1 alpha beta 10"))["inserted"] == 0
+
+
+def test_latex_reads_as_the_printed_symbol_as_markup_or_as_a_name():
+    pg = page("Δp", "≤", "5", "·", "10", "kg", "max")
+    counts = score_page(pg, parse(r"$\Delta p \leq 5 \cdot 10$ \mathrm{kg} \max"))
+    assert counts["inserted"] == 0 and counts["live_live"] == counts["live"] == 5
+    text = answer({"text": r"\Delta p", "verdict": "struck"})
+    assert outcomes(page(("Δp", [[0, 2]])), text, json_answer=True) == [("Δp", "marked")]
+
+
+def test_a_table_read_row_by_row_against_a_key_that_lists_a_column_first():
+    pg = page("698", ("699", [[0, 3]]), "74.8", "72.74")
+    counts = score_page(pg, parse("698 74.8 ~~699~~ 72.74"))
+    assert counts["inserted"] == 0 and counts["live_absent"] == 0
+    assert counts["struck_marked"] == 1 and counts["live_live"] == 3
+
+
+def test_latex_environments_and_braces_are_markup():
+    pg = page("4.0", "0.399", "10", "−3")
+    counts = score_page(pg, parse(r"\begin{aligned} \frac{4.0}{0.399} 10^{-3} \end{aligned}"))
+    assert counts["inserted"] == 0 and counts["live_live"] == 4
+    text = answer({"text": r"10^{-3}", "verdict": "clean"})
+    assert score_page(page("10", "−3"), parse(text, json_answer=True))["live_live"] == 2
+
+
+def test_other_latex_commands_and_paths_stay_text():
+    pg = page(r"E:\BILLS\S5249.RS", r"\newline")
+    assert score_page(pg, parse(r"E:\BILLS\S5249.RS \newline"))["live_live"] == 2
+
+
 UNREAD_PAGE = page("the", {"text": UNREAD, "masked": True}, ("fifth", FULL), "clause")
 
 
@@ -468,3 +516,48 @@ def test_a_struck_items_probability_reaches_its_struck_tokens_alone():
     got = [(t.text, t.p_struck) for t in parse(text, json_answer=True)]
     assert got == [("the", None), ("old", 0.95), ("new", pytest.approx(0.2)),
                    ("rule", pytest.approx(0.2))]  # fmt: skip
+
+
+def test_a_word_hyphenated_across_a_margin_line_number_joins():
+    # the bill prints "Avia-", then line 4's number, then "tion": the output types "Aviation"
+    pg = page(("Avia-", [[0, 5]]), {"text": "4", "furniture": True}, ("tion", [[0, 4]]), "Act")
+    counts = score_page(pg, parse("4 ~~Aviation~~ Act"))
+    assert counts["struck"] == 2 and counts["struck_marked"] == 2
+    assert counts["inserted"] == 0 and counts["live_live"] == 1
+
+
+def test_a_line_the_text_layer_garbles_is_not_scored():
+    line = {"line": [0, 0]}
+    pg = page({"text": "x", **line}, {"text": "ሺ0.955ሻ", **line}, {"text": "1.5", **line},
+              {"text": "clause", "line": [1, 0]})  # fmt: skip
+    counts = score_page(pg, parse("x cos (0.955) 1.5 clause"))
+    assert counts["live"] == 1 and counts["live_live"] == 1  # only the readable line's word
+    assert counts["inserted"] == 0 and counts["cer_num"] == 0  # "cos" sits inside the garbled line
+
+
+def test_a_garbled_line_at_the_page_edge_absorbs_its_reading_but_not_a_readable_lines():
+    l0, l1, l2 = {"line": [0, 0]}, {"line": [1, 0]}, {"line": [2, 0]}
+    first = page({"text": "ሺ1ሻ", **l0}, {"text": "the", **l1})
+    assert score_page(first, parse("(1) the"))["inserted"] == 0  # no aligned token before it
+    between = page({"text": "ሺ1ሻ", **l0}, {"text": "x", **l0}, {"text": "the", **l1},
+                   {"text": "rule", **l1}, {"text": "y", **l2}, {"text": "ሺ2ሻ", **l2})  # fmt: skip
+    counts = score_page(between, parse("(1) x foo bar baz y (2)"))
+    assert counts["live_absent"] == 2 and counts["inserted"] == 3  # a readable line stays a miss
+    across = page({"text": "x", **l0}, {"text": "ሺ1ሻ", **l0}, {"text": "alpha", **l1},
+                  {"text": "y", **l2}, {"text": "ሺ2ሻ", **l2})  # fmt: skip
+    assert score_page(across, parse("y qqqq x"))["inserted"] == 1  # neighbours out of order
+
+
+def test_the_out_of_order_passes_give_a_scored_word_its_own_token_first():
+    furniture = {"text": "13", "furniture": True}  # a margin number near the struck "12"
+    pg = page(("12", [[0, 2]]), "alpha", "beta", "gamma", furniture)
+    assert outcomes(pg, "alpha beta gamma ~~12~~")[0] == ("12", "marked")
+    masked = page({"text": "fee", "masked": True}, "a", "b", "c", ("fee", [[0, 3]]))
+    assert outcomes(masked, "a b ~~fee~~ c")[-1] == ("fee", "marked")
+
+
+def test_garbled_reads_only_wrong_glyphs():
+    from bench.score import garbled
+
+    assert garbled("⋅ሺ0.955ሻെ") and garbled("10ିଷ") and garbled("\u0d45")
+    assert not any(garbled(t) for t in ("µg", "nº", "𝑣ref1000", "Δp", "–", UNREAD))

@@ -77,10 +77,33 @@ TAGS = (
 BREAK = re.compile(
     r"^[ \t]*(?=[|:\-=*_+ \t]*[-=*_]{3})[|:\-=*_+ \t]+$"  # table rule rows, horizontal rules
     rf"|</?(?:{TAGS})\b[^>\n]*>"  # other HTML tags
-    r"|\|",  # table pipes
+    r"|\|"  # table pipes
+    r"|[{}]",  # LaTeX's braces (`\frac{4}{3}`, `10^{-3}`)
     re.M | re.I,
 )
 ENTITY = re.compile(r"&(?:#\d+|#[xX][0-9a-fA-F]+|[A-Za-z]+);")
+LATEX = re.compile(r"\\([A-Za-z]+)")
+LATEX_ENV = re.compile(r"\\(?:begin|end)\{[^{}\n]*\}")  # `\begin{aligned}`: markup, whole
+GREEK = ("alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi pi rho sigma tau "
+         "upsilon phi chi psi omega").split()  # fmt: skip
+LATEX_SYMBOLS = {  # a command a model writes for a printed symbol (PREREG, Scoring): the symbol
+    # Unicode spells lambda "lamda"
+    **{g: unicodedata.lookup(f"GREEK SMALL LETTER {g.replace('mb', 'm')}") for g in GREEK},
+    **{g.capitalize(): unicodedata.lookup(f"GREEK CAPITAL LETTER {g.replace('mb', 'm')}")
+       for g in "gamma delta theta lambda xi pi sigma upsilon phi psi omega".split()},
+    "varepsilon": "ε", "vartheta": "ϑ", "varphi": "φ", "varrho": "ϱ", "varsigma": "ς",
+    "cdot": "·", "times": "×", "div": "÷", "pm": "±", "mp": "∓", "le": "≤", "leq": "≤",
+    "ge": "≥", "geq": "≥", "ne": "≠", "neq": "≠", "approx": "≈", "sim": "∼", "equiv": "≡",
+    "propto": "∝", "infty": "∞", "circ": "°", "textdegree": "°", "partial": "∂", "nabla": "∇",
+    "sum": "∑", "prod": "∏", "int": "∫", "sqrt": "√", "to": "→", "rightarrow": "→",
+    "leftarrow": "←", "Rightarrow": "⇒", "ldots": "…", "cdots": "⋯", "dots": "…",
+}  # fmt: skip
+LATEX_MARKUP = frozenset(  # font, text and sizing commands: markup, like emphasis runs
+    "mathrm mathbf mathit mathsf mathtt mathcal text textrm textbf textit operatorname rm "
+    "left right big Big bigl bigr Bigl Bigr displaystyle frac dfrac tfrac quad qquad limits "
+    "nonumber".split()
+)
+LATEX_NAMES = frozenset("max min log ln exp sin cos tan lim det arg sup inf".split())
 TYPOGRAPHIC = str.maketrans(
     dict.fromkeys("‘’‚‛′", "'") | dict.fromkeys("“”„‟", '"') | dict.fromkeys("‐‑‒–—―−", "-")
 )
@@ -148,7 +171,31 @@ def _parse_markdown(text: str) -> list[Token]:
         if len(decoded) == 1:
             chars[m.start()] = decoded
             _flag(drop, m.start() + 1, m.end())
+    for m in LATEX_ENV.finditer(search):
+        _flag(drop, m.start(), m.end())
+    for m in LATEX.finditer(search):
+        if (rep := _latex(m.group(1))) is not None:  # never longer than the command
+            chars[m.start() : m.start() + len(rep)] = rep
+            _flag(drop, m.start() + len(rep), m.end())
     return _tokenize([(c, marked[i], drop[i], brk[i]) for i, c in enumerate(chars)])
+
+
+def _latex(name: str) -> str | None:
+    """What a LaTeX command reads as: a symbol's character, nothing for markup, an operator's
+    name; None for any other command, which stays text."""
+    if name in LATEX_SYMBOLS:
+        return LATEX_SYMBOLS[name]
+    if name in LATEX_MARKUP:
+        return ""
+    return name if name in LATEX_NAMES else None
+
+
+def _delatex(text: str) -> str:
+    """A JSON word's text with its LaTeX read as the markdown parser reads it, braces breaking
+    words."""
+    text = LATEX.sub(lambda m: m.group() if (r := _latex(m.group(1))) is None else r,
+                     LATEX_ENV.sub("", text))  # fmt: skip
+    return text.replace("{", " ").replace("}", " ")
 
 
 def _tokenize(chars: list[tuple[str, bool, bool, bool]]) -> list[Token]:
@@ -197,8 +244,8 @@ def _parse_json(text: str) -> list[Token]:
     for w in words:
         if not isinstance(w, dict) or not isinstance(w.get("text"), (str, int, float)):
             continue  # no text: no token, as for a word the answer left out
-        word = str(w["text"])
-        part = w.get("chars") if isinstance(w.get("chars"), str) else ""
+        word = _delatex(str(w["text"]))
+        part = _delatex(w["chars"]) if isinstance(w.get("chars"), str) else ""
         start = word.find(part) if part else -1
         s, e = (start, start + len(part)) if start >= 0 else (0, len(word))
         verdict = str(w.get("verdict", "")).strip().lower()
@@ -389,40 +436,72 @@ def align_chars(a: str, b: str) -> list[tuple[int, int]]:
 
 
 def match(tokens: list[Token], texts: list[str], early: bool = False,
-          wild: Collection[int] = ()) -> tuple[dict, dict]:  # fmt: skip
+          wild: Collection[int] = (), leftovers: bool = False, furniture: Collection[int] = (),
+          unscored: Collection[int] = ()) -> tuple[dict, dict]:  # fmt: skip
     """Align output tokens to ground-truth word texts, then characters within each aligned pair.
     Returns `hits`, per word, its aligned characters (original index -> aligned to a marked
     output character?), and `used`, per output token that normalizes to something, the words it
     aligned to (none: inserted, including a pair farther apart than 0.5, unless the word is in
-    `wild`). `early` and `wild` as in `align_words`, `wild` indexing `texts`."""
-    wild = set(wild)
+    `wild`). `early` and `wild` as in `align_words`, `wild` indexing `texts`. `furniture` words
+    align in a pass of their own, after the others, so a margin line number between the two
+    halves of a word hyphenated at a line end no longer keeps them apart. `leftovers` pairs
+    equal tokens and words the alignment left over, whatever their order, a scored word before an
+    `unscored` one: the scorer's, never G2's ground truth, which aligns in order. With it, a token
+    equal to a word left over and to no furniture word sits out the furniture's pass, so that pass
+    can't take a word's own token typed out of order."""
+    wild, furniture, unscored = set(wild), set(furniture), set(unscored)
     onorm = [normalize(t.text) for t in tokens]
     gnorm = [normalize(t) for t in texts]
     keep = [k for k, (o, _) in enumerate(onorm) if o]
     gkeep = [j for j, (g, _) in enumerate(gnorm) if g]
-    joins = [normalize(texts[a] + texts[b])[0] for a, b in zip(gkeep, gkeep[1:])]
-    splits = [normalize(tokens[a].text + tokens[b].text)[0] for a, b in zip(keep, keep[1:])]
     hits: dict[int, dict[int, bool]] = {}
     used: dict[int, tuple[int, ...]] = dict.fromkeys(keep, ())
-    out_norm, gt_norm = [onorm[k][0] for k in keep], [gnorm[j][0] for j in gkeep]
-    wild_kept = [i for i, j in enumerate(gkeep) if j in wild]
-    for outs, gts in align_words(out_norm, gt_norm, joins, splits, early, wild_kept):
-        if not outs or not gts:
-            continue
-        ks, js = [keep[i] for i in outs], [gkeep[j] for j in gts]
-        o = "".join(onorm[k][0] for k in ks)
-        marks = [tokens[k].marks[s] for k in ks for s in onorm[k][1]]
-        target = "".join(gnorm[j][0] for j in js)
-        far = Levenshtein.normalized_distance(o, target) > MAX_PAIR_DISTANCE
-        if far and not wild.issuperset(js):
-            continue
-        for k in ks:
-            used[k] = tuple(js)
-        owner = [(j, p) for j in js for p in gnorm[j][1]]
-        for a, b in align_chars(o, target):
-            j, p = owner[b]
+
+    def align(outs_at: list[int], gts_at: list[int]) -> None:
+        joins = [normalize(texts[a] + texts[b])[0] for a, b in zip(gts_at, gts_at[1:])]
+        splits = [normalize(tokens[a].text + tokens[b].text)[0] for a, b in zip(outs_at, outs_at[1:])]  # fmt: skip
+        out_norm, gt_norm = [onorm[k][0] for k in outs_at], [gnorm[j][0] for j in gts_at]
+        wild_at = [i for i, j in enumerate(gts_at) if j in wild]
+        for outs, gts in align_words(out_norm, gt_norm, joins, splits, early, wild_at):
+            if not outs or not gts:
+                continue
+            ks, js = [outs_at[i] for i in outs], [gts_at[j] for j in gts]
+            o = "".join(onorm[k][0] for k in ks)
+            marks = [tokens[k].marks[s] for k in ks for s in onorm[k][1]]
+            target = "".join(gnorm[j][0] for j in js)
+            far = Levenshtein.normalized_distance(o, target) > MAX_PAIR_DISTANCE
+            if far and not wild.issuperset(js):
+                continue
+            for k in ks:
+                used[k] = tuple(js)
+            owner = [(j, p) for j in js for p in gnorm[j][1]]
+            for a, b in align_chars(o, target):
+                j, p = owner[b]
+                got = hits.setdefault(j, {})
+                got[p] = got.get(p, False) or marks[a]
+
+    align(keep, [j for j in gkeep if j not in furniture])
+    if furniture:  # PREREG, Scoring: the furniture's own pass, on the tokens still unaligned
+        spare: set[str] = set()  # left over words' texts, for the leftover pass
+        if leftovers:
+            spare = {gnorm[j][0] for j in gkeep if j not in hits and j not in wild | furniture}
+            spare -= {gnorm[j][0] for j in furniture}
+        align([k for k in keep if not used[k] and onorm[k][0] not in spare],
+              [j for j in gkeep if j in furniture])  # fmt: skip
+    # PREREG, Scoring: a token left over that equals a word left over, both normalized, pairs with
+    # it whatever the order, each in page order (a table read row by row against a ground truth
+    # that lists a column first)
+    left: dict[str, list[int]] = {}
+    for j in sorted(gkeep, key=lambda j: j in unscored) if leftovers else ():  # stable
+        if j not in hits and j not in wild:
+            left.setdefault(gnorm[j][0], []).append(j)
+    for k in keep:
+        if not used[k] and (spare := left.get(onorm[k][0])):
+            j = spare.pop(0)
+            used[k] = (j,)
             got = hits.setdefault(j, {})
-            got[p] = got.get(p, False) or marks[a]
+            for p, s in zip(gnorm[j][1], onorm[k][1]):  # equal texts: characters pair in order
+                got[p] = got.get(p, False) or tokens[k].marks[s]
     return hits, used
 
 
@@ -474,10 +553,17 @@ def score_page(
     words = page["words"]
     if tokens is not None and not any(normalize(t.text)[0] for t in tokens):
         tokens = None  # no usable output
-    scored = [not (w["masked"] or w["furniture"]) for w in words]
+    unread = unreadable(words)
+    scored = [not (w["masked"] or w["furniture"] or j in unread) for j, w in enumerate(words)]
     wild = [j for j, w in enumerate(words) if w["masked"] and w["text"] == UNREAD]
     texts = [w["text"] for w in words]
-    hits, used = match(tokens, texts, wild=wild) if tokens is not None else ({}, {})
+    furniture = [j for j, w in enumerate(words) if w["furniture"]]
+    unscored = {j for j, s in enumerate(scored) if not s}
+    hits, used = (match(tokens, texts, wild=wild, leftovers=True, furniture=furniture,
+                        unscored=unscored) if tokens is not None else ({}, {}))  # fmt: skip
+    if tokens is not None:
+        _furniture_out_of_order(words, tokens, used)
+        _between_unreadable(used, unread, unscored, len(words))
     feeds: dict[int, list[int]] = {}  # per word, the output tokens aligned to it
     for k, js in used.items():
         for j in js:
@@ -539,6 +625,67 @@ def score_page(
         result["details"] = rows
         result["inserted_tokens"] = inserted
     return result
+
+
+GARBLED = ("ETHIOPIC", "ORIYA", "MALAYALAM", "TAMIL", "TELUGU", "KANNADA", "SINHALA", "BENGALI",
+           "GURMUKHI", "GUJARATI", "DEVANAGARI")  # fmt: skip
+
+
+def garbled(text: str) -> bool:
+    """A word a PDF's text layer garbles: an unassigned code point, or a character of the Ethiopic
+    or an Indic script, which is what a math font's glyphs mapped to the wrong Unicode give (G1's
+    equations: `⋅ሺ0.955ሻെ` for `·(0.955) −`). No document in the corpus is written in them."""
+    return any(unicodedata.category(c) == "Cn" or unicodedata.name(c, "").startswith(GARBLED)
+               for c in text)  # fmt: skip
+
+
+def unreadable(words: list[dict]) -> set[int]:
+    """PREREG, Scoring: the words on a printed line holding a garbled word (each word's own, when
+    it carries no line), unscored as masked words are: what the text layer says there is not what
+    the page shows."""
+    lines = {tuple(w["line"]) for w in words if "line" in w and garbled(w["text"])}
+    return {j for j, w in enumerate(words)
+            if (tuple(w["line"]) in lines if "line" in w else garbled(w["text"]))}  # fmt: skip
+
+
+def _between_unreadable(used: dict, unread: set[int], unscored: set[int], n: int) -> None:
+    """An unaligned output token is taken as the reading of unreadable words, not as inserted,
+    where no scored word lies between its nearest aligned tokens' words (the page's edge standing
+    in for a side without one), and either an unreadable word does or both neighbours' words are
+    unreadable: nothing on those lines can check it, while a readable word between stays a miss."""
+    if not unread:
+        return
+    order = sorted(used)
+    aligned = [k for k in order if used[k]]
+    for k in (k for k in order if not used[k]):
+        before = [used[i] for i in aligned if i < k][-1:]
+        after = [used[i] for i in aligned if i > k][:1]
+        if before and after and max(before[0]) >= min(after[0]):
+            continue  # neighbours aligned out of order: what lies between them is unknown
+        gap = range(max(before[0]) + 1 if before else 0, min(after[0]) if after else n)
+        if not unscored.issuperset(gap):
+            continue
+        if inside := [j for j in gap if j in unread]:
+            used[k] = (inside[0],)
+        elif before and after and set(before[0]) | set(after[0]) <= unread:
+            used[k] = before[0]
+
+
+def _furniture_out_of_order(words: list[dict], tokens: list[Token], used: dict) -> None:
+    """PREREG, Scoring: an inserted output token equal, once normalized, to a furniture word that
+    no equal token aligned to aligns to it, each such word taking one token, in page order. So
+    furniture typed outside the ground truth's reading order (margin line numbers beside their
+    lines, a running foot at the top) is ignored as furniture aligned in order is, even where the
+    alignment paired a furniture word with another number (`10` with `1`)."""
+    text = [normalize(w["text"])[0] for w in words]
+    taken = {j for k, js in used.items() for j in js if text[j] == normalize(tokens[k].text)[0]}
+    free: dict[str, list[int]] = {}
+    for j, w in enumerate(words):
+        if w["furniture"] and j not in taken and text[j]:
+            free.setdefault(text[j], []).append(j)
+    for k, js in used.items():
+        if not js and (spare := free.get(normalize(tokens[k].text)[0])):
+            used[k] = (spare.pop(0),)
 
 
 CASCADE_GRID = ((0.05, 0.95), (0.3, 0.7), (0.4, 0.6))  # the cascade's bands beside the shipped one
