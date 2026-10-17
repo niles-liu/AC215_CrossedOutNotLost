@@ -12,7 +12,9 @@
 # over the run (credits excluded, so about twice the net). prereg-2 lifts any below its provider's
 # lines in `harness dry-run b3`.
 cap_b2_usd = 250  # the smoke-priced dry run's $248.40, rounded up (10/16); about $40–70 expected
-cap_b3_usd = "TBD (B2)"
+# stage B3's dry run (10/17) $910.27, $669.82 never dropped, + $67.79 spent; the rest is room for
+# the canaries' R0 answers repricing R0 (about $50–120) and late GPT-6 at the standard tier
+cap_b3_usd = 1150
 reserve_usd = 150
 drop_order = [
     "test:C1 marks",  # the flagships' C1 at R1 and R-best

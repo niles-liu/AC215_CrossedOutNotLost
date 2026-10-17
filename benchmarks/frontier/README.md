@@ -45,10 +45,17 @@ Why (the numbers are in each stage's `runs/` folder):
   joined the scorer; `[DEL: …]` wraps 8 live words, so it stays out. One repeats answer changes.
 - **M+P on a page P-scan failed:** the same prompt and page, with the detector's block saying it
   produced no reading.
+- **G2 span check** (`runs/g2-audit/`): the author passed all 100 aligned spans of G2-test, so the
+  alignment rule stands and no G2 page is rebuilt.
+- **B3's cap, $1,150:** the dry run prices B3 at $910.27 ($669.82 never dropped), plus $67.79
+  spent and room for the canaries' R0 answers repricing R0. A rung no dev run answered now prices
+  from the model's R2, else R0 (a JSON rung from all of its rungs): Opus R1 at its R2, not R5.
+  Expected spend is about $520 (likely $450–650). Lines with spent: Anthropic $94, Google $282
+  (gross charges about twice, against the trial credit), Azure $338, xAI $264.
 
 | Material | Status |
 |---|---|
-| **Models** | Ten, pinned in `config/models.toml` (IDs confirmed by smoke answers, cutoffs, C1 routes); G2's cutoff is 2026-06-30. Vertex batches run in `us` (`global` is refused); Azure bills GPT-6's cache writes at 1.25 times input; xAI spends prepaid credit. |
+| **Models** | Ten, pinned in `config/models.toml` (IDs confirmed by smoke answers, cutoffs, C1 routes); G2's cutoff is 2026-06-30. Vertex batches run in `us` (`global` is refused); Azure bills GPT-6's cache writes at 1.25 times input, so B3 sends GPT-6 with the cache off (`prompt_cache`), pending the probe; xAI spends prepaid credit. |
 | **G0** synthetic redlines | 21 dev and 53 test pages, byte-identical on a rebuild. |
 | **G1** public redlines | 2 dev documents (477 pages), 7 test (73 pages); the error-rate sample is drawn. |
 | **G2** US Congress bills | 45 test bills (6 strict), 51 pages; dev: 3 bills, 6 pages. |
@@ -58,19 +65,21 @@ Why (the numbers are in each stage's `runs/` folder):
 | **Inputs** | C1, C1′, C2 and C2-tiled for G0–G2's 681 pages; C2 and C2-tiled for G5's 143. |
 | **Free arms** | Run on all 504 dev pages; P-scan failed G1-dev `p111` (deviation 2). On one thread a scan arm takes 7 to 11 CPU-seconds a page, the others a third of a second or less; runs on several workers are not priced. |
 | **Prompts** | R0–R6, three paraphrases each; R6's examples from `G0.dev-002.p0`; dev lists of 34, 24, 20 and 10 pages. |
-| **Code** | Every module in [Layout](#layout), 409 tests, lint- and format-clean. |
+| **Code** | Every module in [Layout](#layout), 412 tests, lint- and format-clean. |
 
 ## Next
 
 Open items only: delete each one when it is done. Commit before any paid step: every response
 records its commit, marked dirty when anything under this folder is uncommitted.
 
-The rest of stage B2 is free, as under [Commands](#commands):
-1. **G2 span check:** the author labels the 100 spans in `runs/g2-audit/A.html` (built 10/17) and
-   saves `A.csv` beside it; `audit ingest runs/g2-audit A.csv`, which fixes the G2 alignment rule.
-2. **Freeze:** `prompts hash`; `harness dry-run b3` sets `cap_b3_usd`; fill every `TBD (B2)` and
-   bring PREREG up to the code on the marker list (Scoring, Parsing an output) and on M+P's
-   no-reading line (Stage B4's prompt); `plans freeze --stage 2`, then tag `prereg-2` and publish.
+The rest of stage B2, as under [Commands](#commands):
+1. **Cache probe** ($0.08): `harness submit cache-probe` sends one dev page to each GPT-6 model
+   with Azure's prompt cache off. Pass: `ok`, and no cache writes in its usage; otherwise take
+   `prompt_cache` out of `config/models.toml`.
+2. **Freeze:** `prompts hash`; fill every `TBD (B2)` (the settings table with GPT-6's cache, the
+   G2 span check, the cap) and bring PREREG up to the code on the marker list (Scoring, Parsing an
+   output) and on M+P's no-reading line (Stage B4's prompt); `plans freeze --stage 2`, then tag
+   `prereg-2` and publish.
 
 For sizing stage B3: B2's actuals ran 48 to 83% of the dry runs; GPT-6 Sol's 140 to 216 requests
 took 28 to 60 min at 8 workers; batches took up to 56 min (Vertex `us`) and 80 (Opus 5.5).
@@ -78,7 +87,10 @@ took 28 to 60 min at 8 workers; batches took up to 56 min (Vertex `us`) and 80 (
 Needed later, with lead time:
 - **Before the test run:** read each GPT-6 deployment's tokens-per-minute limit in Azure (it
   counts every request's 64k output cap, so 8 workers want about 1M), and lift any account limit
-  below its models' lines in `harness dry-run b3`.
+  below its models' lines in `harness dry-run b3`. Check the GCP trial in the console (Billing:
+  Credits, and Reports with credits shown): whether its $300 is drawn at gross charges, which run
+  about twice the recorded cost, and whether another project bills to it; an empty trial would
+  stop Gemini 4 Argon mid-window.
 - **Labels:** the author labels the audits and G1's error-rate sample (PREREG, The audit), the
   sample once the test run's answers are in and before they are scored.
 - **G4:** the logbook pages, set aside before any of the project's training once the team picks
@@ -142,7 +154,7 @@ python -m bench harness submit smoke    # done 10/16; again after a re-pin
 python -m bench harness submit smoke-batch   # then `harness collect smoke-batch`
 python -m bench harness submit pilot    # batched where the model allows, GPT-6 at Flex
 python -m bench harness score pilot && python -m bench audit build pilot   # the author's page
-python -m bench audit ingest runs/pilot/audit A.csv   # the author's labels back
+python -m bench audit ingest runs/pilot/audit runs/pilot/audit/A.csv   # the author's labels back
 python -m bench harness submit ladder   # R0–R6 on C2; score it, then:
 python -m bench report rbest ladder     # R-best and the runner-up, for config/choices.toml
 python -m bench harness submit ladder-tiled   # R-best on C2-tiled; score it, and `report rbest`
@@ -153,6 +165,7 @@ python -m bench report flagship-check   # each flagship's rung: `flagship` in co
 python -m bench report ablation         # low effort against the repeats' runs at high
 python -m bench audit notations ladder paraphrases repeats   # struck words left live at R0, R1
 python -m bench audit g2                # the author's span check; `audit ingest` its labels
+python -m bench harness submit cache-probe   # GPT-6 with its prompt cache off: no cache writes?
 python -m bench prompts hash            # every assembled prompt's sha256
 python -m bench harness dry-run b3      # the test run, priced from local files: set cap_b3_usd,
                                         # no lower than the cells never dropped (run it again
@@ -174,7 +187,7 @@ python -m bench report routes test      # the app's routes per page kind, with e
 python -m bench report canary           # drift between each model's canary runs, and its window
 python -m bench audit build test        # the test audit; `audit ingest` its labels
 python -m bench audit relabel           # G1 words three flagships dispute
-python -m bench audit ingest runs/test/g1-relabel A.csv   # writes G1's corrections
+python -m bench audit ingest runs/test/g1-relabel runs/test/g1-relabel/A.csv   # G1's corrections
 python -m bench g1 build && python -m bench harness score test  # apply them, rescore every arm;
                                         # score fable and latency again, then the reports
 ```
