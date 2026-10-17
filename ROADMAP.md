@@ -51,8 +51,8 @@ MS2:
 - Add `pdf-strikethrough-detect` to `pyproject.toml`.
 - Zero-shot baseline Z0: the released package on logbook cells; the first experiment log.
 - Frontier benchmark: stage B1 is done (10/16: smoke tests about $7, the first pre-registration
-  published); the pilot ran and was audited 10/17, and next is the ladder
-  ([Next](benchmarks/frontier/README.md#next)). Already in hand for MS2, offline and free:
+  published); stage B2's dev runs are under way ($48 spent by 10/17; status and next step in
+  [its README](benchmarks/frontier/README.md#next)). Already in hand for MS2, offline and free:
   [the package zero-shot on 34 printed dev pages](benchmarks/frontier/results/dev-free-arms/),
   scored by the benchmark's harness. These are printed pages, not the SOW's logbook baselines.
 
