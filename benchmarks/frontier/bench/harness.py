@@ -1077,16 +1077,19 @@ def outputs(stage: str) -> list[dict]:
                     toks = tokens_from_words(rec["words"], rec.get("cnn_prob"))
                 else:  # B-naive outputs every word live (PREREG, Arms and inputs)
                     toks = parse(rec["text"], marks=arm != "B-naive")
-                # billed: CPU time from the pinned cost pass; latency: the default-thread pass
-                cpu = rec.get("cpu_s") if rec.get("pass") == "cost" else None
+                # billed: CPU time from the pinned cost pass, run in one process (a parallel
+                # run's shares the machine: unpriced); latency: the default-thread pass
+                one = rec.get("pass") == "cost" and rec.get("workers", 1) == 1
+                cpu = rec.get("cpu_s") if one else None
                 usd = None if cpu is None or rate is None else cpu * rate / 3600
                 meta_ = (rec.get("package") or {}).get("model_meta") or {}
                 band = {"band": [meta_["p_lo"], meta_["p_hi"]]} if "p_lo" in meta_ else {}
-                out.append({"arm": arm, "page_id": pid, "model": arm, "status": "ok",
+                out.append({"arm": arm, "page_id": pid, "model": arm,
+                            "status": rec.get("status", "ok"),  # `error`: the package refused it
                             "cpu_s": cpu, "cost_usd": usd, "cost_list_usd": usd,
                             "priced": usd is not None,
                             "latency_s": timed.get((arm, pid), {}).get("wall_s"),
-                            "tokens": toks, "probabilities": arm == "P-scan",
+                            "tokens": toks, "probabilities": arm in arms.SCAN,
                             **(band if arm == "P-scan" else {})})  # fmt: skip
     return out
 

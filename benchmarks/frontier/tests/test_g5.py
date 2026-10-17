@@ -80,6 +80,6 @@ def test_c2_widens_a_narrow_scan_and_leaves_a_wide_one(tmp_path):
             assert (c2.size, c2.mode) == (want, "RGB")
 
 
-def test_only_p_scan_runs_on_a_g5_page():
-    assert [a for a in arms.ARMS if arms.applies(a, "G5.0001-001.p0")] == ["P-scan"]
+def test_only_the_scan_arms_run_on_a_g5_page():
+    assert [a for a in arms.ARMS if arms.applies(a, "G5.0001-001.p0")] == list(arms.SCAN)
     assert [a for a in arms.ARMS if arms.applies(a, "G0.dev-000.p0")] == list(arms.ARMS)

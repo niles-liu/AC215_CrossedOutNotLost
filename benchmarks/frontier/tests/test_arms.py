@@ -157,11 +157,72 @@ def test_the_arms_run_one_at_a_time_package_first_each_after_a_warm_up(manifest,
     pages = [PAGE, {**PAGE, "page_id": "G1.doc.p4", "page": 4}]
     rows, sources = manifest
     rows["G1.doc.p4"] = {**ROW, "page": 4}
-    assert arms.run(pages) == 8
+    n = len(arms.ORDER)
+    assert arms.run(pages) == 2 * n
     order = [a for a, _ in calls]
     assert order == [a for a in arms.ORDER for _ in range(3)]  # warm-up, then both pages
-    assert [p for _, p in calls] == [3, 3, 4] * 4
-    assert arms.run(pages) == 0 and len(calls) == 12  # cached: nothing runs, not even a warm-up
+    assert [p for _, p in calls] == [3, 3, 4] * n
+    assert arms.run(pages) == 0 and len(calls) == 3 * n  # cached: nothing runs, not a warm-up
+
+
+def test_a_scan_arms_output_stands_only_under_its_own_ocr_settings(manifest, tmp_path,
+                                                                   monkeypatch):  # fmt: skip
+    cache = tmp_path / "responses.jsonl"
+    monkeypatch.setattr(arms, "CACHE", cache)
+    env = {"requirements_sha256": arms.requirements_sha256(), "input_sha256": "scan-1"}
+    lines = [
+        {"arm": "P-scan", "page_id": PAGE["page_id"], "n": 1, **env},  # before deviation 2
+        {"arm": "P-scan", "page_id": PAGE["page_id"], "n": 2, "ocr_params": {}, **env},
+        {"arm": "P-scan", "page_id": PAGE["page_id"], "n": 3,
+         "ocr_params": {"Global.use_cls": False}, **env},
+    ]  # fmt: skip
+    cache.write_text("".join(json.dumps(r) + "\n" for r in lines), encoding="utf-8")
+    got = {k: r["n"] for k, r in arms.cached().items()}
+    assert got == {("P-scan-shipped", PAGE["page_id"]): 1, ("P-scan", PAGE["page_id"]): 3}
+    assert arms.OCR_PARAMS["P-scan"] == {"Global.use_cls": False}
+    assert arms.OCR_PARAMS["P-scan-shipped"] == {} and arms.applies("P-scan-shipped", "G5.x.p0")
+
+
+def test_workers_spread_the_cost_pass_and_say_so(manifest, tmp_path, monkeypatch):
+    cache = tmp_path / "responses.jsonl"
+    monkeypatch.setattr(arms, "CACHE", cache)
+    monkeypatch.setattr(arms, "fingerprint", lambda: {})
+    monkeypatch.setattr(arms, "harness_commit", lambda: "test")
+
+    class Pool:  # in-process stand-in for the process pool
+        def __init__(self, n, mp_context=None):
+            self.n = n
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def submit(self, fn, *args):
+            from concurrent.futures import Future
+
+            f = Future()
+            f.set_result((args[1]["page_id"], {"words": [], "cpu_s": 1.0, "wall_s": 1.0}))
+            return f
+
+    monkeypatch.setattr(arms, "ProcessPoolExecutor", Pool)
+    rows, _ = manifest
+    rows["G1.doc.p4"] = {**ROW, "page": 4}
+    pages = [PAGE, {**PAGE, "page_id": "G1.doc.p4", "page": 4}]
+    assert arms.run(pages, ["P-scan"], workers=4) == 2
+    recs = [json.loads(x) for x in cache.read_text(encoding="utf-8").splitlines()]
+    assert {r["workers"] for r in recs} == {2}  # the pool that ran: two pages, two workers
+    assert {json.dumps(r["ocr_params"]) for r in recs} == {'{"Global.use_cls": false}'}
+    with pytest.raises(ValueError, match="one process"):
+        arms.run(pages, ["P-scan"], latency=True, workers=4)
+    with pytest.raises(ValueError, match="test pages' cost pass"):
+        arms.run([{**PAGE, "split": "test"}], ["P-scan"], workers=4)
+    monkeypatch.setitem(arms.RUN, "P-scan", lambda page: {"words": [], "cpu_s": 1.0, "wall_s": 1.0})
+    rows["G1.doc.p5"] = {**ROW, "page": 5}
+    assert arms.run([{**PAGE, "page_id": "G1.doc.p5", "page": 5}], ["P-scan"], workers=4) == 1
+    last = json.loads(cache.read_text(encoding="utf-8").splitlines()[-1])
+    assert last["workers"] == 1  # one page left: run in this process, and stamped so
 
 
 def test_two_runs_never_overlap(tmp_path, monkeypatch):
@@ -232,3 +293,35 @@ def test_the_latency_pass_needs_the_cost_pass_and_its_output(manifest, tmp_path,
     out["text"] = "changed"
     with pytest.raises(RuntimeError, match="differs from the cost pass's"):
         arms.run([PAGE], ["B-naive"], force=True, latency=True)
+
+
+def test_a_scan_call_the_package_refuses_is_a_failed_page_not_a_stop(manifest, monkeypatch):
+    def refuse(*a, **k):
+        raise ValueError("Word.bbox must be normalized page fractions in [0,1]")
+
+    monkeypatch.setattr(arms.st, "detect_pdf", refuse)
+    monkeypatch.setattr(arms, "_ocr", lambda arm: lambda image: [])
+    monkeypatch.setattr(arms, "_quiet", lambda: None)
+    monkeypatch.setattr(arms.render, "path", lambda pid, name: Path(name))
+    out = arms.p_scan(PAGE)
+    assert out["words"] == [] and out["error"].startswith("ValueError") and "cpu_s" in out
+
+    def broken(*a, **k):  # any other ValueError is a setting or a bug: it stops the run
+        raise ValueError("Global.use_clss is not a valid key.")
+
+    monkeypatch.setattr(arms.st, "detect_pdf", broken)
+    with pytest.raises(ValueError, match="not a valid key"):
+        arms.p_scan(PAGE)
+
+
+def test_a_run_the_package_refuses_page_after_page_stops(manifest, tmp_path, monkeypatch):
+    monkeypatch.setattr(arms, "CACHE", tmp_path / "responses.jsonl")
+    monkeypatch.setattr(arms, "fingerprint", lambda: {})
+    monkeypatch.setattr(arms, "harness_commit", lambda: "test")
+    monkeypatch.setattr(arms, "MAX_REFUSED", 1)
+    monkeypatch.setitem(arms.RUN, "P-scan", lambda page: {"words": [], "error": "ValueError: x",
+                                                          "cpu_s": 1.0, "wall_s": 1.0})  # fmt: skip
+    rows, _ = manifest
+    rows["G1.doc.p4"] = {**ROW, "page": 4}
+    with pytest.raises(RuntimeError, match="refused 2 pages"):
+        arms.run([PAGE, {**PAGE, "page_id": "G1.doc.p4", "page": 4}], ["P-scan"])

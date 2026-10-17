@@ -437,9 +437,22 @@ def test_a_free_arm_bills_the_cost_pass_and_reports_the_latency_pass(run, monkey
     (row,) = harness.score("pilot", partial=True)
     m = report.metrics([row])
     assert m["usd_per_1000"] == pytest.approx(1000 * 1.8 * 0.04 / 3600) and m["s_per_page"] == 0.5
-    del cost["pass"]  # timed before the cost pass pinned onnxruntime: never billed
+    cost["workers"] = 6  # timed in a parallel run, sharing the machine: never billed
     (row,) = harness.score("pilot", partial=True)
     assert not row["priced"]
+    del cost["workers"], cost["pass"]  # timed before the cost pass pinned onnxruntime: never billed
+    (row,) = harness.score("pilot", partial=True)
+    assert not row["priced"]
+
+
+def test_a_page_the_package_refused_is_a_failed_page_of_its_own_kind(run, monkeypatch):
+    run()
+    refused = {"words": [], "cnn_prob": [], "status": "error", "pass": "cost",
+               "error": "ValueError: Word.bbox must be normalized page fractions"}  # fmt: skip
+    monkeypatch.setattr(harness.arms, "cached", lambda path=None: {
+        ("P-scan", PAGE): refused} if path is None else {})  # fmt: skip
+    (row,) = harness.score("pilot", partial=True)
+    assert row["status"] == "error" and row["failed"]
 
 
 def test_tokens_from_every_provider_shape():

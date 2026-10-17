@@ -4,8 +4,12 @@
 - B-naive: PyMuPDF `page.get_text()` on the born-digital page.
 - B-pm4llm: `pymupdf4llm.to_markdown(doc, pages=[p], use_ocr=False)`.
 - P-native: `detect_pdf(path, method="vector")` on the single-page born-digital PDF (C1).
-- P-scan: `detect_pdf(scan, ocr=rapidocr_backend(), scan_config=ScanConfig.confidence_free(),
-  dpi=200)` on the page rasterized at 200 dpi. G5's pages are scans, so P-scan alone runs there.
+- P-scan: `detect_pdf(scan, ocr=rapidocr_backend(params={"Global.use_cls": False}),
+  scan_config=ScanConfig.confidence_free(), dpi=200)` on the page rasterized at 200 dpi: RapidOCR's
+  text-line orientation classifier is off, since it turned struck and underlined lines upside down
+  (deviation 2). P-scan-shipped is the same call with `rapidocr_backend()` as released, reported
+  beside it; a record from before deviation 2 carries no `ocr_params` and is P-scan-shipped's. G5's
+  pages are scans, so the two scan arms alone run there.
 
 The package is scored from its word records, never its `~~` markdown: P-native's output is the
 page's PyMuPDF words in extraction order, P-scan's the OCR backend's words (captured by a
@@ -32,16 +36,22 @@ sha256 is the one in `data/inputs/manifest.jsonl` and `requirements.txt` is the 
     python -m bench arms run --stage pilot           # the pages a stage sends
     python -m bench arms run --set G0 G1 --split dev # every dev page
     python -m bench arms run --stage latency --latency   # after the test stage's cost pass
+
+`--workers N` spreads the cost pass over N processes, each pinned and warmed up as above, for a
+dev run that must finish soon; their CPU-seconds share the machine, so the record says how many
+ran (`workers`), and the costs that count come from a pass with one.
 """
 
 import contextlib
 import functools
 import importlib
 import json
+import multiprocessing
 import os
 import sys
 import time
 from collections import Counter
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -59,9 +69,13 @@ from bench.common import (
     read_jsonl, sha256_file, tags_in_force,
 )  # fmt: skip
 
-ARMS = ("B-naive", "B-pm4llm", "P-native", "P-scan")
-ORDER = ("P-native", "P-scan", "B-naive", "B-pm4llm")  # the package's first
-INPUT = {"P-native": "c1.pdf", "P-scan": "scan.pdf"}  # the B arms read the source PDF
+ARMS = ("B-naive", "B-pm4llm", "P-native", "P-scan", "P-scan-shipped")
+ORDER = ("P-native", "P-scan", "P-scan-shipped", "B-naive", "B-pm4llm")  # the package's first
+SCAN = ("P-scan", "P-scan-shipped")
+INPUT = {"P-native": "c1.pdf", **dict.fromkeys(SCAN, "scan.pdf")}  # the B arms read the source PDF
+OCR_PARAMS = {"P-scan": {"Global.use_cls": False}, "P-scan-shipped": {}}  # RapidOCR's, per scan arm
+REFUSED = "must be normalized page fractions"  # the package's word check: an OCR box off the page
+MAX_REFUSED = 10  # refusals in one run past which it is the backend, not the pages: stop
 CACHE = RUNS / "free" / "responses.jsonl"
 LATENCY = RUNS / "free" / "latency.jsonl"  # the latency pass's timings
 ONNX_SHA256_PREFIX = "fac2c51b"
@@ -183,23 +197,30 @@ def p_native(page: dict) -> dict:
 
 
 @functools.cache
-def _ocr():
-    """The one RapidOCR engine of a run (built lazily on its first call)."""
-    return rapidocr_backend()
+def _ocr(arm: str):
+    """A scan arm's one RapidOCR engine in a run (built lazily on its first call)."""
+    return rapidocr_backend(params=OCR_PARAMS[arm]) if OCR_PARAMS[arm] else rapidocr_backend()
 
 
-def p_scan(page: dict) -> dict:
-    ocr, captured = _ocr(), []
+def p_scan(page: dict, arm: str = "P-scan") -> dict:
+    ocr, captured = _ocr(arm), []
 
     def capture(image):
         words = ocr(image)
         captured.append(words)
         return words
 
-    path, timing = render.path(page["page_id"], "scan.pdf"), {}
+    path, timing, error = render.path(page["page_id"], "scan.pdf"), {}, None
     with _timed(timing):
-        res = st.detect_pdf(str(path), ocr=capture, scan_config=ScanConfig.confidence_free(),
-                            dpi=200)  # fmt: skip
+        try:
+            res = st.detect_pdf(str(path), ocr=capture, scan_config=ScanConfig.confidence_free(),
+                                dpi=200)  # fmt: skip
+        except ValueError as e:  # the package's own call refusing the page (deviation 2)
+            if REFUSED not in str(e):
+                raise  # a setting or a bug, not the page
+            error = f"{type(e).__name__}: {e}"
+    if error:  # no output: a failed page, scored worst case
+        return {"words": [], "cnn_prob": [], "error": error, **timing}
     by_key = {(r["bbox_frac"], r["text"]): r for r in res["words"]}
     items = [(w.text, w.bbox, by_key.get((w.bbox, w.text))) for ws in captured for w in ws]
     rows = markdown.ordered_rows([it for it in items if (it[0] or "").strip()])
@@ -227,12 +248,13 @@ def b_pm4llm(page: dict) -> dict:
     return out
 
 
-RUN = {"B-naive": b_naive, "B-pm4llm": b_pm4llm, "P-native": p_native, "P-scan": p_scan}
+RUN = {"B-naive": b_naive, "B-pm4llm": b_pm4llm, "P-native": p_native, "P-scan": p_scan,
+       "P-scan-shipped": functools.partial(p_scan, arm="P-scan-shipped")}  # fmt: skip
 
 
 def applies(arm: str, page_id: str) -> bool:
     """Whether the arm runs on the page: G5's pages have no born-digital page, only a scan."""
-    return arm == "P-scan" or not page_id.startswith("G5.")
+    return arm in SCAN or not page_id.startswith("G5.")
 
 
 def input_sha256(arm: str, page_id: str) -> str | None:
@@ -241,13 +263,25 @@ def input_sha256(arm: str, page_id: str) -> str | None:
     return row and (row["files"][INPUT[arm]] if arm in INPUT else row["pdf_sha256"])
 
 
+def _arm(rec: dict) -> str:
+    """A record's arm: a P-scan record from before deviation 2 carries no `ocr_params` and ran the
+    package's call as released, so it is P-scan-shipped's."""
+    return "P-scan-shipped" if rec["arm"] == "P-scan" and "ocr_params" not in rec else rec["arm"]
+
+
 def cached(path: Path | None = None) -> dict[tuple[str, str], dict]:
     """The latest record per arm and page in `path` (the cost pass's outputs by default, or
-    LATENCY's timings), if it was made from the page's current input in the current environment."""
+    LATENCY's timings), if it was made from the page's current input in the current environment,
+    with the arm's OCR settings."""
     env = requirements_sha256()
-    return {(r["arm"], r["page_id"]): r for r in read_jsonl(path or CACHE)
-            if r.get("input_sha256") == input_sha256(r["arm"], r["page_id"])
-            and r.get("requirements_sha256") == env}  # fmt: skip
+    out = {}
+    for r in read_jsonl(path or CACHE):
+        arm = _arm(r)
+        if (r.get("input_sha256") == input_sha256(arm, r["page_id"])
+                and r.get("requirements_sha256") == env
+                and r.get("ocr_params", {}) == OCR_PARAMS.get(arm, {})):  # fmt: skip
+            out[arm, r["page_id"]] = r
+    return out
 
 
 def _output(rec: dict | None):
@@ -255,13 +289,30 @@ def _output(rec: dict | None):
     return rec and json.loads(json.dumps(rec.get("words", rec.get("text"))))
 
 
-def run(pages: list[dict], arms=ARMS, force: bool = False, latency: bool = False) -> int:
+def run(pages: list[dict], arms=ARMS, force: bool = False, latency: bool = False,
+        workers: int = 1) -> int:  # fmt: skip
     """The cost pass, or with `latency` the latency pass (see the module's docstring)."""
+    if latency and workers > 1:
+        raise ValueError("the latency pass runs in one process: it times calls at default threads")
+    if workers > 1 and any(p.get("split") == "test" for p in pages):
+        raise ValueError("the test pages' cost pass runs in one process (PREREG, Timing)")
     with lock(CACHE.parent / ".lock"):
-        return _run_pass(pages, arms, force, latency)
+        return _run_pass(pages, arms, force, latency, workers)
 
 
-def _run_pass(pages: list[dict], arms, force: bool, latency: bool) -> int:
+_warm: set[str] = set()  # the arms this process has warmed up
+
+
+def _work(arm: str, page: dict) -> tuple[str, dict]:
+    """One timed call in a worker process of the cost pass, after its own warm-up."""
+    _start("cost")
+    if arm not in _warm:
+        RUN[arm](page)  # untimed warm-up
+        _warm.add(arm)
+    return page["page_id"], RUN[arm](page)
+
+
+def _run_pass(pages: list[dict], arms, force: bool, latency: bool, workers: int = 1) -> int:
     _start("latency" if latency else "cost")
     guard_test_pages(pages)
     render.require_current(pages)
@@ -270,25 +321,46 @@ def _run_pass(pages: list[dict], arms, force: bool, latency: bool) -> int:
     meta = {"package": fingerprint(), "requirements_sha256": requirements_sha256(),
             "commit": harness_commit(), "tags": tags_in_force(),
             "run_started": datetime.now(UTC).isoformat(timespec="seconds")}  # fmt: skip
-    done = 0
+    done, refused = 0, Counter()
+
+    def record(arm: str, page_id: str, out: dict, ran: int = 1) -> None:
+        nonlocal done
+        key, error = (arm, page_id), out.get("error")
+        status, refused[arm] = "error" if error else "ok", refused[arm] + bool(error)
+        if latency:
+            if key not in outputs:
+                raise RuntimeError(f"{arm} {page_id}: run the cost pass first")
+            if _output(out) != _output(outputs[key]):
+                raise RuntimeError(f"{arm} {page_id}: the output at default threads differs "
+                                   "from the cost pass's; stopping")  # fmt: skip
+            out = {"cpu_s": out["cpu_s"], "wall_s": out["wall_s"]}
+        ocr = {"ocr_params": OCR_PARAMS[arm]} if arm in SCAN else {}
+        append_jsonl(path, {"arm": arm, "page_id": page_id, "status": status, "pass": _pass,
+                            "input_sha256": input_sha256(*key), **ocr, **out, **meta,
+                            "workers": ran})  # fmt: skip
+        done += 1
+        if refused[arm] > MAX_REFUSED:
+            raise RuntimeError(f"{arm}: the package refused {refused[arm]} pages in this run, "
+                               f"last {page_id} ({error}); stopping")  # fmt: skip
+
     for arm in (a for a in ORDER if a in arms):
         todo = [p for p in pages if (force or (arm, p["page_id"]) not in have)
                 and applies(arm, p["page_id"])]  # fmt: skip
+        if workers > 1 and len(todo) > 1:
+            spawn, ran = multiprocessing.get_context("spawn"), min(workers, len(todo))
+            with ProcessPoolExecutor(ran, mp_context=spawn) as pool:
+                jobs = [pool.submit(_work, arm, p) for p in todo]
+                try:
+                    for job in as_completed(jobs):
+                        record(arm, *job.result(), ran)  # each as it lands: a stop keeps the rest
+                except BaseException:  # stop the queue too, or the pool works on, unrecorded
+                    pool.shutdown(cancel_futures=True)
+                    raise
+            continue
         if todo:
             RUN[arm](todo[0])  # untimed warm-up
         for page in todo:
-            key, out = (arm, page["page_id"]), RUN[arm](page)
-            if latency:
-                if key not in outputs:
-                    raise RuntimeError(f"{arm} {page['page_id']}: run the cost pass first")
-                if _output(out) != _output(outputs[key]):
-                    raise RuntimeError(f"{arm} {page['page_id']}: the output at default threads "
-                                       "differs from the cost pass's; stopping")  # fmt: skip
-                out = {"cpu_s": out["cpu_s"], "wall_s": out["wall_s"]}
-            append_jsonl(path, {"arm": arm, "page_id": page["page_id"], "status": "ok",
-                                "pass": _pass, "input_sha256": input_sha256(*key), **out,
-                                **meta})  # fmt: skip
-            done += 1
+            record(arm, page["page_id"], RUN[arm](page))
     return done
 
 
@@ -299,12 +371,12 @@ def _run(args) -> None:
 
         wanted = {i.page_id for i in items(args.stage)}
         pages = [p for p in load_pages(*SETS) if p["page_id"] in wanted]
-    n = run(pages, args.arm, args.force, args.latency)
+    n = run(pages, args.arm, args.force, args.latency, args.workers)
     print(f"{n} free-arm records for {len(pages)} pages -> {LATENCY if args.latency else CACHE}")
 
 
 def register(sub) -> None:
-    p = sub.add_parser("arms", help="the free arms: B-naive, B-pm4llm, P-native, P-scan")
+    p = sub.add_parser("arms", help="the free arms: B-naive, B-pm4llm, P-native and the scan arms")
     cmd = p.add_subparsers(required=True, metavar="action")
     r = cmd.add_parser("run")
     r.add_argument("--set", nargs="+", default=["G0", "G1"])
@@ -314,4 +386,10 @@ def register(sub) -> None:
     r.add_argument("--force", action="store_true", help="rerun pages already cached")
     r.add_argument("--latency", action="store_true",
                    help="the latency pass, at default threads (after the cost pass)")  # fmt: skip
+    r.add_argument(
+        "--workers",
+        type=int,
+        default=1,
+        help="cost-pass processes (dev runs; the costs that count come from one)",
+    )
     r.set_defaults(func=_run)

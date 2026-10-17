@@ -103,6 +103,8 @@ def m_plus_p(model: dict, page_id: str):
     rec = _p_scan().get(("P-scan", page_id))
     if rec is None:
         raise FileNotFoundError(f"no P-scan output for {page_id}; run `python -m bench arms run`")
+    if rec.get("error"):  # stage B4's prompt has no rule yet for a page P-scan failed
+        raise ValueError(f"P-scan failed on {page_id} ({rec['error']}): no reading to give")
     struck, live = [], []
     for word, spans in rec["words"]:
         mask = [any(s <= i < e for s, e in spans) for i in range(len(word))]
