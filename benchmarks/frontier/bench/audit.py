@@ -157,7 +157,9 @@ def sample(stage: str) -> list[dict]:
     short of its share passes the rest to the arm's other kinds, then to the other arms, in a
     seeded order (seed 20261014)."""
     if stage != "test":
-        pool = disagreements(stage)
+        # P-scan-shipped is P-scan with the OCR setting deviation 2 changed: its disagreements are
+        # P-scan's, its garbled lines apart, which this audit has already triaged
+        pool = {c: v for c, v in disagreements(stage).items() if c[0] != "P-scan-shipped"}
         rng = random.Random(seed("pilot_audit"))
         cells = [(a, k) for a in sorted({a for a, _ in pool}) for k in KINDS]
         cells = [pool.get(c, []) for c in cells]
@@ -220,49 +222,88 @@ def _label(word: dict) -> str:
     return "struck" if struck == word["text"] else f"struck: “{struck}” only"
 
 
-def _choices(name: str, options: tuple[str, ...]) -> str:
+EXTRA = (  # an extra word's two answers: the scorer right, or not
+    "yes: the output added it, or garbled or misread a word",
+    "no: it is on the page, or it is formatting (LaTeX, markdown), not a word",
+)
+OUTCOME = {  # the scorer's verdict on a word, in plain words
+    "live": "kept as ordinary text, not marked deleted",
+    "marked": "marked as deleted",
+    "absent": "left out",
+}
+
+
+def _choices(name: str, options: tuple[str, ...], shown: tuple[str, ...] | None = None) -> str:
+    """Radio buttons whose values are `options`, labelled `shown` where given."""
     return " ".join(
-        f'<label><input type="radio" name="{name}" value="{o}"> {o}</label>' for o in options
+        f'<label><input type="radio" name="{name}" value="{o}"> {s}</label>'
+        for o, s in zip(options, shown or options)
     )
 
 
-def _item_html(item: dict, pages: dict, q1_only: bool = False) -> str:
+def _item_html(item: dict, pages: dict, q1_only: bool = False, n: str = "") -> str:
     iid, page = item["item_id"], pages[item["page_id"]]
     words = [page["words"][i] for i in item["words"]] or page["words"][:1]
     around = [page["words"][i] for i in item.get("neighbours", ())]
     colors = [BLUE] * len(words) + [ORANGE] * len(around)
     img = f'<img src="{_crop(item["page_id"], [w["bbox"] for w in words + around], colors)}">'
     part = words[0]["text"][slice(*item["span"])] if "span" in item else ""
-    what = f"“{html.escape(part)}”" if part and part != words[0]["text"] else "this"
-    q3 = (f'<p class="out">{item.get("output", "")}</p><p>The scorer read {what} as '
-          f'<b>{html.escape(item.get("outcome", ""))}</b>. Did it read the output correctly? '
-          f'{_choices(f"{iid}-q3", ("yes", "no"))}</p>')  # fmt: skip
+    what = (f"“{html.escape(part)}” (part of the boxed word)" if part and part != words[0]["text"]
+            else "the boxed word")  # fmt: skip
+    head = f'<section data-id="{iid}"><h3>{iid}' + (f" <small>{n}</small>" if n else "")
+    out = f'<p class="out">{item.get("output", "")}</p>'
     if item.get("kind") == "hallucination":
-        return (f"<section><h3>{iid}</h3>{img}<p>The boxed words are where this output word sits "
-                f"(in bold below).</p><details open><summary>3. The output</summary>{q3}</details></section>")  # fmt: skip
-    question = item.get("question", "On the image alone: is the boxed word struck through?")
+        return (f"{head} · extra word</h3>{img}<p>The output has a word the scorer could not match "
+                "to anything on the page (highlighted below). The blue boxes are the page words "
+                f"the output has just before and after it.</p>{out}<p>The scorer counts the "
+                "highlighted word as one the output <b>added or misread</b>. Is that right?</p><p>"
+                f"{_choices(f'{iid}-q3', ('yes', 'no'), EXTRA)}</p></section>")  # fmt: skip
+    verdict = OUTCOME.get(item.get("outcome", ""), item.get("outcome", ""))
+    q3 = (f"{out}<p>The scorer says the output has {what} <b>{html.escape(verdict)}</b>. Is that "
+          f"what the output shows? {_choices(f'{iid}-q3', ('yes', 'no'))}</p>")  # fmt: skip
+    question = item.get("question", "Is the word in the blue box struck through?")
     options = item.get("options", ("struck", "not struck", "cannot tell"))
-    body = (f"<section><h3>{iid}</h3>{img}<p>1. {question}</p><p>{_choices(f'{iid}-q1', options)} "
-            f'<input name="{iid}-chars" placeholder="which characters, if only some"></p>')  # fmt: skip
+    shown = tuple("can't tell" if o == "cannot tell" else o for o in options)
+    body = (f"{head}</h3>{img}<p><b>1.</b> {question}</p><p>{_choices(f'{iid}-q1', options, shown)} "
+            f'<input name="{iid}-chars" placeholder="only part struck? which letters"></p>')  # fmt: skip
     if "answer" in item:
         body += f"<details><summary>Answer</summary><p><b>{html.escape(item['answer'])}</b></p></details>"
     elif not q1_only:
-        body += (f"<details><summary>2. Show the label</summary><p>Ground truth: "
-                 f"<b>{html.escape(_label(words[0]))}</b></p><p>Is it right? "
+        body += (f"<details><summary><b>2.</b> Answer key</summary><p>The key says: "
+                 f"<b>{html.escape(_label(words[0]))}</b>. Is the key right? "
                  f"{_choices(f'{iid}-q2', ('yes', 'no'))}</p></details>"
-                 f"<details><summary>3. Show the output</summary>{q3}</details>")  # fmt: skip
+                 f"<details><summary><b>3.</b> Output</summary>{q3}</details>")  # fmt: skip
     return body + "</section>"
 
 
+STRIKE = ("A strike is a line through the middle of the letters; underlines, table lines, borders "
+          "and black bars are not.")  # fmt: skip
+INTRO_AUDIT = f"""<p>Each item is a place where an output (a model's answer, or the package's)
+disagrees with the answer key. You are checking whether the disagreement is real, or a mistake in
+the key or in the scorer. The page never says which system wrote the output.</p><ol>
+<li><b>Look at the blue box first.</b> Is that word struck through? {STRIKE} If only part of the
+word is struck, type those letters. Answer this before opening 2 and 3.</li>
+<li><b>Answer key:</b> is the key's label for the boxed word right?</li>
+<li><b>Output:</b> the output's text around the word, the word highlighted, ⟦text⟧ where the output
+marked text as deleted and {GAP} where it has nothing. Did the scorer read it right?</li></ol>
+<p><b>Extra word</b> items ask only the last question: the output has a word the scorer could not
+find on the page. Garbled output (stray letters where words should be) is the output's fault, so
+the scorer is right to count it.</p>"""
+INTRO_Q1 = f"""<p>Answer the question under each image from the image alone. {STRIKE} If only
+part of a word is struck, type those letters.</p>"""
+
+
 PAGE = """<!doctype html><meta charset="utf-8"><title>{title}</title>
-<style>body{{font:15px system-ui;max-width:900px;margin:2em auto;padding:0 16px}}section{{border-top:1px solid #ccc;padding:1em 0}}
-img{{max-width:100%;border:1px solid #ddd}}.out{{font-family:ui-monospace,monospace;background:#f5f5f5;padding:.5em}}</style>
-<h1>{title}</h1><p>Annotator {who}. Struck through means a line drawn through the middle of the characters. Underlines,
-table rules, borders and redaction bars are not strikes. Answer question 1 before opening the others. In the output,
-⟦ ⟧ wraps characters the output marked as deleted, and {gap} stands where it holds nothing.
-When done, press the button and send the CSV.</p><button onclick="save()">Download my labels (CSV)</button>
+<style>body{{font:15px/1.45 system-ui;max-width:900px;margin:2em auto;padding:0 16px;background:#fff;color:#111}}
+section{{border-top:1px solid #ccc;padding:1em 0}}h3 small{{color:#666;font-weight:normal}}summary{{cursor:pointer;margin:.4em 0}}
+img{{max-width:100%;border:1px solid #ddd}}.out{{font-family:ui-monospace,monospace;background:#f5f5f5;padding:.5em}}
+.out b{{background:#ffd84d;padding:0 .15em;border-radius:2px}}input[name$="-chars"]{{width:17em}}label{{margin-right:.6em}}</style>
+<h1>{title}</h1><p>Annotator {who}, {count} items.</p>{intro}
+<p>Your answers stay in this tab only: <b>download the CSV before you close it.</b></p>
+<button onclick="save()">Download my labels (CSV)</button>
 {items}
-<script>function save(){{const ids=[...document.querySelectorAll('section h3')].map(h=>h.textContent);
+<p><button onclick="save()">Download my labels (CSV)</button></p>
+<script>function save(){{const ids=[...document.querySelectorAll('section[data-id]')].map(s=>s.dataset.id);
 const v=n=>{{const e=document.querySelector(`[name="${{n}}"]:checked`)||document.querySelector(`input[name="${{n}}"]:not([type=radio])`);return e?e.value:''}};
 const rows=[['annotator','item_id','q1','chars','q2','q3'],...ids.map(i=>['{who}',i,v(i+'-q1'),v(i+'-chars'),v(i+'-q2'),v(i+'-q3')])];
 const csv=rows.map(r=>r.map(x=>'"'+String(x).replaceAll('"','""')+'"').join(',')).join('\\n');
@@ -302,10 +343,17 @@ def write_pages(out: Path, title: str, items: list[dict], q1_only: bool = False,
     practice = _practice() if len(who) == 2 else []
     render.require_current([pages[i["page_id"]] for i in practice + order])
     out.mkdir(parents=True, exist_ok=True)
+    intro = INTRO_Q1 if q1_only else INTRO_AUDIT
+    if practice:
+        intro += (
+            f"<p>The first {len(practice)} items are practice: answer, then open the answer.</p>"
+        )
     for annotator in who:
         mine = practice + [i for i in order if annotator in i["annotators"]]
-        body = "".join(_item_html(i, pages, q1_only=q1_only) for i in mine)
-        page = PAGE.format(title=html.escape(title), who=annotator, gap=GAP, items=body)
+        body = "".join(_item_html(i, pages, q1_only=q1_only, n=f"{k + 1} of {len(mine)}")
+                       for k, i in enumerate(mine))  # fmt: skip
+        page = PAGE.format(title=html.escape(title), who=annotator, count=len(mine), intro=intro,
+                           items=body)  # fmt: skip
         (out / f"{annotator}.html").write_text(page, encoding="utf-8")
     write_jsonl(out / "key.jsonl", practice + order)
     print(f"{len(items)} items ({n_shared} shared) and {len(practice)} practice items -> {out}")

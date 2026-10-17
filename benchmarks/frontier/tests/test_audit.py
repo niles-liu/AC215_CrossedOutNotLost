@@ -96,9 +96,11 @@ def test_question_three_names_the_part_of_the_word_it_is_about(monkeypatch):
     page = {"words": [w("semi-monthly", 0.1)]}
     item = {"item_id": "i001", "page_id": "P", "words": [0], "span": [0, 5], "kind": "leak",
             "outcome": "live", "output": "semi-monthly"}  # fmt: skip
-    assert "The scorer read “semi-” as <b>live</b>" in audit._item_html(item, {"P": page})
+    live = f"<b>{audit.OUTCOME['live']}</b>"
+    part = f"the output has “semi-” (part of the boxed word) {live}"
+    assert part in audit._item_html(item, {"P": page})
     item["span"] = [0, 12]  # the whole word
-    assert "The scorer read this as <b>live</b>" in audit._item_html(item, {"P": page})
+    assert f"the output has the boxed word {live}" in audit._item_html(item, {"P": page})
 
 
 def test_a_span_is_boxed_blue_and_its_neighbours_orange(monkeypatch):
