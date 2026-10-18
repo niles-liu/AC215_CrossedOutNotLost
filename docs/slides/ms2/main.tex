@@ -1,0 +1,533 @@
+\documentclass[aspectratio=169,11pt]{beamer}
+
+\usepackage[T1]{fontenc}
+\usepackage{libertinus}
+\usepackage[default]{sourcesanspro}
+\usepackage{colortbl}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{graphicx}
+\usepackage[normalem]{ulem}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,calc}
+\usepackage[most]{tcolorbox}
+
+\definecolor{ink}{HTML}{1F2328}
+\definecolor{muted}{HTML}{5F6670}
+\definecolor{paper}{HTML}{FAFAFA}
+\definecolor{dark}{HTML}{1D2B36}
+\definecolor{strike}{HTML}{B3261E}
+\definecolor{fix}{HTML}{1E5AA8}
+\definecolor{tint}{HTML}{EEF0F2}
+\definecolor{bluetint}{HTML}{E7EEF7}
+\definecolor{redtint}{HTML}{F8E7E5}
+\definecolor{rule}{HTML}{D5D9DE}
+\definecolor{grey}{HTML}{9AA1AA}
+\definecolor{codebg}{HTML}{263238}
+\definecolor{codefg}{HTML}{E8EAED}
+
+\setbeamercolor{background canvas}{bg=paper}
+\setbeamercolor{normal text}{fg=ink}
+\setbeamercolor{frametitle}{fg=ink}
+\setbeamercolor{itemize item}{fg=muted}
+\setbeamerfont{frametitle}{family=\rmfamily,series=\bfseries,size=\LARGE}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{itemize item}{\small\raise0.2ex\hbox{\textbullet}}
+\setbeamertemplate{frametitle}{%
+  \vspace*{0.35cm}%
+  \parbox{\textwidth}{\raggedright\usebeamerfont{frametitle}\usebeamercolor[fg]{frametitle}\insertframetitle}%
+  \vspace*{0.05cm}}
+\setbeamertemplate{footline}{%
+  \hfill{\scriptsize\color{muted}\insertframenumber}\hspace*{0.45cm}\vspace*{0.3cm}}
+\setbeamersize{text margin left=0.8cm,text margin right=0.8cm}
+\setlength{\leftmargini}{1.1em}
+\addtolength{\itemsep}{0.35em}
+
+\newtcolorbox{card}[1][]{enhanced,colback=tint,colframe=tint,boxrule=0pt,arc=1.5mm,
+  left=2.5mm,right=2.5mm,top=2mm,bottom=2mm,before upper=\raggedright,#1}
+\newtcolorbox{codebox}[1][]{enhanced,colback=codebg,colframe=codebg,boxrule=0pt,arc=1.5mm,
+  left=3mm,right=3mm,top=2mm,bottom=2mm,fontupper=\ttfamily\scriptsize\color{codefg},#1}
+
+\newcommand{\hd}[1]{\textcolor{muted}{\textbf{#1}}}
+\newcommand{\struck}[1]{\textcolor{strike}{\sout{#1}}}
+\newcommand{\fixed}[1]{\textcolor{fix}{\textbf{#1}}}
+\newcommand{\tbd}[1]{\textcolor{muted}{\textit{[#1]}}}
+\newcommand{\source}[1]{\vfill{\tiny\color{muted}#1\par}\vspace*{-0.15cm}}
+\newcommand{\numdot}[2][fix]{\tikz[baseline=-0.6ex]\node[circle,fill=#1,text=white,
+  inner sep=0pt,minimum size=1.35em,font=\small\bfseries]{#2};}
+
+\newcommand{\zstep}[5]{%
+  \begin{minipage}[t]{0.09\linewidth}\numdot[#5]{#1}\end{minipage}%
+  \begin{minipage}[t]{0.89\linewidth}\raggedright
+    \textbf{#2}\enspace{\scriptsize\bfseries\color{#5}#4}\\
+    {\footnotesize\color{muted}#3}
+  \end{minipage}\par\vspace{2.2mm}}
+
+\newcommand{\flowcard}[4]{%
+  \begin{column}{0.3\textwidth}
+    \begin{card}[colback=#2,colframe=#2,height=3.0cm]
+      \numdot[#3]{#1}\par\vspace{3mm}
+      {\rmfamily\bfseries\Large #4}
+    \end{card}
+  \end{column}}
+\newcommand{\flowarrow}{\begin{column}{0.035\textwidth}\centering\textcolor{muted}{$\rightarrow$}\end{column}}
+
+\newcommand{\panel}[3]{%
+  \begin{tikzpicture}
+    \draw[grey,dashed,fill=white,rounded corners=1mm] (0,0) rectangle (6.95,2.45);
+    \node[anchor=north west,font=\normalsize\bfseries,text width=6.4cm] at (0.25,2.25) {#1};
+    \node[anchor=north west,font=\small,text=muted,text width=6.4cm] at (0.25,1.55) {#2};
+    \node[anchor=south east,font=\scriptsize\itshape,text=muted] at (6.8,0.12) {#3};
+  \end{tikzpicture}}
+
+\tikzset{
+  box/.style={rounded corners=1.5mm,fill=white,align=center,font=\small},
+  lane/.style={rounded corners=1.5mm,fill=tint},
+  flow/.style={-{Triangle[length=1.6mm,width=1.6mm]},muted,line width=0.7pt},
+}
+
+\title{Crossed Out, Not Lost}
+\author{Niles Liu \and Wilson Zhu \and Vivian Liu}
+\date{October 20, 2026}
+
+\begin{document}
+
+% 1 Title -----------------------------------------------------------------
+{
+\setbeamercolor{background canvas}{bg=dark}
+\setbeamertemplate{footline}{}
+\begin{frame}
+  \vspace*{0.3cm}
+  {\rmfamily\bfseries\fontsize{40}{44}\selectfont
+    \textcolor[HTML]{E57373}{\sout{14}}\hspace{0.4em}\textcolor[HTML]{8AB4F8}{17}\par}
+  \vspace{0.6cm}
+  {\rmfamily\bfseries\fontsize{30}{34}\selectfont\color{white}Crossed Out, Not Lost\par}
+  \vspace{0.25cm}
+  {\large\color[HTML]{C9D3DC}Deletion-aware transcription for historical climate data rescue\par}
+  \vspace{0.9cm}
+  {\bfseries\color{white}Milestone 2: MLOps infrastructure\par}
+  \vspace{0.15cm}
+  {\small\color[HTML]{C9D3DC}Niles Liu · Wilson Zhu · Vivian Liu\\
+    AC215, Fall 2026 · October 20, 2026\par}
+\end{frame}
+}
+
+% 2 Problem ---------------------------------------------------------------
+\begin{frame}{A struck logbook value enters the climate record looking valid}
+  \vspace{0.3cm}
+  \begin{columns}[c,onlytextwidth]
+    \begin{column}{0.46\textwidth}
+      \begin{card}[colback=white,colframe=white]
+        \centering\renewcommand{\arraystretch}{1.6}
+        \begin{tabular}{cccc}
+          \hd{\scriptsize Hour} & \hd{\scriptsize Barom.} & \hd{\scriptsize Dry bulb} &
+            \hd{\scriptsize Wet bulb} \\
+          \arrayrulecolor{rule}\hline
+          \textrm{\textit{2}} & \textrm{\textit{30.02}} & \textrm{\textit{61}} & \textrm{\textit{58}} \\ \hline
+          \textrm{\textit{4}} & \textrm{\textit{30.01}} &
+            \fcolorbox{strike}{redtint}{\textrm{\textit{\struck{63} \fixed{60}}}} & \textrm{\textit{57}} \\ \hline
+          \textrm{\textit{6}} & \textrm{\textit{30.03}} & \textrm{\textit{59}} & \textrm{\textit{56}} \\
+        \end{tabular}\par\vspace{1mm}
+        \raggedright{\tiny\itshape\color{muted}Illustration, not a real page}
+      \end{card}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \begin{itemize}\addtolength{\itemsep}{0.6em}
+        \item Observers struck a value and wrote the correction beside it.
+        \item \textbf{No public transcription flags struck values.}
+        \item The struck value passes every range check.
+      \end{itemize}
+    \end{column}
+  \end{columns}
+  \source{Source: Old Weather transcription rules (checked 2026-10-09); Geoscience Data Journal,
+    doi:10.1002/gdj3.222.}
+\end{frame}
+
+% 3 User flow -------------------------------------------------------------
+\begin{frame}{Coordinators review only the cells the model is unsure of}
+  \vspace{0.4cm}
+  \begin{columns}[c,onlytextwidth]
+    \flowcard{A}{tint}{muted}{Upload logbook pages}
+    \flowarrow
+    \flowcard{B}{bluetint}{fix}{Review flagged cells}
+    \flowarrow
+    \flowcard{C}{tint}{muted}{Export clean data + provenance}
+  \end{columns}
+  \vspace{0.6cm}
+  {\large\textbf{Low-confidence decisions are never auto-committed.}\par}
+\end{frame}
+
+% 4 Deliverables map -----------------------------------------------------
+\begin{frame}{MS2 deliverables and where to find them}
+  \vspace{0.2cm}
+  \renewcommand{\arraystretch}{1.45}
+  \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}Xr@{}}
+    \hd{Course deliverable} & \hd{Slide} \\ \midrule
+    Screenshot of running instances & 5 \\
+    Containerized pipeline, one command, run instructions & 6–7 \\
+    Evidence it runs: logs, sample input $\rightarrow$ output & 8 \\
+    Ingestion and preprocessing; data versioning & 9–10 \\
+    Baseline: datasets, hyperparameters, model versions & 11–12 \\
+    Experiment logs: early results and next iteration & 13–14 \\
+    Mock-up and working app skeleton & 15–16 \\
+    \bottomrule
+  \end{tabularx}
+\end{frame}
+
+% 5 Environment -----------------------------------------------------------
+\begin{frame}{Environment: uv for development, GKE for the app}
+  \begin{columns}[c,onlytextwidth]
+    \begin{column}{0.58\textwidth}
+      \begin{tikzpicture}
+        \draw[grey,dashed,fill=white] (0,0) rectangle (8.2,5.0);
+        \node[align=center,font=\small\itshape,text=muted] at (4.1,2.5)
+          {[TBD] Screenshot of the running instance:\\\texttt{kubectl get pods} on GKE,
+           or \texttt{docker compose ps}};
+      \end{tikzpicture}
+    \end{column}
+    \begin{column}{0.37\textwidth}
+      \begin{itemize}\addtolength{\itemsep}{0.5em}
+        \item \textbf{GKE:} one e2-medium node, us-central1-a\\ \tbd{confirm the cluster is up}
+        \item \textbf{Pod limit:} 500m CPU, 512 MiB
+        \item \textbf{Local:} \texttt{uv sync} on Python 3.14
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% 6 Architecture ----------------------------------------------------------
+\begin{frame}{One package serves both the offline pipeline and the app}
+  \vspace{0.15cm}
+  \begin{tikzpicture}[x=1cm,y=1cm]
+    \fill[lane] (0,2.75) rectangle (14.4,4.6);
+    \node[font=\scriptsize\bfseries,text=muted,anchor=north west] at (0.15,4.55)
+      {Offline pipeline · docker compose \quad\tbd{confirm built}};
+    \foreach \i/\n in {0/ingest,1/preprocess,2/baseline,3/evaluate} {
+      \node[box,minimum width=2.8cm,minimum height=0.9cm,font=\small\ttfamily\bfseries]
+        (p\i) at (1.75+\i*3.65,3.4) {\n};
+    }
+    \foreach \i/\j in {0/1,1/2,2/3} {\draw[flow] (p\i.east) -- (p\j.west);}
+    \fill[bluetint,rounded corners=1.5mm] (0,1.9) rectangle (14.4,2.55);
+    \node[font=\small,anchor=west] at (0.2,2.225) {\textbf{GCS + DVC}\quad uploads bucket \tbd{DVC: confirm}};
+    \fill[lane] (0,0) rectangle (14.4,1.7);
+    \node[font=\scriptsize\bfseries,text=muted,anchor=north west] at (0.15,1.65) {Serving · GKE};
+    \node[box,minimum width=3.2cm,minimum height=0.9cm] (ui) at (2.1,0.65) {\textbf{React UI}};
+    \node[box,minimum width=3.2cm,minimum height=0.9cm] (api) at (6.4,0.65) {\textbf{FastAPI}};
+    \node[box,fill=redtint,minimum width=4.6cm,minimum height=0.9cm] (pkg) at (11.4,0.65)
+      {\textbf{pdf-strikethrough-detect}};
+    \draw[flow] (ui) -- (api);
+    \draw[flow,dashed] (api) -- node[above,font=\scriptsize\itshape,text=muted]{[TBD]} (pkg);
+    \draw[strike,dashed,line width=0.7pt] (p2.south) -- (p2.south |- pkg.north);
+    \node[anchor=west,font=\scriptsize\itshape,text=strike] at (9.2,1.45) {same package};
+  \end{tikzpicture}
+  \source{CI on every PR: lint, type-check, test, Docker build. Deploy to GKE on merge to
+    \texttt{main}.}
+\end{frame}
+
+% 7 Pipeline --------------------------------------------------------------
+\begin{frame}[fragile]{One command runs the four stages end to end}
+  \vspace{0.2cm}
+  \begin{tikzpicture}
+    \foreach \i/\n/\fill/\out in {
+      0/ingest/tint/{Raw pages and crops in GCS},
+      1/preprocess/tint/{Crops, split by document},
+      2/baseline/bluetint/{A StrikeNet score per crop},
+      3/evaluate/tint/{Metrics and a run log}} {
+      \node[rounded corners=1.5mm,fill=\fill,inner sep=3mm,anchor=north west] (s\i) at (\i*3.65,0)
+        {\parbox[t][1.6cm][t]{2.75cm}{\raggedright{\normalsize\ttfamily\bfseries \n}\par\vspace{2.5mm}
+         {\small \out}}};
+    }
+    \foreach \i/\j in {0/1,1/2,2/3} {\draw[flow] (s\i.east) -- (s\j.west);}
+  \end{tikzpicture}
+  \vspace{0.5cm}
+
+\begin{codebox}[fontupper=\ttfamily\small\color{codefg}]
+\begin{verbatim}
+$ docker compose up
+# src/pipeline/<stage>/   Dockerfile + pyproject.toml (uv)
+# depends_on: condition: service_completed_successfully
+\end{verbatim}
+\end{codebox}
+  \source{\tbd{Confirm stage names, folder paths and compose settings against the merged pipeline}}
+\end{frame}
+
+% 8 Pipeline evidence -----------------------------------------------------
+\begin{frame}[fragile]{A sample page goes in and flagged cells come out}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.49\textwidth}
+      \hd{\small Compose log}\par\vspace{1mm}
+\begin{codebox}
+\begin{verbatim}
+$ docker compose up
+ingest-1     | [TBD]
+preprocess-1 | [TBD]
+baseline-1   | [TBD]
+evaluate-1   | [TBD]
+... exited with code 0
+\end{verbatim}
+\end{codebox}
+    \end{column}
+    \begin{column}{0.47\textwidth}
+      \hd{\small Output for one sample page}\par\vspace{1mm}
+\begin{codebox}
+\begin{verbatim}
+{"filename": "<sample page>",
+ "words": [
+   {"page": 1, "text": "<struck>",
+    "bbox_frac": [...],
+    "partial": false,
+    "confidence": <p>}]}
+\end{verbatim}
+\end{codebox}
+    \end{column}
+  \end{columns}
+  \source{\tbd{Commit the full log, 2–3 input pages and their output JSON to \texttt{samples/}}.
+    Output fields follow \texttt{model/detect.py}.}
+\end{frame}
+
+% 9 Data ------------------------------------------------------------------
+\begin{frame}{Two labelled sources, split by document before any training}
+  \vspace{0.2cm}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.485\textwidth}
+      \begin{card}[height=3.6cm]
+        {\rmfamily\bfseries\Large HWG}\par\vspace{1mm}
+        \begin{itemize}
+          \item Handwritten word crops, struck or clean
+          \item Labelled by strike type
+          \item Zenodo, CC-BY 4.0
+        \end{itemize}
+      \end{card}
+    \end{column}
+    \begin{column}{0.485\textwidth}
+      \begin{card}[height=3.6cm]
+        {\rmfamily\bfseries\Large UoS\_Data\_Rescue}\par\vspace{1mm}
+        \begin{itemize}
+          \item 1,113 logbook pages, US naval logs included
+          \item 594k cell boundaries
+          \item Zenodo, CC-BY 4.0
+        \end{itemize}
+      \end{card}
+    \end{column}
+  \end{columns}
+  \vspace{0.3cm}
+  \begin{card}[colback=redtint,colframe=redtint]
+    \textbf{Never train on held-out data:} benchmark test pages stay out of every training run.
+  \end{card}
+\end{frame}
+
+% 10 Versioning -----------------------------------------------------------
+\begin{frame}[fragile]{Every result traces to one data snapshot and one model hash}
+  \vspace{0.2cm}
+  \begin{columns}[c,onlytextwidth]
+    \begin{column}{0.52\textwidth}
+\begin{codebox}[fontupper=\ttfamily\small\color{codefg}]
+\begin{verbatim}
+// manifest.json, one per stage
+{
+  "data_version": "dvc:<rev>",
+  "package": "0.12.1",
+  "model_sha256": "fac2c51b...",
+  "git_commit": "<sha>"
+}
+\end{verbatim}
+\end{codebox}
+    \end{column}
+    \begin{column}{0.43\textwidth}
+      \begin{itemize}\addtolength{\itemsep}{0.5em}
+        \item \textbf{DVC + GCS} hold the data; git holds the pointers. \tbd{confirm remote}
+        \item \textbf{The benchmark already pins} the package (0.12.1) and checks its model by sha256.
+      \end{itemize}
+    \end{column}
+  \end{columns}
+  \source{\tbd{Confirm the manifest fields once the pipeline writes them}}
+\end{frame}
+
+% 11 Z0 design ------------------------------------------------------------
+\begin{frame}{Z0 asks whether the shipped CNN separates struck from clean handwriting}
+  \vspace{0.2cm}
+  \zstep{1}{Score HWG-test}{Labelled, so no hand-labelling needed}{Run}{fix}
+  \zstep{2}{Score logbook dry-bulb cells}{Do the scores saturate?}{Run}{fix}
+  \zstep{3}{Calibrate the threshold on HWG-dev}{Never on test}{Must}{fix}
+  \zstep{4}{Fine-tune on HWG-train}{Same script moves to Vertex AI in MS3}{Stretch}{muted}
+  \vspace{0.2cm}
+  \begin{card}[colback=bluetint,colframe=bluetint]
+    \small An early check saw the CNN give \textbf{1.0 to clean and struck crops alike}; on printed
+    pages it does not saturate.
+  \end{card}
+\end{frame}
+
+% 12 Hyperparameters ------------------------------------------------------
+\begin{frame}{Z0 keeps the shipped model fixed and tunes only the threshold}
+  \vspace{0.2cm}
+  \renewcommand{\arraystretch}{1.45}
+  \begin{tabularx}{\textwidth}{@{}>{\bfseries}p{4.2cm}>{\raggedright\arraybackslash}X@{}}
+    \hd{Setting} & \hd{Value} \\ \midrule
+    Package & pdf-strikethrough-detect 0.12.1, from PyPI \\
+    Model & StrikeNet ONNX, sha256 \texttt{fac2c51b...} \\
+    Confidence band & 0.15–0.85, as shipped \\
+    Threshold & Calibrated on HWG-dev: \tbd{value} \\
+    Data & HWG test split, by document: \tbd{dvc rev} \\
+    Fine-tune (stretch) & Learning rate, epochs, batch size: \tbd{TBD} \\
+    \bottomrule
+  \end{tabularx}
+\end{frame}
+
+% 13 Z0 results -----------------------------------------------------------
+\begin{frame}{Z0 results: \tbd{state the finding in one line}}
+  \vspace{0.2cm}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.53\textwidth}
+      \begin{tikzpicture}
+        \draw[grey,dashed,fill=white] (0,0) rectangle (7.6,4.2);
+        \node[align=center,font=\small\itshape,text=muted] at (3.8,2.1)
+          {[TBD] Score histograms, struck vs clean};
+      \end{tikzpicture}
+    \end{column}
+    \begin{column}{0.42\textwidth}
+      \renewcommand{\arraystretch}{1.5}
+      \begin{tabularx}{\linewidth}{@{}>{\bfseries\raggedright\arraybackslash}Xr@{}}
+        \hd{HWG-test} & \\ \midrule
+        AUROC & \tbd{TBD} \\
+        F1, calibrated & \tbd{TBD} \\
+        Scores at 1.0 & \tbd{TBD} \\
+        \bottomrule
+      \end{tabularx}
+      \vspace{0.4cm}
+
+      \small\textbf{Next:} if the scores separate, calibrate; if they saturate, fine-tune.
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% 14 Experiment logs -------------------------------------------------------
+\begin{frame}[fragile]{Each run gets a markdown log; the benchmark keeps its own}
+  \vspace{0.2cm}
+  \begin{columns}[c,onlytextwidth]
+    \begin{column}{0.48\textwidth}
+\begin{codebox}[fontupper=\ttfamily\small\color{codefg}]
+\begin{verbatim}
+# Z0 on HWG-test
+data:    dvc:<rev>
+model:   fac2c51b...
+params:  threshold
+metrics: AUROC, F1
+next:    calibrate or fine-tune
+\end{verbatim}
+\end{codebox}
+    \end{column}
+    \begin{column}{0.47\textwidth}
+      {\rmfamily\bfseries\fontsize{30}{34}\selectfont 2,472\par}
+      {\small\color{muted}model answers logged in benchmark stage B2, on printed pages\par}
+      \vspace{0.4cm}
+      \begin{itemize}
+        \item \textbf{Prompt R2} is best for every provider
+        \item It moves at most 7 points run to run
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% 15 Wireframe ------------------------------------------------------------
+\begin{frame}{The app keeps the MS1 wireframe's three screens}
+  \vspace{0.1cm}
+  \centering
+  \includegraphics[width=\textwidth]{figures/ms1-wireframe.png}\par
+  \vspace{0.3cm}
+  \raggedright\small\textbf{Since MS1:} built in React, with a fourth tab for the benchmark.
+\end{frame}
+
+% 16 App skeleton ---------------------------------------------------------
+\begin{frame}{Uploads from the app reach the real backend}
+  \vspace{0.2cm}
+  \begin{columns}[c,onlytextwidth]
+    \begin{column}{0.56\textwidth}
+      \fcolorbox{rule}{white}{\includegraphics[width=0.96\linewidth]{figures/batch-dashboard.png}}
+    \end{column}
+    \begin{column}{0.39\textwidth}
+      \begin{itemize}\addtolength{\itemsep}{0.5em}
+        \item \texttt{POST /api/upload} sends files to FastAPI, then a GCS bucket.
+        \item Review and export run on mock data at MS2.
+        \item Plan for the GKE demo: cell crops, since \textbf{full pages take 7–11 CPU-seconds.}
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% 17 Benchmark ------------------------------------------------------------
+\begin{frame}{The frontier benchmark is our pre-registered prompted-VLM baseline}
+  \vspace{0.2cm}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.36\textwidth}
+      \begin{itemize}\addtolength{\itemsep}{0.5em}
+        \item Rules archived on Zenodo before any test page
+        \item Next: the test run, then logbook cells by MS3
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.6\textwidth}
+      {\small\bfseries Struck words leaked as live text\par}
+      {\scriptsize\color{muted}Synthetic redline dev pages\par}\vspace{3mm}
+      \begin{tikzpicture}[x=1cm,y=1cm]
+        \foreach \i/\l/\v/\c/\t in {0/Plain text extraction/100/grey/100.0,
+                                    1/pymupdf4llm/33.4/grey/33.4,
+                                    2/{Package, scan}/28.4/strike/28.4,
+                                    3/{Package, native}/16.7/strike/16.7} {
+          \node[anchor=east,font=\small] at (3.3,-\i*0.95) {\l};
+          \fill[\c] (3.45,-\i*0.95-0.3) rectangle ++(\v*0.037,0.6);
+          \node[anchor=west,font=\small\bfseries] at (3.5+\v*0.037,-\i*0.95) {\t\%};
+        }
+      \end{tikzpicture}
+    \end{column}
+  \end{columns}
+  \source{Printed pages, not logbooks. Source: \texttt{benchmarks/frontier/results/dev-free-arms}.}
+\end{frame}
+
+% 18 Benchmark results (placeholder) --------------------------------------
+\begin{frame}{Benchmark results: \tbd{headline finding}}
+  \vspace{0.1cm}
+  {\small\color{muted}Suggested panels, filled from the B3 test run and the logbook set (G4)\par}
+  \vspace{0.25cm}
+  \panel{Leakage on logbook cells}{Struck values each system passes as live: the SOW's K$'$}{[TBD] bar chart}\hfill
+  \panel{Cost against leakage}{\$ per 1,000 cells, log axis: sets the app's routing default}{[TBD] scatter}\par
+  \vspace{0.3cm}
+  \panel{Handwritten crops, by strike type}{HWG: where models should beat the shipped CNN}{[TBD] grouped bars}\hfill
+  \panel{Review load at a fixed recall}{Share of cells a coordinator must check}{[TBD] curve}
+\end{frame}
+
+% 19 Benchmark tab --------------------------------------------------------
+\begin{frame}{The benchmark tab already reads its numbers from the API}
+  \vspace{0.1cm}
+  \begin{columns}[c,onlytextwidth]
+    \begin{column}{0.62\textwidth}
+      \begin{tikzpicture}
+        \node[inner sep=0pt,draw=rule] (img) {\includegraphics[width=\linewidth]{figures/benchmark-tab.png}};
+        \node[fill=strike,text=white,font=\small\bfseries,rounded corners=1mm,inner sep=2mm,
+          anchor=north east] at ([xshift=-2mm,yshift=-2mm]img.north east) {SAMPLE DATA, NOT RESULTS};
+      \end{tikzpicture}
+    \end{column}
+    \begin{column}{0.33\textwidth}
+      \begin{itemize}\addtolength{\itemsep}{0.5em}
+        \item \texttt{GET /api/metrics} serves it today from a sample file.
+        \item \textbf{Next:} load the B3 results instead.
+        \item Swap accuracy for \textbf{leakage, cost and seconds per cell.}
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% 20 MS3 ------------------------------------------------------------------
+\begin{frame}{MS3 moves training onto Vertex AI and serving onto Cloud Run}
+  \vspace{0.2cm}
+  \renewcommand{\arraystretch}{1.5}
+  \begin{tabularx}{\textwidth}{@{}>{\bfseries}p{4.6cm}>{\raggedright\arraybackslash}X@{}}
+    \hd{Requirement} & \hd{Plan, due Thu 11/12} \\ \midrule
+    W\&B & Every Z0 and fine-tune run \\
+    Vertex AI training & The HWG fine-tune \\
+    Vertex AI Pipelines & preprocess $\rightarrow$ train $\rightarrow$ evaluate \\
+    Cloud Run + Logging & The detection API \\
+    Data & Logbook cells labelled for the benchmark \\
+    \bottomrule
+  \end{tabularx}
+\end{frame}
+
+\end{document}
