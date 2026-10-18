@@ -15,6 +15,7 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           version: "latest"
+          enable-cache: true
 
       - uses: actions/setup-python@v5
         with:
@@ -58,6 +59,10 @@ jobs:
       - name: Lint (Biome)
         working-directory: src/frontend
         run: pnpm lint
+
+      - name: Test frontend
+        working-directory: src/frontend
+        run: pnpm test
 
       - name: Build frontend
         working-directory: src/frontend
