@@ -8,3 +8,4 @@ data:
   APP_ENV: production
   LOG_LEVEL: info
   WORKERS: "1"
+  GCS_BUCKET: ac215-group8-climate-uploads

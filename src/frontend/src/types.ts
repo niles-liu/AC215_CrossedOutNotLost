@@ -17,3 +17,43 @@ export interface BenchmarkResponse {
   num_pages: number;
   models: ModelMetrics[];
 }
+
+export interface Batch {
+  id: string;
+  name: string;
+  project: string;
+  pages: number;
+  status: "processing" | "ready" | "failed";
+  processed: number;
+  autoAccepted: number;
+  queued: number;
+  error?: string | null;
+}
+
+export interface ReviewItem {
+  id: string;
+  batchId: string;
+  page: number;
+  field: string;
+  struck: string;
+  replacement: string;
+  p: number;
+  reason: string;
+  partial: boolean;
+  bbox_frac: [number, number, number, number];
+}
+
+export interface AutoCell {
+  page: number;
+  field: string;
+  value: string;
+}
+
+export type Verdict = "struck" | "not_struck" | "edited";
+
+export interface Decision {
+  verdict: Verdict;
+  value: string;
+  reviewer: string;
+  at: string;
+}

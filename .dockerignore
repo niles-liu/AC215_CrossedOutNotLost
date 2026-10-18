@@ -4,12 +4,13 @@
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
-__pycache__/
-*.py[cod]
-.env
-.env.*
-*.pt
-*.onnx
+# A pattern without **/ matches only at the context root, so nested copies need it.
+**/__pycache__/
+**/*.py[cod]
+**/.env
+**/.env.*
+**/*.pt
+**/*.onnx
 runs/
 data/
 tests/
@@ -17,5 +18,6 @@ benchmarks/
 milestone-guidelines/
 *.md
 !README.md
-node_modules/
-.DS_Store
+**/node_modules/
+src/frontend/dist/
+**/.DS_Store
