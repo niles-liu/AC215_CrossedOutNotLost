@@ -75,8 +75,11 @@ export default function Root() {
           }),
         );
       }, 600);
-    } catch {
-      setBatches((bs) => bs.filter((b) => b.id !== placeholderId));
+    } catch (e: unknown) {
+      const error = e instanceof Error ? e.message : "Upload failed";
+      setBatches((bs) =>
+        bs.map((b) => (b.id === placeholderId ? { ...b, status: "failed", error } : b)),
+      );
     }
   }
 

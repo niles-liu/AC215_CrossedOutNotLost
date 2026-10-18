@@ -1,16 +1,50 @@
+import functools
 import json
+import logging
 import os
 import uuid
 from pathlib import Path
+from typing import Any, BinaryIO
 
-from fastapi import FastAPI, UploadFile
+from fastapi import FastAPI, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from model.detect import Batch
 from model.metrics import BenchmarkResponse
+from model.review import Batch
+
+logger = logging.getLogger(__name__)
+
+GCS_BUCKET = os.environ.get("GCS_BUCKET", "ac215-group8-climate-uploads")
+MAX_UPLOAD_MB = 100
+MAX_FILES = 50
+UPLOAD_CONTENT_TYPES = {
+    ".pdf": "application/pdf",
+    ".tif": "image/tiff",
+    ".tiff": "image/tiff",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+}
 
 app = FastAPI(title="Climate Data Rescue")
+
+
+# FastAPI reads the whole multipart body before the route runs, so the size check has to
+# happen here, on the declared length; uvicorn never reads past it.
+@app.middleware("http")
+async def limit_upload_size(request: Request, call_next: Any) -> Any:
+    if request.method == "POST" and request.url.path == "/api/upload":
+        length = request.headers.get("content-length", "")
+        if not length.isdigit():
+            return JSONResponse({"detail": "Content-Length is required"}, status_code=411)
+        if int(length) > MAX_UPLOAD_MB * 1024 * 1024:
+            return JSONResponse(
+                {"detail": f"Upload is larger than {MAX_UPLOAD_MB} MB"}, status_code=413
+            )
+    return await call_next(request)
+
 
 app.add_middleware(
     CORSMiddleware,
@@ -22,17 +56,16 @@ app.add_middleware(
 _metrics_raw = json.loads((Path(__file__).parent / "sample_metrics.json").read_text())
 _metrics = BenchmarkResponse.model_validate(_metrics_raw)
 
-GCS_BUCKET = os.environ.get("GCS_BUCKET", "ac215-group8-climate-uploads")
 
-
-def _upload_to_gcs(data: bytes, destination: str, content_type: str) -> str:
+@functools.cache
+def _bucket() -> Any:
     from google.cloud import storage
 
-    client = storage.Client()
-    bucket = client.bucket(GCS_BUCKET)
-    blob = bucket.blob(destination)
-    blob.upload_from_string(data, content_type=content_type)
-    return f"gs://{GCS_BUCKET}/{destination}"
+    return storage.Client().bucket(GCS_BUCKET)
+
+
+def _upload_to_gcs(file: BinaryIO, destination: str, content_type: str) -> None:
+    _bucket().blob(destination).upload_from_file(file, content_type=content_type, rewind=True)
 
 
 @app.get("/health")
@@ -46,25 +79,30 @@ def metrics() -> BenchmarkResponse:
 
 
 @app.post("/api/upload")
-async def upload(files: list[UploadFile]) -> Batch:
+def upload(files: list[UploadFile]) -> Batch:
+    if len(files) > MAX_FILES:
+        raise HTTPException(413, f"At most {MAX_FILES} files per upload")
+    exts = [Path(f.filename or "").suffix.lower() for f in files]
+    rejected = [f.filename for f, ext in zip(files, exts) if ext not in UPLOAD_CONTENT_TYPES]
+    if rejected:
+        raise HTTPException(
+            415,
+            f"Unsupported file type: {', '.join(map(str, rejected))}. "
+            f"Upload {', '.join(UPLOAD_CONTENT_TYPES)}",
+        )
+
     batch_id = uuid.uuid4().hex[:12]
     total_pages = 0
-
-    for f in files:
-        data = await f.read()
-        filename = f.filename or "upload"
-        content_type = f.content_type or "application/octet-stream"
-        ext = Path(filename).suffix.lower()
+    for f, ext in zip(files, exts):
         blob_name = f"uploads/{batch_id}/{uuid.uuid4().hex[:8]}{ext}"
-
         try:
-            _upload_to_gcs(data, blob_name, content_type)
+            _upload_to_gcs(f.file, blob_name, UPLOAD_CONTENT_TYPES[ext])
         except Exception:
-            pass
-
+            logger.exception("Upload of %s to gs://%s failed", f.filename, GCS_BUCKET)
+            raise HTTPException(503, "Upload storage is unavailable")
         total_pages += 3 if ext == ".pdf" else 1
 
-    name = files[0].filename or "upload" if len(files) == 1 else f"{len(files)} files"
+    name = (files[0].filename or "upload") if len(files) == 1 else f"{len(files)} files"
 
     return Batch(
         id=batch_id,

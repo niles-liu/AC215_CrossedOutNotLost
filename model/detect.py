@@ -21,14 +21,3 @@ class DetectResult(BaseModel):
     markdown: str
     clean_text: str
     warnings: list[str]
-
-
-class Batch(BaseModel):
-    id: str
-    name: str
-    project: str
-    pages: int
-    status: Literal["processing", "ready"]
-    processed: int
-    autoAccepted: int
-    queued: int

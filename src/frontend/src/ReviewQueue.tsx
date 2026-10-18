@@ -129,7 +129,9 @@ export default function ReviewQueue({ batch, batches, decisions, onDecide }: Pro
   keyHandler.current = (e: KeyboardEvent) => {
     const tag = (e.target as HTMLElement).tagName;
     if (!item || editing || tag === "INPUT" || tag === "SELECT") return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
     const k = e.key.toLowerCase();
+    if (e.repeat && k !== "arrowleft" && k !== "arrowright") return;
     if (k === "y") decide("struck", item.replacement);
     else if (k === "n") decide("not_struck", item.struck);
     else if (k === "e") {

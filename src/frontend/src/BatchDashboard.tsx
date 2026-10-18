@@ -90,7 +90,11 @@ export default function BatchDashboard({ batches, decisions, onUpload }: Props) 
                   <tr key={b.id}>
                     <td>
                       {b.status === "ready" ? <a href={`#/review/${b.id}`}>{b.name}</a> : b.name}
-                      <div className="muted-small">{b.pages} pages</div>
+                      {b.status === "failed" ? (
+                        <div className="failed">{b.error ?? "Upload failed"}</div>
+                      ) : (
+                        <div className="muted-small">{b.pages} pages</div>
+                      )}
                     </td>
                     <td style={{ width: "40%" }}>
                       <div
@@ -101,7 +105,9 @@ export default function BatchDashboard({ batches, decisions, onUpload }: Props) 
                       </div>
                     </td>
                     <td className="num">
-                      {left === null ? (
+                      {b.status === "failed" ? (
+                        <span className="failed">failed</span>
+                      ) : left === null ? (
                         <span className="muted-small">processing…</span>
                       ) : left > 0 ? (
                         <a className="to-review" href={`#/review/${b.id}`}>

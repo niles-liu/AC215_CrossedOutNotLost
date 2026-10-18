@@ -284,6 +284,11 @@ button.link {
   font-size: 0.8rem;
 }
 
+.failed {
+  color: #e03131;
+  font-size: 0.8rem;
+}
+
 /* B. Review queue */
 .review {
   display: grid;

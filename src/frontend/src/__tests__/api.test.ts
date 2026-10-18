@@ -49,4 +49,17 @@ describe("uploadFiles", () => {
     const file = new File(["data"], "bad.png", { type: "image/png" });
     await expect(uploadFiles([file])).rejects.toThrow("Upload failed: 422");
   });
+
+  it("puts the server's reason in the error", async () => {
+    mockFetch.mockResolvedValue({
+      ok: false,
+      status: 415,
+      json: () => Promise.resolve({ detail: "Unsupported file type: notes.exe" }),
+    });
+
+    const file = new File(["data"], "notes.exe");
+    await expect(uploadFiles([file])).rejects.toThrow(
+      "Upload failed: 415 — Unsupported file type: notes.exe",
+    );
+  });
 });

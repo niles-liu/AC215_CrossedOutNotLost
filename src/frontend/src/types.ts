@@ -23,10 +23,11 @@ export interface Batch {
   name: string;
   project: string;
   pages: number;
-  status: "processing" | "ready";
+  status: "processing" | "ready" | "failed";
   processed: number;
   autoAccepted: number;
   queued: number;
+  error?: string | null;
 }
 
 export interface ReviewItem {
