@@ -55,7 +55,9 @@ export default function Root() {
 
     try {
       const batch = await uploadFiles(files);
-      setBatches((bs) => bs.map((b) => (b.id === placeholderId ? { ...batch, status: "processing" } : b)));
+      setBatches((bs) =>
+        bs.map((b) => (b.id === placeholderId ? { ...batch, status: "processing" } : b)),
+      );
       const timer = setInterval(() => {
         setBatches((bs) =>
           bs.map((b) => {

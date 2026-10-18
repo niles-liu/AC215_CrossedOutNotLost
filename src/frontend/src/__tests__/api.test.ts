@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { detectFile, fetchMetrics } from "../api";
+import { fetchMetrics, uploadFiles } from "../api";
 
 const mockFetch = vi.fn();
 
@@ -28,16 +28,16 @@ describe("fetchMetrics", () => {
   });
 });
 
-describe("detectFile", () => {
+describe("uploadFiles", () => {
   it("sends FormData POST and returns parsed JSON", async () => {
-    const payload = { filename: "test.png", words: [] };
+    const payload = { id: "abc123", name: "test.png", status: "processing" };
     mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve(payload) });
 
     const file = new File(["data"], "test.png", { type: "image/png" });
-    const result = await detectFile(file);
+    const result = await uploadFiles([file]);
 
     expect(result).toEqual(payload);
-    expect(mockFetch).toHaveBeenCalledWith("/api/detect", {
+    expect(mockFetch).toHaveBeenCalledWith("/api/upload", {
       method: "POST",
       body: expect.any(FormData),
     });
@@ -47,6 +47,6 @@ describe("detectFile", () => {
     mockFetch.mockResolvedValue({ ok: false, status: 422 });
 
     const file = new File(["data"], "bad.png", { type: "image/png" });
-    await expect(detectFile(file)).rejects.toThrow("Detection failed: 422");
+    await expect(uploadFiles([file])).rejects.toThrow("Upload failed: 422");
   });
 });

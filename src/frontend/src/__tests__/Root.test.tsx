@@ -6,8 +6,16 @@ vi.mock("../App", () => ({
   default: () => <div data-testid="benchmark-page">Benchmark</div>,
 }));
 
-vi.mock("../DetectPage", () => ({
-  default: () => <div data-testid="detect-page">Detect</div>,
+vi.mock("../BatchDashboard", () => ({
+  default: () => <div data-testid="batches-page">Batches</div>,
+}));
+
+vi.mock("../ReviewQueue", () => ({
+  default: () => <div data-testid="review-page">Review</div>,
+}));
+
+vi.mock("../ExportView", () => ({
+  default: () => <div data-testid="export-page">Export</div>,
 }));
 
 afterEach(() => {
@@ -23,10 +31,10 @@ describe("Root", () => {
     expect(screen.getByTestId("benchmark-page")).toBeInTheDocument();
   });
 
-  it("renders the detect page when hash is #/detect", () => {
-    window.location.hash = "#/detect";
+  it("renders the batches page when hash is #/batches", () => {
+    window.location.hash = "#/batches";
     render(<Root />);
 
-    expect(screen.getByTestId("detect-page")).toBeInTheDocument();
+    expect(screen.getByTestId("batches-page")).toBeInTheDocument();
   });
 });
