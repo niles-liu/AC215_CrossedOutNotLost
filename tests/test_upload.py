@@ -2,7 +2,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import src.backend.app as backend
-from src.backend.storage import LocalStorage
+from src.backend.storage import GcsStorage, LocalStorage
 
 client = TestClient(backend.app)
 
@@ -31,14 +31,36 @@ def test_upload_stores_each_file_and_returns_a_batch(local_store):
     assert all(local_store.get(k) == b"scan bytes" for k in keys)
 
 
+def test_upload_streams_rather_than_reading_whole_files(local_store, monkeypatch):
+    def whole_file(key, data, content_type):
+        raise AssertionError("an upload went to storage as one in-memory bytes object")
+
+    monkeypatch.setattr(local_store, "put", whole_file)
+    r = client.post("/api/upload", files=_files("log-p1.png"))
+    assert r.status_code == 200
+    assert len(local_store.list_prefix(f"uploads/{r.json()['id']}/")) == 1
+
+
 def test_storage_failure_is_an_error_not_a_batch(local_store, monkeypatch):
-    def broken(key, data, content_type):
+    def broken(key, file, content_type):
         raise RuntimeError("no credentials")
 
-    monkeypatch.setattr(local_store, "put", broken)
+    monkeypatch.setattr(local_store, "put_file", broken)
     r = client.post("/api/upload", files=_files("log-p1.png"))
     assert r.status_code == 503
     assert r.json()["detail"] == "Upload storage is unavailable"
+
+
+def test_missing_gcs_credentials_fail_the_upload_not_the_app(monkeypatch):
+    from google.cloud import storage
+
+    def no_credentials(*args, **kwargs):
+        raise RuntimeError("no credentials")
+
+    monkeypatch.setattr(storage, "Client", no_credentials)
+    monkeypatch.setattr(backend, "store", GcsStorage("ac215-test-bucket"))
+    r = client.post("/api/upload", files=_files("log-p1.png"))
+    assert r.status_code == 503
 
 
 def test_unsupported_type_is_refused_before_anything_is_stored(local_store):

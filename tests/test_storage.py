@@ -1,3 +1,5 @@
+import io
+
 import pytest
 
 from src.backend.storage import LocalStorage, make_storage
@@ -39,6 +41,28 @@ def test_put_creates_nested_directories(tmp_path):
     s = LocalStorage(tmp_path)
     s.put("a/b/c/d.bin", b"deep", "application/octet-stream")
     assert (tmp_path / "a" / "b" / "c" / "d.bin").read_bytes() == b"deep"
+
+
+def test_put_file_copies_from_the_start(tmp_path):
+    s = LocalStorage(tmp_path)
+    f = io.BytesIO(b"scan bytes")
+    f.read()
+    s.put_file("a/b.png", f, "image/png")
+    assert s.get("a/b.png") == b"scan bytes"
+
+
+def test_keys_cannot_escape_the_root(tmp_path):
+    s = LocalStorage(tmp_path / "root")
+    outside = tmp_path / "outside.bin"
+    for key in ("../outside.bin", "a/../../outside.bin", str(outside)):
+        with pytest.raises(KeyError):
+            s.put(key, b"x", "application/octet-stream")
+        with pytest.raises(KeyError):
+            s.put_file(key, io.BytesIO(b"x"), "application/octet-stream")
+        with pytest.raises(KeyError):
+            s.get(key)
+    assert not outside.exists()
+    assert s.list_prefix("../") == []
 
 
 def test_make_storage_defaults_to_local(monkeypatch):

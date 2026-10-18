@@ -84,7 +84,7 @@ def upload(files: list[UploadFile]) -> Batch:
     for f, ext in zip(files, exts):
         blob_name = f"uploads/{batch_id}/{uuid.uuid4().hex[:8]}{ext}"
         try:
-            store.put(blob_name, f.file.read(), UPLOAD_CONTENT_TYPES[ext])
+            store.put_file(blob_name, f.file, UPLOAD_CONTENT_TYPES[ext])
         except Exception:
             logger.exception("Upload of %s failed", f.filename)
             raise HTTPException(503, "Upload storage is unavailable")

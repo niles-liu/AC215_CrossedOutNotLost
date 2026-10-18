@@ -13,6 +13,7 @@
 **/*.onnx
 runs/
 data/
+_uploads/
 tests/
 benchmarks/
 milestone-guidelines/
