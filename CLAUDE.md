@@ -74,6 +74,8 @@ G3's HWG split is fixed, and its crops set aside by document, before the first H
 Copy `.env.example` to `.env` (gitignored). Required API keys for frontier benchmarks:
 `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `XAI_API_KEY`, plus `GOVINFO_API_KEY` for G2.
 Credential files (e.g. a GCP service-account JSON) go in `../secrets/`, outside the repo.
+Uploads go to the bucket named by `GCS_BUCKET` (set on GKE by `k8s/configmap.yaml`); unset, they
+go to `UPLOAD_DIR` (default `_uploads/`), so the app runs with no cloud credentials.
 
 ## Deployment
 
