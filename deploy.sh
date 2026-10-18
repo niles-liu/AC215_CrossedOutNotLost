@@ -7,6 +7,7 @@ ZONE="${REGION}-a"
 CLUSTER_NAME="climate-data-rescue"
 REPO_NAME="climate-data-rescue"
 IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO_NAME}/app:latest"
+BUCKET_NAME="ac215-group8-climate-uploads"
 
 echo "==> Setting project to ${PROJECT_ID}"
 gcloud config set project "${PROJECT_ID}"
@@ -14,7 +15,8 @@ gcloud config set project "${PROJECT_ID}"
 echo "==> Enabling required APIs"
 gcloud services enable \
   container.googleapis.com \
-  artifactregistry.googleapis.com
+  artifactregistry.googleapis.com \
+  storage.googleapis.com
 
 echo "==> Creating Artifact Registry repo (if not exists)"
 gcloud artifacts repositories create "${REPO_NAME}" \
@@ -22,6 +24,20 @@ gcloud artifacts repositories create "${REPO_NAME}" \
   --location="${REGION}" \
   --description="Climate Data Rescue images" \
   2>/dev/null || true
+
+echo "==> Creating GCS bucket (if not exists)"
+gcloud storage buckets create "gs://${BUCKET_NAME}" \
+  --project="${PROJECT_ID}" \
+  --location="${REGION}" \
+  --default-storage-class=STANDARD \
+  --uniform-bucket-level-access \
+  --public-access-prevention \
+  2>/dev/null || true
+
+echo "==> Applying bucket CORS and lifecycle rules"
+gcloud storage buckets update "gs://${BUCKET_NAME}" \
+  --cors-file=gcs-cors.json \
+  --lifecycle-file=gcs-lifecycle.json
 
 echo "==> Configuring Docker auth"
 gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet

@@ -24,6 +24,8 @@ deploy = [
     "gunicorn>=22.0",
     "uvicorn>=0.30",
     "fastapi>=0.115",
+    "google-cloud-storage>=3.17.1",
+    "python-multipart>=0.0.32",
 ]
 frontier = [
     "anthropic>=0.40",

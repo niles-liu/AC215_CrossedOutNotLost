@@ -3,6 +3,7 @@ import App from "./App";
 import BatchDashboard from "./BatchDashboard";
 import ExportView from "./ExportView";
 import ReviewQueue from "./ReviewQueue";
+import { uploadFiles } from "./api";
 import { INITIAL_BATCHES, PROJECT } from "./mockBatches";
 import type { Batch, Decision } from "./types";
 
@@ -35,12 +36,12 @@ export default function Root() {
   const routeBatchId = "batchId" in route ? route.batchId : undefined;
   const batch = readyBatches.find((b) => b.id === routeBatchId) ?? readyBatches[0];
 
-  function upload(files: File[]) {
-    const id = `upload-${Date.now()}`;
+  async function upload(files: File[]) {
+    const placeholderId = `upload-${Date.now()}`;
     const pages = Math.max(2, files.length * 3);
     setBatches((bs) => [
       {
-        id,
+        id: placeholderId,
         name: files.length === 1 ? (files[0]?.name ?? "upload") : `${files.length} files`,
         project: PROJECT,
         pages,
@@ -51,23 +52,30 @@ export default function Root() {
       },
       ...bs,
     ]);
-    const timer = setInterval(() => {
-      setBatches((bs) =>
-        bs.map((b) => {
-          if (b.id !== id) return b;
-          const processed = Math.min(1, b.processed + 0.2);
-          if (processed < 1) return { ...b, processed };
-          clearInterval(timer);
-          return {
-            ...b,
-            processed,
-            status: "ready",
-            autoAccepted: pages * 70,
-            queued: Math.ceil(pages * 1.5),
-          };
-        }),
-      );
-    }, 600);
+
+    try {
+      const batch = await uploadFiles(files);
+      setBatches((bs) => bs.map((b) => (b.id === placeholderId ? { ...batch, status: "processing" } : b)));
+      const timer = setInterval(() => {
+        setBatches((bs) =>
+          bs.map((b) => {
+            if (b.id !== batch.id) return b;
+            const processed = Math.min(1, b.processed + 0.2);
+            if (processed < 1) return { ...b, processed };
+            clearInterval(timer);
+            return {
+              ...b,
+              processed,
+              status: "ready",
+              autoAccepted: b.pages * 70,
+              queued: Math.ceil(b.pages * 1.5),
+            };
+          }),
+        );
+      }, 600);
+    } catch {
+      setBatches((bs) => bs.filter((b) => b.id !== placeholderId));
+    }
   }
 
   function decide(itemId: string, decision: Decision | null) {
