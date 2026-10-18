@@ -1,6 +1,7 @@
 # Roadmap
 
-Working plan for MS2 to MS5, as of 2026-10-13. Two tracks are under way; everything under
+Working plan for MS2 to MS5, as of 2026-10-18. Three tracks are under way: backend and benchmark
+(Niles), DevOps (Wilson), and frontend and slides (Vivian). Everything under
 [Open to scope](#open-to-scope) is unclaimed. Every member must be able to explain every part at
 each TF meeting, so whoever builds a piece also walks the others through it.
 
@@ -16,14 +17,18 @@ each TF meeting, so whoever builds a piece also walks the others through it.
   point, review or abstain · O5 table-cell mapping · O6 batch throughput. Stretch: diagonal,
   crossed, circled and blacked-out marks.
 - **Platform: GCP, on the stack the course demos.** Lectures and demos are GCP-first, the course
-  credits are GCP, and MS3 asks for Vertex AI and Cloud Run. The current `k8s/` manifests are an
-  AWS EKS draft and get ported to GKE.
+  credits are GCP, and MS3 asks for Vertex AI and Cloud Run. The app runs on GKE (`k8s/`,
+  `deploy.sh`), and CI deploys every push to `main`.
 - **Graders must run the app without paid services.** Any LLM or VLM step stays on the evaluation
   path or has a free fallback.
-- **AI add-ons, proposed:** the frontier benchmark (it is the SOW's prompted-VLM baseline), an MCP
-  service (the course template has an `mcp-service/` slot), and a VLM second look at flagged or
-  uncertain cells that assists the reviewer and never makes the final call. Ruled out: RAG, an
-  agent running the pipeline, LLM-written summaries.
+- **AI add-ons, proposed:** the frontier benchmark (with its logbook set G4, the SOW's
+  prompted-VLM baseline), an MCP service (the course template has an `mcp-service/` slot), and a
+  VLM second look at flagged or uncertain cells that assists the reviewer and never makes the final
+  call. Ruled out: RAG, an agent running the pipeline, LLM-written summaries.
+- **Routing, the default:** each submitted page goes to the system the frontier benchmark finds
+  best for its kind of page, by a rule its pre-registration fixes as an engineering default: the
+  free system with the fewest misses, and as the paid opt-in the cheapest system not shown to be
+  more than a point worse. Free by default; revisited when the results land.
 
 ## Milestones
 
@@ -38,17 +43,36 @@ All due 10:00 PM ET. MS2 to MS4 are a 15-minute TF presentation plus Q&A on a `m
 
 ## In progress
 
-### Backend + benchmark
+MS2 is due Tue 10/20. `milestone2` matches `main` as of 10/18 (`4dfa8d3`).
 
-MS2:
-- FastAPI service with one real call: upload a page, get back its flagged cells or struck words
-  from `pdf-strikethrough-detect`. It provides the `app:app` entrypoint and `/health` route that
-  the Dockerfile and the k8s probes already expect.
-- Add `pdf-strikethrough-detect` to `pyproject.toml`.
-- Baseline B0: the released package, zero-shot, on logbook cells; the first experiment log.
-- Frontier benchmark stage B1, which costs nothing in API calls: the synthetic page generator, the
-  corpus sampler, the scorer, the harness, then the first pre-registration tag
-  (`benchmarks/frontier/PLAN.md`).
+### Backend + benchmark (Niles)
+
+MS2, done:
+- `POST /api/upload` stores a batch's files in GCS, or in a local directory when `GCS_BUCKET` is
+  unset, so graders need no cloud credentials. It refuses unsupported types, more than 50 files
+  and bodies over 100 MB.
+- The review contract: `model/review.py` mirrors the frontend's `types.ts` key for key, and
+  `tests/test_contract.py` fails when the two drift.
+- Frontier benchmark, on `frontier-benchmark-b1`: stage B1 is done (10/16: smoke tests about $7,
+  the first pre-registration published) and stage B2 is done (10/17: dev runs $61, `prereg-2`
+  frozen). Stage B3, the test run, waits until after MS2. Already in hand for MS2, offline and
+  free: the package zero-shot on 34 printed dev pages, scored by the benchmark's harness
+  (`benchmarks/frontier/results/dev-free-arms/`). These are printed pages, not the SOW's logbook
+  baselines.
+
+MS2, left:
+- `backend/review-api`, branched from `main`: add `pdf-strikethrough-detect` to `pyproject.toml`,
+  and serve detection, batches, review items, decisions and export behind the contract, replacing
+  the frontend's mock data and placeholder page counts. Send Vivian the endpoint list with one
+  example response each; FastAPI's `/docs` covers the rest.
+- Pipeline stage code in `src/pipeline/<stage>/`: preprocess, baseline and evaluate, each run as
+  `python -m pipeline.<stage> --in data/<prev> --out data/<stage>` and writing a `manifest.json`
+  (data version, package version, model sha256, git commit). That command is the contract for
+  Wilson's containers.
+- Zero-shot baseline Z0: the shipped CNN on HWG-test, split by document before anything trains,
+  and on UoS_Data_Rescue dry-bulb cells; the threshold calibrated on HWG-dev; the first
+  experiment log. Stretch: fine-tune on HWG-train.
+- Slide content for Vivian: Z0's results and settings, and the benchmark's B2 dev results.
 
 MS3:
 - A documented, tested API: detection, review decisions, export.
@@ -56,22 +80,56 @@ MS3:
   structured run telemetry (the natural Cloud Logging feed), and loading a model from a GCS URL with
   a sha256 check, so a retrained model can deploy without a package release.
 
-### DevOps
+### DevOps (Wilson)
 
-MS2:
-- GCP project on the course credits; IAM for all three of us; Artifact Registry; GCS buckets.
-- `docker compose` running the pipeline with one command, and a `uv` `pyproject.toml` per container.
-- DVC with a GCS remote, recording the dataset snapshot each container uses.
-- Port `k8s/` from AWS EKS (ALB ingress) to GKE.
+MS2, done:
+- GCP project `ac215-group8`, Artifact Registry and the uploads bucket, set up by `deploy.sh`.
+- `k8s/` ported from AWS EKS to GKE: one e2-medium node and a LoadBalancer service.
+- GitHub Actions: lint, type-check and test both halves on every PR, build the image, and deploy
+  to GKE on each push to `main`. That covers MS4's CI and MS5's CD on merge early.
+
+MS2, left:
+- GKE write access to the uploads bucket. The pod has no service account with storage write, so
+  uploads on GKE probably answer 503 (not yet checked against the cluster).
+- Ingest: HWG and a UoS_Data_Rescue sample into GCS under DVC.
+- DVC with a GCS remote; each stage's `manifest.json` names the data version it read.
+- `docker compose` running ingest → preprocess → baseline → evaluate with one command, each stage
+  its own container with a `Dockerfile` and a `uv` `pyproject.toml`.
+- `samples/`: the compose log, 2–3 input pages and their output.
+- IAM for all three of us, and the screenshot of the running instance (slide 5 of the deck).
 - Secrets: API keys in `.env`; service-account JSON in `../secrets/`, mounted at `/secrets`.
-- The screenshot of the running instance.
+- README's Deployment section still describes the AWS EKS draft.
 
 Later:
 - MS3: Cloud Run deploy, Cloud Logging, a Vertex AI Pipelines workflow (preprocess → train →
   evaluate).
-- MS4: GitHub Actions for build, lint and test, with coverage ≥50% on the API.
-- MS5: Pulumi, GKE with a manual scaling demo, CD on merge, automated retraining behind a
-  promotion gate, coverage ≥70%.
+- MS4: coverage ≥50% on the API, measured in CI.
+- MS5: Pulumi, GKE with a manual scaling demo, automated retraining behind a promotion gate,
+  coverage ≥70%.
+
+### Frontend + slides (Vivian)
+
+MS2, done:
+- The app skeleton: the MS1 wireframe's three screens (batch dashboard, review queue, export with
+  provenance) on mock data, uploads through the real backend, and the benchmark tab. Vitest and
+  Biome run in CI.
+
+MS2, left:
+- The MS2 deck (`docs/slides/ms2/` on `vivian/ms2-slides`, Beamer): fill its `\tbd` and `[TBD]`
+  markers once the pipeline, DVC, `samples/`, Z0 and the screenshot exist, and merge it before
+  `milestone2` is cut. Its "Benchmark results" slide plans logbook and HWG panels: the benchmark
+  reaches logbook cells (G4) only by MS3, and HWG numbers come from Z0, so for MS2 it shows B2's
+  dev results on printed pages.
+
+### Before submitting (Tue 10/20, 10:00 PM ET)
+
+- Bring `frontier-benchmark-b1` into `main`, so the code and results the deck cites are on
+  `milestone2`. A trial merge on 10/18 conflicts only in `.env.example` and `CLAUDE.md`; ruff,
+  format and pytest pass, but the root `mypy .` reports 109 errors in `benchmarks/`, which has its
+  own environment and tests, so exclude it from the root run first.
+- A walkthrough on Monday so everyone can answer on every part; a full run-through on Tuesday
+  afternoon.
+- Move `milestone2` to the final `main` and submit its full commit hash on Canvas.
 
 ## Open to scope
 
@@ -84,24 +142,35 @@ Unclaimed work, as raw material. Each item gives its first milestone and what it
   versions published before G2's cutoff (2026-06-30). G3's HWG split is fixed, and its crops set
   aside by document, before the first HWG training run.
 - **Logbook ingest:** pages for one collection plus the matching Old Weather transcriptions, into
-  GCS under DVC. MS2. See [Data access](#data-access) for which collection.
+  GCS under DVC. MS3; for MS2 the DevOps track ingests a UoS_Data_Rescue sample instead. See
+  [Data access](#data-access) for which collection.
 - **Bill label factory:** GovInfo bill XML marks deleted text, and aligned to the rendered PDF that
-  gives exactly labeled printed strikes. MS2. The benchmark uses the same bills.
+  gives exactly labeled printed strikes. MS2. The benchmark already downloads and aligns them
+  (`python -m bench fetch bills` and `g2 build` in `benchmarks/frontier/`); only Senate reported
+  versions print their struck text.
 - **HWG ingest:** the handwritten strike-out dataset (Zenodo 21560739, CC-BY 4.0), shimmed to the
-  package's crop convention. Its IAM and `SOW` parts ship labels only. MS2.
+  package's crop convention. Its IAM and `SOW` parts ship labels only. Claimed for MS2 by the
+  DevOps track.
 - **Cell mapping (O5):** dry-bulb (and wet-bulb) cells per page, with printed ruling lines told
-  apart from strikes. MS2 needs a first version, maybe a hand-marked column template per ledger
-  format. It blocks labeling, evaluation and the review app.
+  apart from strikes. For MS2, UoS_Data_Rescue's own cell boundaries give the cells; other
+  collections need one of decision 5's approaches. It blocks labeling, evaluation and the review
+  app.
 - **Labeling:** Label Studio over a few hundred hand-verified pages. Label flagged pages plus a
   random sample, so recall stays unbiased. Look-alike marks get their own categories
   (show-through, overwritten digits, archivist marks). Double-label a slice for agreement. Starts
-  at MS2 and runs throughout.
+  at MS2 and runs throughout. About 60 pages, held out of all training, become the frontier
+  benchmark's logbook set G4 (about 10 dev and 50 test pages, about 100 struck cells), due by MS3:
+  chosen by a person rather than by the package's flags, with a quota of pages holding struck
+  cells, and labelled with no arm's output in view, the package's included. Its cell scorer can be
+  the project's own evaluation module, which the MS3 evaluate step reuses.
 
 **Modeling**
-- **Baselines:** B0 is in the backend track. Still open: handwriting recognition with no deletion
-  handling, and the prompted VLM, which comes from the benchmark. By MS3.
-- **Fix CNN saturation:** the shipped CNN outputs 1.0 on clean and struck crops alike, so
-  abstention means nothing until it is fixed. The first modeling experiment.
+- **Baselines:** Z0 is in the backend track. Still open: handwriting recognition with no deletion
+  handling, and the prompted VLM, which comes from the benchmark's G4. By MS3.
+- **Check CNN saturation on handwriting:** on the benchmark's 504 printed dev pages the shipped CNN
+  is not saturated (of the words it scores, 64% get 0.15 or less and 22% exactly 1.0), so the
+  "1.0 on clean and struck crops alike" seen earlier needs measuring on handwritten and logbook
+  crops before abstention is built on it. The first modeling experiment.
 - **O1 handwriting model:** staged transfer, print → HWG → logbooks; split by document, not by
   crop; tracked in W&B, with one Vertex AI training run by MS3.
 - **O2 strike type:** HWG carries a strike-type label.
@@ -113,10 +182,10 @@ Unclaimed work, as raw material. Each item gives its first milestone and what it
   held-out logbook pages. See the K′ problem under [Risks](#risks).
 
 **App**
-- **MS2 skeleton:** a minimal UI (React, as the course demos) with one real call to the API.
-- **Review app (MS4):** the SOW's three screens: collection ingest, the review queue (the core
-  screen), and cell audit with export. Reviewer decisions (take the correction, withdrawn, not
-  struck) become labels, which closes the active-learning loop.
+- **Review app (MS4):** the SOW's three screens, collection ingest, the review queue (the core
+  screen), and cell audit with export, on mock data since MS2 and wired to the API by MS4.
+  Reviewer decisions (take the correction, withdrawn, not struck) become labels, which closes the
+  active-learning loop.
 - **Design doc (MS4):** wireframes, architecture, data flow, sequence diagram, API contract.
 
 **Presentations**
@@ -143,18 +212,23 @@ Checked 2026-10-09.
   with 594k cell boundaries. The best training data for O5.
 - **Redundancy** in these collections was 3 classifications per page, not the SOW's 3–8.
 
-## Decisions still open
+## Decisions
 
-1. Repo layout: adopt `dlops-io/project-setup-template`'s services or keep our own.
+Numbered so other docs can cite them; a settled one stays in place.
+
+1. Repo layout. **Settled:** our own, not `dlops-io/project-setup-template`'s: `src/backend/`,
+   `src/frontend/`, `model/`, and `src/pipeline/<stage>/` for the pipeline.
 2. Where the model code lives: training here and inference changes upstream in the package, or
    everything in the package.
-3. The MS2 cut: the smallest honest demo for 10/20, and whether the baseline is zero-shot only or
-   also trained on HWG.
-4. Which logbook collection (see Data access).
-5. The O5 approach for MS2: hand templates, Label Studio boxes, or table detection trained on UoS.
+3. The MS2 cut. **For MS2:** Z0, zero-shot with the threshold calibrated on HWG-dev, is the must;
+   the HWG fine-tune is the stretch, and moves to Vertex AI for MS3.
+4. Which logbook collection (see Data access). **For MS2:** a UoS_Data_Rescue sample, beside HWG.
+   The collection matched to Old Weather transcriptions is still open.
+5. The O5 approach: hand templates, Label Studio boxes, or table detection trained on UoS. **For
+   MS2:** UoS_Data_Rescue's own cell boundaries.
 6. How K′ is measured, before MS3.
-7. Working agreements: milestone branches with PRs to `main`, GitHub Issues for tasks, a meeting
-   cadence.
+7. Working agreements. **Settled:** PRs to `main`, which CI gates and which deploy on merge;
+   `milestoneN` branches cut from `main`. Still open: GitHub Issues for tasks, a meeting cadence.
 
 ## Risks
 
@@ -162,7 +236,8 @@ Checked 2026-10-09.
 - **The K′ metric:** with no strike flag and blanked disagreements, the SOW's headline metric may
   need redefining. Whether consensus blanks are the struck cells is itself worth testing.
 - **The SOW's "3–8×" redundancy** needs a source, or rewording, before the cost comparison uses it.
-- **Labeling hours:** hand verification and the benchmark's annotation draw on the same people.
+- **Labeling hours:** the benchmark's labelling is Niles's alone (penciled in 10/16), so it no
+  longer draws on the people doing the project's hand verification.
 - **Handwriting transfer may stall.** The SOW's fallback: spend more labels on flagged pages.
 - **Synthetic data gives positives and stroke shapes, not hard negatives;** don't present it as
   hard negatives. Crop accuracy on HWG is not pipeline accuracy.
