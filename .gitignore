@@ -19,6 +19,7 @@ venv/
 
 runs/
 data/
+_uploads/
 
 .DS_Store
 
