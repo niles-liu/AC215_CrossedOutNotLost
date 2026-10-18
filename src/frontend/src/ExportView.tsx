@@ -35,18 +35,22 @@ function buildRows(batch: Batch, decisions: Record<string, Decision>): Row[] {
   return rows.sort((a, b) => a.page - b.page);
 }
 
+// Safari can fail a download whose blob URL is revoked straight after the click; FileSaver.js
+// waits 40 s for the same reason.
+const REVOKE_AFTER_MS = 40_000;
+
 function download(name: string, type: string, content: string) {
   const url = URL.createObjectURL(new Blob([content], { type }));
   const a = document.createElement("a");
   a.href = url;
   a.download = name;
   a.click();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), REVOKE_AFTER_MS);
 }
 
 const csvCell = (v: string | number) => {
   const s = String(v);
-  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 
 interface Props {
