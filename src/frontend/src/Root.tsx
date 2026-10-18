@@ -1,31 +1,130 @@
 import { useEffect, useState } from "react";
 import App from "./App";
-import DetectPage from "./DetectPage";
+import BatchDashboard from "./BatchDashboard";
+import ExportView from "./ExportView";
+import ReviewQueue from "./ReviewQueue";
+import { INITIAL_BATCHES, PROJECT } from "./mockBatches";
+import type { Batch, Decision } from "./types";
 
-function currentRoute() {
-  return window.location.hash === "#/detect" ? "detect" : "benchmark";
+type Route =
+  | { name: "batches" }
+  | { name: "review"; batchId?: string }
+  | { name: "export"; batchId?: string }
+  | { name: "benchmark" };
+
+function parseRoute(): Route {
+  const [, name, batchId] = window.location.hash.split("/");
+  if (name === "batches") return { name: "batches" };
+  if (name === "review") return { name: "review", batchId };
+  if (name === "export") return { name: "export", batchId };
+  return { name: "benchmark" };
 }
 
 export default function Root() {
-  const [route, setRoute] = useState(currentRoute);
+  const [route, setRoute] = useState(parseRoute);
+  const [batches, setBatches] = useState<Batch[]>(INITIAL_BATCHES);
+  const [decisions, setDecisions] = useState<Record<string, Decision>>({});
 
   useEffect(() => {
-    const onChange = () => setRoute(currentRoute());
+    const onChange = () => setRoute(parseRoute());
     window.addEventListener("hashchange", onChange);
     return () => window.removeEventListener("hashchange", onChange);
   }, []);
 
+  const readyBatches = batches.filter((b) => b.status === "ready");
+  const routeBatchId = "batchId" in route ? route.batchId : undefined;
+  const batch = readyBatches.find((b) => b.id === routeBatchId) ?? readyBatches[0];
+
+  function upload(files: File[]) {
+    const id = `upload-${Date.now()}`;
+    const pages = Math.max(2, files.length * 3);
+    setBatches((bs) => [
+      {
+        id,
+        name: files.length === 1 ? (files[0]?.name ?? "upload") : `${files.length} files`,
+        project: PROJECT,
+        pages,
+        status: "processing",
+        processed: 0,
+        autoAccepted: 0,
+        queued: 0,
+      },
+      ...bs,
+    ]);
+    const timer = setInterval(() => {
+      setBatches((bs) =>
+        bs.map((b) => {
+          if (b.id !== id) return b;
+          const processed = Math.min(1, b.processed + 0.2);
+          if (processed < 1) return { ...b, processed };
+          clearInterval(timer);
+          return {
+            ...b,
+            processed,
+            status: "ready",
+            autoAccepted: pages * 70,
+            queued: Math.ceil(pages * 1.5),
+          };
+        }),
+      );
+    }, 600);
+  }
+
+  function decide(itemId: string, decision: Decision | null) {
+    setDecisions((ds) => {
+      const next = { ...ds };
+      if (decision) next[itemId] = decision;
+      else delete next[itemId];
+      return next;
+    });
+  }
+
+  const tabs: { label: string; href: string; active: boolean }[] = [
+    { label: "A. Batches", href: "#/batches", active: route.name === "batches" },
+    {
+      label: "B. Review",
+      href: `#/review/${batch?.id ?? ""}`,
+      active: route.name === "review",
+    },
+    {
+      label: "C. Export",
+      href: `#/export/${batch?.id ?? ""}`,
+      active: route.name === "export",
+    },
+    { label: "Benchmark", href: "#/", active: route.name === "benchmark" },
+  ];
+
   return (
     <>
       <nav className="nav">
-        <a href="#/" className={route === "benchmark" ? "active" : ""}>
-          Benchmark
-        </a>
-        <a href="#/detect" className={route === "detect" ? "active" : ""}>
-          Detect
-        </a>
+        {tabs.map((t) => (
+          <a key={t.label} href={t.href} className={t.active ? "active" : ""}>
+            {t.label}
+          </a>
+        ))}
       </nav>
-      {route === "detect" ? <DetectPage /> : <App />}
+      {route.name === "benchmark" && <App />}
+      {route.name === "batches" && (
+        <BatchDashboard batches={batches} decisions={decisions} onUpload={upload} />
+      )}
+      {route.name === "review" &&
+        (batch ? (
+          <ReviewQueue
+            key={batch.id}
+            batch={batch}
+            batches={readyBatches}
+            decisions={decisions}
+            onDecide={decide}
+          />
+        ) : (
+          <p className="subtitle">No batches are ready for review yet.</p>
+        ))}
+      {route.name === "export" &&
+        (batch ? (
+          <ExportView batch={batch} batches={readyBatches} decisions={decisions} />
+        ) : (
+          <p className="subtitle">No batches are ready to export yet.</p>
+        ))}
     </>
   );
 }

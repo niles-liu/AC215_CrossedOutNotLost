@@ -18,24 +18,41 @@ export interface BenchmarkResponse {
   models: ModelMetrics[];
 }
 
-export type PageSource = "native" | "scanned";
-
-export interface StruckWord {
-  page: number;
-  text: string;
-  bbox_frac: [number, number, number, number];
-  partial: boolean;
-  final: boolean;
-  confidence: number;
+export interface Batch {
+  id: string;
+  name: string;
+  project: string;
+  pages: number;
+  status: "processing" | "ready";
+  processed: number;
+  autoAccepted: number;
+  queued: number;
 }
 
-export interface DetectResult {
-  filename: string;
-  page_count: number;
-  page_sources: PageSource[];
-  words: StruckWord[];
-  passages: string[];
-  markdown: string;
-  clean_text: string;
-  warnings: string[];
+export interface ReviewItem {
+  id: string;
+  batchId: string;
+  page: number;
+  field: string;
+  struck: string;
+  replacement: string;
+  p: number;
+  reason: string;
+  partial: boolean;
+  bbox_frac: [number, number, number, number];
+}
+
+export interface AutoCell {
+  page: number;
+  field: string;
+  value: string;
+}
+
+export type Verdict = "struck" | "not_struck" | "edited";
+
+export interface Decision {
+  verdict: Verdict;
+  value: string;
+  reviewer: string;
+  at: string;
 }
