@@ -31,6 +31,10 @@ Each stage folder has its own `pyproject.toml` and `uv.lock` for its container. 
 needs its own environment for the histogram (matplotlib); without it the stage still writes the
 metrics and the log.
 
+A stage writes into a fresh folder that replaces `--out` only when it succeeds, so a rerun leaves
+no stale file and a crash leaves the last good output. It refuses an `--out` holding anything but
+its own earlier output, and an `--in` that another stage wrote; a refusal exits 2 with the reason.
+
 ## Held-out data
 
 `g4_ineligible.json` lists the pages Z0 has scored. Their flags have been seen, so none can be
