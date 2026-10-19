@@ -1,5 +1,6 @@
 from src.pipeline.preprocess.cells import (
     column_cells,
+    drop_duplicates,
     find_header,
     inset,
     is_column_number,
@@ -85,3 +86,14 @@ def test_inset_never_passes_the_centre():
 
 def test_scale_brings_the_median_cell_to_the_target():
     assert scale_for(READINGS, 20) == 0.5
+
+
+def test_a_reading_annotated_twice_is_kept_once():
+    first, again = cell("54", 195, 600, 365, 640), cell("54", 190, 604, 362, 642)
+    other = cell("55", 195, 640, 365, 680)
+    assert drop_duplicates([first, again, other]) == [first, other]
+
+
+def test_a_zero_height_cell_is_not_in_the_column():
+    flat = cell("70", 195, 400, 365, 400)
+    assert "70" not in texts(column_cells([*TABLE, flat], find_header(TABLE)))

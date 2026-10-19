@@ -11,7 +11,14 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from ..common import read_jsonl, read_manifest, stage_args, write_manifest
+from ..common import (
+    StageError,
+    read_jsonl,
+    require_upstream,
+    stage_args,
+    stage_output,
+    write_manifest,
+)
 from .metrics import SATURATED, per_page, summarize
 
 log = logging.getLogger("pipeline.evaluate")
@@ -66,7 +73,7 @@ def write_log(path: Path, summary: dict[str, Any], baseline: dict[str, Any]) -> 
         "| Measure | Value |",
         "|---|---|",
         f"| Cells scored | {summary['n_scored']} of {summary['n_cells']} "
-        f"({summary['n_unscorable']} too small to crop) |",
+        f"({summary['n_unscorable']} not scorable) |",
         f"| Saturated, score ≥ {SATURATED} | {pct(summary['share_saturated_high'])} |",
         f"| Saturated, score ≤ {round(1 - SATURATED, 3)} | {pct(summary['share_saturated_low'])} |",
         f"| Flagged as struck, ≥ {params['p_hi']} | {pct(summary['share_struck'])} "
@@ -85,29 +92,25 @@ def write_log(path: Path, summary: dict[str, Any], baseline: dict[str, Any]) -> 
     path.write_text("\n".join(lines))
 
 
-def main(argv: list[str] | None = None) -> int:
-    args = stage_args(__doc__ or "", argv)
-    logging.basicConfig(level=logging.INFO, format="%(name)s: %(message)s")
-    baseline = read_manifest(args.in_dir)
-    if baseline is None:
-        log.error("%s has no manifest.json; run the baseline stage first", args.in_dir)
-        return 1
+def run(in_dir: Path, out: Path) -> dict[str, Any]:
+    baseline = require_upstream(in_dir, "baseline")
     p_lo, p_hi = baseline["params"]["p_lo"], baseline["params"]["p_hi"]
-    scores_path = args.in_dir / "scores.jsonl"
+    scores_path = in_dir / "scores.jsonl"
     scores = read_jsonl(scores_path)
     ps = [s["p"] for s in scores]
 
     summary = summarize(ps, p_lo, p_hi)
-    args.out_dir.mkdir(parents=True, exist_ok=True)
     metrics = {**summary, "per_page": per_page(scores, p_hi)}
-    (args.out_dir / "metrics.json").write_text(json.dumps(metrics, indent=2) + "\n")
-    plot([p for p in ps if p is not None], p_lo, p_hi, args.out_dir / "hist.png")
-    write_log(args.out_dir / "log.md", summary, baseline)
+    (out / "metrics.json").write_text(json.dumps(metrics, indent=2) + "\n")
+    scored = [p for p in ps if p is not None]
+    if scored:
+        plot(scored, p_lo, p_hi, out / "hist.png")
+    write_log(out / "log.md", summary, baseline)
     write_manifest(
-        args.in_dir,
-        args.out_dir,
+        in_dir,
+        out,
         "evaluate",
-        [scores_path, args.in_dir / "manifest.json"],
+        [scores_path, in_dir / "manifest.json"],
         {"saturated": SATURATED, "p_lo": p_lo, "p_hi": p_hi},
         package=baseline.get("package"),
         model_sha256=baseline.get("model_sha256"),
@@ -118,6 +121,18 @@ def main(argv: list[str] | None = None) -> int:
         pct(summary["share_struck"]),
         pct(summary["share_saturated_high"]),
     )
+    return summary
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = stage_args(__doc__ or "", argv)
+    logging.basicConfig(level=logging.INFO, format="%(name)s: %(message)s")
+    try:
+        with stage_output(args.out_dir, "evaluate") as out:
+            run(args.in_dir, out)
+    except StageError as e:
+        log.error("%s", e)
+        return 2
     return 0
 
 

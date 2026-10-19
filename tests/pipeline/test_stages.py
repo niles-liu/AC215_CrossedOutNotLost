@@ -16,9 +16,10 @@ READINGS = ["68", "70", "72", "66"]
 STRUCK = 1
 
 
-def make_ingest(root):
+def make_ingest(root, extra=()):
     """One synthetic logbook page in the ingest layout: a split dry-bulb header, a column-number
-    row, and four hourly readings, the second struck through."""
+    row, and four hourly readings, the second struck through. extra rows go into cells.jsonl
+    as they are."""
     uos = root / "uos"
     (uos / "pages").mkdir(parents=True)
     page = Image.new("L", (1600, 1400), 235)
@@ -44,6 +45,8 @@ def make_ingest(root):
     with open(uos / "cells.jsonl", "w") as f:
         for c in cells:
             f.write(json.dumps({"page": STEM, **c}) + "\n")
+        for row in extra:
+            f.write(json.dumps(row) + "\n")
     (root / "manifest.json").write_text(
         json.dumps({"stage": "ingest", "data_version": DATA_VERSION})
     )
@@ -94,3 +97,49 @@ def test_evaluate_writes_the_metrics_and_the_experiment_log(run):
     assert metrics["per_page"][STEM]["cells"] == len(READINGS)
     log = (run / "evaluate" / "log.md").read_text()
     assert DATA_VERSION in log and "pdf-strikethrough-detect 0.12.1" in log
+
+
+def stage(module, root, src, dst):
+    return module.main(["--in", str(root / src), "--out", str(root / dst)])
+
+
+def test_unsafe_and_malformed_rows_are_skipped_and_nothing_escapes(tmp_path):
+    escape = {"page": "../../escape", "box": [760, 100, 920, 300], "text": "DRY BULB"}
+    malformed = [{"page": STEM, "box": [1, 2]}, {"box": [1, 2, 3, 4]}, [1, 2]]
+    make_ingest(tmp_path / "ingest", extra=[escape, *malformed])
+    assert stage(preprocess, tmp_path, "ingest", "preprocess") == 0
+    manifest = json.loads((tmp_path / "preprocess" / "manifest.json").read_text())
+    assert manifest["skipped"] == {"../../escape": "unsafe page name"}
+    assert manifest["malformed_rows"] == 3
+    assert [c["text"] for c in read_jsonl(tmp_path / "preprocess" / "crops.jsonl")] == READINGS
+    assert not list(tmp_path.rglob("escape*")) and not list(tmp_path.parent.glob("escape*"))
+
+
+def test_a_box_running_off_the_page_is_clamped_and_still_scored(tmp_path):
+    past_the_edge = {"page": STEM, "box": [600, 1020, 920, 1600], "text": "64"}
+    make_ingest(tmp_path / "ingest", extra=[past_the_edge])
+    assert stage(preprocess, tmp_path, "ingest", "preprocess") == 0
+    crops = read_jsonl(tmp_path / "preprocess" / "crops.jsonl")
+    assert crops[-1]["text"] == "64"
+    assert all(0 <= v <= 1 for c in crops for v in c["bbox_frac"])
+    assert stage(baseline, tmp_path, "preprocess", "baseline") == 0
+
+
+def test_a_stage_refuses_the_wrong_input_folder(tmp_path):
+    make_ingest(tmp_path / "ingest")
+    assert stage(baseline, tmp_path, "ingest", "baseline") == 2
+    assert stage(evaluate, tmp_path, "ingest", "evaluate") == 2
+    assert not (tmp_path / "baseline").exists() and not (tmp_path / "evaluate").exists()
+
+
+def test_a_stage_refuses_to_overwrite_a_folder_it_did_not_write(tmp_path):
+    make_ingest(tmp_path / "ingest")
+    assert stage(preprocess, tmp_path, "ingest", "ingest") == 2
+    assert (tmp_path / "ingest" / "uos" / "cells.jsonl").exists()
+
+
+def test_a_rerun_leaves_no_stale_file(run):
+    (run / "evaluate" / "stale.png").write_text("from an earlier run")
+    assert stage(evaluate, run, "baseline", "evaluate") == 0
+    assert not (run / "evaluate" / "stale.png").exists()
+    assert (run / "evaluate" / "metrics.json").exists()

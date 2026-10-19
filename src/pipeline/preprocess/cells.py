@@ -39,7 +39,7 @@ def column_cells(
         if DRY_BULB.search(cell.get("text") or ""):
             continue
         x0, y0, x1, y1 = box_of(cell)
-        if x1 <= x0 or (y0 + y1) / 2 <= hy1:
+        if x1 <= x0 or y1 <= y0 or (y0 + y1) / 2 <= hy1:
             continue
         overlap = min(x1, hx1) - max(x0, hx0)
         if overlap >= min_header_cover * (hx1 - hx0) and overlap >= min_cell_share * (x1 - x0):
@@ -54,6 +54,23 @@ def column_cells(
             break
         column.append(cell)
     return column
+
+
+def iou(a: Box, b: Box) -> float:
+    ix = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
+    iy = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+    union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - ix * iy
+    return ix * iy / union if union > 0 else 0.0
+
+
+def drop_duplicates(cells: list[dict[str, Any]], max_iou: float = 0.5) -> list[dict[str, Any]]:
+    """The cells with each double annotation of one reading kept once: a later cell overlapping
+    a kept one by more than max_iou is the same reading (the dataset has a few)."""
+    kept: list[dict[str, Any]] = []
+    for cell in cells:
+        if all(iou(box_of(cell), box_of(k)) <= max_iou for k in kept):
+            kept.append(cell)
+    return kept
 
 
 def is_column_number(cell: dict[str, Any], cells: list[dict[str, Any]]) -> bool:

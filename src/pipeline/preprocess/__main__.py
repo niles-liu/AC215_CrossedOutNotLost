@@ -8,49 +8,108 @@ for audit), <out>/crops.jsonl and <out>/manifest.json.
 import logging
 import sys
 from collections import defaultdict
+from pathlib import Path
+from typing import Any
 
 import numpy as np
-from PIL import Image
+from PIL import Image, UnidentifiedImageError
 
-from ..common import read_jsonl, stage_args, write_jsonl, write_manifest
-from .cells import DRY_BULB, box_of, column_cells, find_header, inset, is_column_number, scale_for
+from ..common import (
+    SAFE_NAME,
+    StageError,
+    read_jsonl,
+    stage_args,
+    stage_output,
+    write_jsonl,
+    write_manifest,
+)
+from .cells import (
+    DRY_BULB,
+    box_of,
+    column_cells,
+    drop_duplicates,
+    find_header,
+    inset,
+    is_column_number,
+    scale_for,
+)
 
 log = logging.getLogger("pipeline.preprocess")
 
 # The CNN's crop margins (5 px across, 7 px down) are set for 200 dpi words, so each page is
 # rescaled until its median dry-bulb cell is about one 200 dpi line tall.
 TARGET_CELL_PX = 40
-# Cell boxes sit on the printed ruling; shrinking them by a little more than the CNN's margin
-# keeps the ruling out of the crop.
+# Shrinking each box by a little more than the CNN's margin keeps the cell's own border out of
+# the crop. Ruling that crosses the digits themselves stays in (experiments/2026-10-18-z0-uos.md).
 INSET_PX = (6, 8)
 MIN_HEADER_COVER = 0.5
 MIN_CELL_SHARE = 0.3
 MAX_GAP = 3.0
+DUPLICATE_IOU = 0.5
 PARAMS = {
     "target_cell_px": TARGET_CELL_PX,
     "inset_px": list(INSET_PX),
     "min_header_cover": MIN_HEADER_COVER,
     "min_cell_share": MIN_CELL_SHARE,
     "max_gap": MAX_GAP,
+    "duplicate_iou": DUPLICATE_IOU,
     "header_pattern": DRY_BULB.pattern,
 }
+EXIF_ORIENTATION = 0x0112
 
 Image.MAX_IMAGE_PIXELS = 400_000_000
 
 
-def main(argv: list[str] | None = None) -> int:
-    args = stage_args(__doc__ or "", argv)
-    logging.basicConfig(level=logging.INFO, format="%(name)s: %(message)s")
+def valid_cell(cell: Any) -> bool:
+    box = cell.get("box") if isinstance(cell, dict) else None
+    return (
+        isinstance(cell, dict)
+        and isinstance(cell.get("page"), str)
+        and isinstance(box, list)
+        and len(box) >= 4
+        and all(isinstance(v, (int, float)) for v in box[:4])
+    )
+
+
+def clamp(v: float) -> float:
+    return min(1.0, max(0.0, v))
+
+
+def load_page(path: Path, scale: float) -> Image.Image:
+    """The page in grey, rescaled. Refuses an EXIF-rotated scan: its cell boxes could be in
+    either orientation."""
+    with Image.open(path) as img:
+        orientation = img.getexif().get(EXIF_ORIENTATION)
+        if orientation not in (None, 1):
+            raise ValueError(f"EXIF orientation {orientation}")
+        size = (max(1, round(img.width * scale)), max(1, round(img.height * scale)))
+        img.draft("L", size)
+        return img.convert("L").resize(size, Image.Resampling.LANCZOS)
+
+
+def run(in_dir: Path, out: Path) -> dict[str, Any]:
     from pdf_strikethrough import word_crop_px
 
-    pages_dir = args.in_dir / "uos" / "pages"
-    cells_path = args.in_dir / "uos" / "cells.jsonl"
+    pages_dir = in_dir / "uos" / "pages"
+    cells_path = in_dir / "uos" / "cells.jsonl"
+    if not cells_path.exists():
+        raise StageError(f"{cells_path} is missing; run the ingest stage first")
     by_page: dict[str, list[dict]] = defaultdict(list)
+    malformed = 0
     for cell in read_jsonl(cells_path):
-        by_page[cell["page"]].append(cell)
+        if valid_cell(cell):
+            by_page[cell["page"]].append(cell)
+        else:
+            malformed += 1
 
-    rows, used, skipped = [], [], {}
+    rows: list[dict[str, Any]] = []
+    used: list[Path] = []
+    skipped: dict[str, str] = {}
+    duplicates = 0
     for stem in sorted(by_page):
+        if not SAFE_NAME.fullmatch(stem):
+            skipped[stem] = "unsafe page name"
+            continue
         image_path = pages_dir / f"{stem}.jpg"
         if not image_path.exists():
             skipped[stem] = "no page image"
@@ -61,6 +120,9 @@ def main(argv: list[str] | None = None) -> int:
             if header
             else []
         )
+        kept = drop_duplicates(column, DUPLICATE_IOU)
+        duplicates += len(column) - len(kept)
+        column = kept
         if column and is_column_number(column[0], by_page[stem]):
             column = column[1:]
         if not column:
@@ -68,23 +130,29 @@ def main(argv: list[str] | None = None) -> int:
             continue
 
         scale = scale_for(column, TARGET_CELL_PX)
-        with Image.open(image_path) as img:
-            size = (round(img.width * scale), round(img.height * scale))
-            img.draft("L", size)
-            gray = img.convert("L").resize(size, Image.Resampling.LANCZOS)
-        args.out_dir.joinpath("pages").mkdir(parents=True, exist_ok=True)
-        gray.save(args.out_dir / "pages" / f"{stem}.png")
+        try:
+            gray = load_page(image_path, scale)
+        except (OSError, ValueError, UnidentifiedImageError, Image.DecompressionBombError) as e:
+            skipped[stem] = f"unreadable page image: {e}"
+            continue
+        (out / "pages").mkdir(exist_ok=True)
+        gray.save(out / "pages" / f"{stem}.png")
         page = np.asarray(gray)
-        width, height = size
+        width, height = gray.size
 
         for row, cell in enumerate(column):
             x0, y0, x1, y1 = (v * scale for v in box_of(cell))
             bx0, by0, bx1, by1 = inset((x0, y0, x1, y1), *INSET_PX)
-            bbox_frac = (bx0 / width, by0 / height, bx1 / width, by1 / height)
+            bbox_frac = (
+                clamp(bx0 / width),
+                clamp(by0 / height),
+                clamp(bx1 / width),
+                clamp(by1 / height),
+            )
             cell_id = f"{stem}-r{row:02d}"
             crop = word_crop_px(page, bbox_frac)
             if crop is not None:
-                crop_path = args.out_dir / "crops" / stem / f"{cell_id}.png"
+                crop_path = out / "crops" / stem / f"{cell_id}.png"
                 crop_path.parent.mkdir(parents=True, exist_ok=True)
                 Image.fromarray(np.clip(crop, 0, 255).astype(np.uint8)).save(crop_path)
             rows.append(
@@ -102,20 +170,40 @@ def main(argv: list[str] | None = None) -> int:
         log.info("%s: %d dry-bulb cells, scale %.3f", stem, len(column), scale)
 
     if not rows:
-        log.error("no dry-bulb cells on any page; skipped: %s", skipped)
-        return 1
-    write_jsonl(args.out_dir / "crops.jsonl", rows)
+        raise StageError(f"no dry-bulb cells on any page; skipped: {skipped}")
+    write_jsonl(out / "crops.jsonl", rows)
     write_manifest(
-        args.in_dir,
-        args.out_dir,
+        in_dir,
+        out,
         "preprocess",
         [cells_path, *used],
         PARAMS,
         n_pages=len(used),
         n_cells=len(rows),
+        duplicates_dropped=duplicates,
+        malformed_rows=malformed,
         skipped=skipped,
     )
-    log.info("%d cells from %d pages; %d pages skipped", len(rows), len(used), len(skipped))
+    log.info(
+        "%d cells from %d pages; %d pages skipped, %d duplicate cells and %d malformed rows dropped",
+        len(rows),
+        len(used),
+        len(skipped),
+        duplicates,
+        malformed,
+    )
+    return {"n_cells": len(rows), "skipped": skipped}
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = stage_args(__doc__ or "", argv)
+    logging.basicConfig(level=logging.INFO, format="%(name)s: %(message)s")
+    try:
+        with stage_output(args.out_dir, "preprocess") as out:
+            run(args.in_dir, out)
+    except StageError as e:
+        log.error("%s", e)
+        return 2
     return 0
 
 
