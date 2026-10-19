@@ -216,7 +216,7 @@
     \node[box,fill=redtint,minimum width=4.6cm,minimum height=0.9cm] (pkg) at (11.4,0.65)
       {\textbf{pdf-strikethrough-detect}};
     \draw[flow] (ui) -- (api);
-    \draw[flow,dashed] (api) -- node[above,font=\scriptsize\itshape,text=muted]{[TBD]} (pkg);
+    \draw[flow,dashed] (api) -- node[above,font=\scriptsize\itshape,text=muted]{MS3} (pkg);
     \draw[strike,dashed,line width=0.7pt] (p2.south) -- (p2.south |- pkg.north);
     \node[anchor=west,font=\scriptsize\itshape,text=strike] at (9.2,1.45) {same package};
   \end{tikzpicture}
@@ -229,10 +229,10 @@
   \vspace{0.2cm}
   \begin{tikzpicture}
     \foreach \i/\n/\fill/\out in {
-      0/ingest/tint/{Raw pages and crops in GCS},
-      1/preprocess/tint/{Crops, split by document},
-      2/baseline/bluetint/{A StrikeNet score per crop},
-      3/evaluate/tint/{Metrics and a run log}} {
+      0/ingest/tint/{UoS pages and cell boxes},
+      1/preprocess/tint/{Dry-bulb cells, rescaled for the CNN},
+      2/baseline/bluetint/{A score per cell, shipped CNN},
+      3/evaluate/tint/{Metrics, histogram, run log}} {
       \node[rounded corners=1.5mm,fill=\fill,inner sep=3mm,anchor=north west] (s\i) at (\i*3.65,0)
         {\parbox[t][1.6cm][t]{2.75cm}{\raggedright{\normalsize\ttfamily\bfseries \n}\par\vspace{2.5mm}
          {\small \out}}};
@@ -268,162 +268,164 @@ evaluate-1   | [TBD]
 \end{codebox}
     \end{column}
     \begin{column}{0.47\textwidth}
-      \hd{\small Output for one sample page}\par\vspace{1mm}
+      \hd{\small Baseline output: three cells of one page}\par\vspace{1mm}
 \begin{codebox}
 \begin{verbatim}
-{"filename": "<sample page>",
- "words": [
-   {"page": 1, "text": "<struck>",
-    "bbox_frac": [...],
-    "partial": false,
-    "confidence": <p>}]}
+// scores.jsonl
+{"id": "Bear-AG-29-1940-09_6-r03",
+ "page": "Bear-AG-29-1940-09_6",
+ "p": 0.028527, "verdict": "clean"}
+{"id": "Bear-AG-29-1940-09_6-r04",
+ "page": "Bear-AG-29-1940-09_6",
+ "p": 0.976069, "verdict": "struck"}
+{"id": "Bear-AG-29-1940-09_6-r05",
+ "page": "Bear-AG-29-1940-09_6",
+ "p": 0.111982, "verdict": "clean"}
 \end{verbatim}
 \end{codebox}
     \end{column}
   \end{columns}
-  \source{\tbd{Commit the full log, 2–3 input pages and their output JSON to \texttt{samples/}}.
-    Output fields follow \texttt{model/detect.py}.}
+  \source{Output format: \texttt{src/pipeline/README.md}. \tbd{Commit the full log, 2–3 input
+    pages and their output to \texttt{samples/}}}
 \end{frame}
 
 % 9 Data ------------------------------------------------------------------
-\begin{frame}{Two labelled sources, split by document before any training}
+\begin{frame}{One dataset at MS2: UoS logbook pages}
   \vspace{0.2cm}
   \begin{columns}[T,onlytextwidth]
     \begin{column}{0.485\textwidth}
-      \begin{card}[height=3.6cm]
-        {\rmfamily\bfseries\Large HWG}\par\vspace{1mm}
+      \begin{card}[height=4.2cm]
+        {\rmfamily\bfseries\Large UoS\_Data\_Rescue v1.0}\par\vspace{1mm}
         \begin{itemize}
-          \item Handwritten word crops, struck or clean
-          \item Labelled by strike type
-          \item Zenodo, CC-BY 4.0
-        \end{itemize}
-      \end{card}
-    \end{column}
-    \begin{column}{0.485\textwidth}
-      \begin{card}[height=3.6cm]
-        {\rmfamily\bfseries\Large UoS\_Data\_Rescue}\par\vspace{1mm}
-        \begin{itemize}
-          \item 1,113 logbook pages, US naval logs included
+          \item 1,113 logbook images
           \item 594k cell boundaries
           \item Zenodo, CC-BY 4.0
         \end{itemize}
       \end{card}
     \end{column}
+    \begin{column}{0.485\textwidth}
+      \begin{card}[colback=bluetint,colframe=bluetint,height=4.2cm]
+        {\rmfamily\bfseries\Large What Z0 uses}\par\vspace{1mm}
+        \begin{itemize}
+          \item 48 US naval pages: USS Bear (Sept 1940) and USS Tennessee (Jan 1946)
+          \item The dry-bulb column: 835 hourly readings on 40 pages (the other 8 have none)
+        \end{itemize}
+      \end{card}
+    \end{column}
   \end{columns}
-  \vspace{0.3cm}
-  \begin{card}[colback=redtint,colframe=redtint]
-    \textbf{Never train on held-out data:} benchmark test pages stay out of every training run.
-  \end{card}
 \end{frame}
 
 % 10 Versioning -----------------------------------------------------------
 \begin{frame}[fragile]{Every result traces to one data snapshot and one model hash}
   \vspace{0.2cm}
   \begin{columns}[c,onlytextwidth]
-    \begin{column}{0.52\textwidth}
-\begin{codebox}[fontupper=\ttfamily\small\color{codefg}]
+    \begin{column}{0.55\textwidth}
+\begin{codebox}
 \begin{verbatim}
-// manifest.json, one per stage
+// baseline/manifest.json, shortened
 {
-  "data_version": "dvc:<rev>",
+  "stage": "baseline",
+  "git_commit": "0bc8cd6...",
+  "data_version":
+    "zenodo:...15730546 md5:4a80004d...",
+  "inputs": {"crops.jsonl": "<sha256>", ...},
+  "params": {"p_lo": 0.15, "p_hi": 0.85},
   "package": "0.12.1",
-  "model_sha256": "fac2c51b...",
-  "git_commit": "<sha>"
+  "model_sha256": "fac2c51b..."
 }
 \end{verbatim}
 \end{codebox}
     \end{column}
-    \begin{column}{0.43\textwidth}
+    \begin{column}{0.4\textwidth}
       \begin{itemize}\addtolength{\itemsep}{0.5em}
+        \item \textbf{Every stage writes a manifest:} the sha256 of each file it read, its
+          parameters and the code's commit.
+        \item The data version starts at ingest and is copied into every stage's manifest.
         \item \textbf{DVC + GCS} hold the data; git holds the pointers. \tbd{confirm remote}
-        \item \textbf{The benchmark already pins} the package (0.12.1) and checks its model by sha256.
       \end{itemize}
     \end{column}
   \end{columns}
-  \source{\tbd{Confirm the manifest fields once the pipeline writes them}}
 \end{frame}
 
 % 11 Z0 design ------------------------------------------------------------
-\begin{frame}{Z0 asks whether the shipped CNN separates struck from clean handwriting}
+\begin{frame}{Z0: does the shipped CNN, untouched, separate struck from clean readings?}
   \vspace{0.2cm}
-  \zstep{1}{Score HWG-test}{Labelled, so no hand-labelling needed}{Run}{fix}
-  \zstep{2}{Score logbook dry-bulb cells}{Do the scores saturate?}{Run}{fix}
-  \zstep{3}{Calibrate the threshold on HWG-dev}{Never on test}{Must}{fix}
-  \zstep{4}{Fine-tune on HWG-train}{Same script moves to Vertex AI in MS3}{Stretch}{muted}
+  \zstep{1}{Find the dry-bulb column}{From each page's annotated header}{Done}{fix}
+  \zstep{2}{Rescale each page}{Median cell to 40 px, the CNN's 200 dpi scale}{Done}{fix}
+  \zstep{3}{Score every reading}{Shipped CNN, nothing trained or tuned}{Done}{fix}
+  \zstep{4}{Hand-label the flags}{To measure precision}{Next}{muted}
   \vspace{0.2cm}
   \begin{card}[colback=bluetint,colframe=bluetint]
-    \small An early check saw the CNN give \textbf{1.0 to clean and struck crops alike}; on printed
-    pages it does not saturate.
+    \small\textbf{Z0 is the starting point:} every later model has to beat it on the same cells.
   \end{card}
 \end{frame}
 
 % 12 Hyperparameters ------------------------------------------------------
-\begin{frame}{Z0 keeps the shipped model fixed and tunes only the threshold}
+\begin{frame}{Z0 keeps the shipped model as is}
   \vspace{0.2cm}
   \renewcommand{\arraystretch}{1.45}
   \begin{tabularx}{\textwidth}{@{}>{\bfseries}p{4.2cm}>{\raggedright\arraybackslash}X@{}}
     \hd{Setting} & \hd{Value} \\ \midrule
     Package & pdf-strikethrough-detect 0.12.1, from PyPI \\
-    Model & StrikeNet ONNX, sha256 \texttt{fac2c51b...} \\
+    Model & StrikeNet v3-corpus, sha256 \texttt{fac2c51b...} \\
     Confidence band & 0.15–0.85, as shipped \\
-    Threshold & Calibrated on HWG-dev: \tbd{value} \\
-    Data & HWG test split, by document: \tbd{dvc rev} \\
-    Fine-tune (stretch) & Learning rate, epochs, batch size: \tbd{TBD} \\
+    Preprocess & Median cell rescaled to 40 px; boxes inset 6 $\times$ 8 px \\
+    Data & UoS v1.0, 40 pages, 835 dry-bulb readings \\
+    Training & None at MS2 (no labels yet) \\
     \bottomrule
   \end{tabularx}
 \end{frame}
 
 % 13 Z0 results -----------------------------------------------------------
-\begin{frame}{Z0 results: \tbd{state the finding in one line}}
+\newcommand{\zcrop}[2]{%
+  \fcolorbox{rule}{white}{\includegraphics[height=0.95cm]{figures/#1}}\enspace
+  {\small #2}\par\vspace{1.5mm}}
+\begin{frame}{Z0: the CNN doesn't saturate, but its flags are mostly printed ruling}
   \vspace{0.2cm}
   \begin{columns}[T,onlytextwidth]
-    \begin{column}{0.53\textwidth}
-      \begin{tikzpicture}
-        \draw[grey,dashed,fill=white] (0,0) rectangle (7.6,4.2);
-        \node[align=center,font=\small\itshape,text=muted] at (3.8,2.1)
-          {[TBD] Score histograms, struck vs clean};
-      \end{tikzpicture}
+    \begin{column}{0.48\textwidth}
+      \hd{\small Three flagged cells, with their scores}\par\vspace{2mm}
+      \zcrop{z0-flag-ruling.png}{Printed ruling · 1.00}
+      \zcrop{z0-flag-clean.png}{Clean reading · 0.99}
+      \zcrop{z0-flag-strike.png}{Possible strike · 0.98}
     \end{column}
-    \begin{column}{0.42\textwidth}
+    \begin{column}{0.47\textwidth}
       \renewcommand{\arraystretch}{1.5}
       \begin{tabularx}{\linewidth}{@{}>{\bfseries\raggedright\arraybackslash}Xr@{}}
-        \hd{HWG-test} & \\ \midrule
-        AUROC & \tbd{TBD} \\
-        F1, calibrated & \tbd{TBD} \\
-        Scores at 1.0 & \tbd{TBD} \\
+        \hd{Dry-bulb readings} & \hd{Share} \\ \midrule
+        Readings scored & 835 \\
+        Flagged as struck ($\geq$ 0.85) & 4.3\% (36) \\
+        Unsure & 10.3\% \\
+        Clear ($\leq$ 0.15) & 85.4\% \\
+        Score $\geq$ 0.999 & 0.7\% \\
         \bottomrule
       \end{tabularx}
-      \vspace{0.4cm}
-
-      \small\textbf{Next:} if the scores separate, calibrate; if they saturate, fine-tune.
     \end{column}
   \end{columns}
+  \vfill
+  {\small From a visual pass, not hand labels: \textbf{about ten flags are printed ruling, and at
+    most one is a real strike.}\par}
 \end{frame}
 
 % 14 Experiment logs -------------------------------------------------------
-\begin{frame}[fragile]{Each run gets a markdown log; the benchmark keeps its own}
+\begin{frame}{Each run writes a log, and the log sets the next iteration}
   \vspace{0.2cm}
   \begin{columns}[c,onlytextwidth]
-    \begin{column}{0.48\textwidth}
-\begin{codebox}[fontupper=\ttfamily\small\color{codefg}]
-\begin{verbatim}
-# Z0 on HWG-test
-data:    dvc:<rev>
-model:   fac2c51b...
-params:  threshold
-metrics: AUROC, F1
-next:    calibrate or fine-tune
-\end{verbatim}
-\end{codebox}
+    \begin{column}{0.58\textwidth}
+      \fcolorbox{rule}{white}{\includegraphics[width=0.96\linewidth]{figures/z0-hist.png}}\par
+      \vspace{1mm}
+      {\tiny\color{muted}\texttt{experiments/2026-10-18-z0-uos.md}\par}
     \end{column}
-    \begin{column}{0.47\textwidth}
-      {\rmfamily\bfseries\fontsize{30}{34}\selectfont 2,472\par}
-      {\small\color{muted}model answers logged in benchmark stage B2, on printed pages\par}
-      \vspace{0.4cm}
-      \begin{itemize}
-        \item \textbf{Prompt R2} is best for every provider
-        \item It moves at most 7 points run to run
-      \end{itemize}
+    \begin{column}{0.38\textwidth}
+      \hd{\small Next iteration}\par\vspace{2mm}
+      \renewcommand{\arraystretch}{1.6}
+      \begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}X@{}}
+        \numdot{1} & Remove the printed ruling before scoring. \\
+        \numdot{2} & Score each cell at a few nearby scales. \\
+        \numdot{3} & Hand-label the 36 flags and 100 random cells. \\
+        \numdot[muted]{4} & \textbf{MS3:} fine-tune on handwritten crops, with ruling as hard
+          negatives. \\
+      \end{tabularx}
     \end{column}
   \end{columns}
 \end{frame}
@@ -455,13 +457,14 @@ next:    calibrate or fine-tune
 \end{frame}
 
 % 17 Benchmark ------------------------------------------------------------
-\begin{frame}{The frontier benchmark is our pre-registered prompted-VLM baseline}
+\begin{frame}{We're also testing frontier vision models on the same task}
   \vspace{0.2cm}
   \begin{columns}[T,onlytextwidth]
     \begin{column}{0.36\textwidth}
       \begin{itemize}\addtolength{\itemsep}{0.5em}
-        \item Rules archived on Zenodo before any test page
-        \item Next: the test run, then logbook cells by MS3
+        \item Ten models from Anthropic, Google, OpenAI and xAI, prompted to transcribe the page
+          and mark struck-through text
+        \item Results at MS3, alongside logbook pages
       \end{itemize}
     \end{column}
     \begin{column}{0.6\textwidth}
@@ -479,53 +482,23 @@ next:    calibrate or fine-tune
       \end{tikzpicture}
     \end{column}
   \end{columns}
-  \source{Printed pages, not logbooks. Source: \texttt{benchmarks/frontier/results/dev-free-arms}.}
+  \source{Printed pages, not logbooks. Source: branch \texttt{frontier-benchmark-b1},
+    \texttt{benchmarks/frontier/results/dev-free-arms}.}
 \end{frame}
 
-% 18 Benchmark results (placeholder) --------------------------------------
-\begin{frame}{Benchmark results: \tbd{headline finding}}
-  \vspace{0.1cm}
-  {\small\color{muted}Suggested panels, filled from the B3 test run and the logbook set (G4)\par}
-  \vspace{0.25cm}
-  \panel{Leakage on logbook cells}{Struck values each system passes as live: the SOW's K$'$}{[TBD] bar chart}\hfill
-  \panel{Cost against leakage}{\$ per 1,000 cells, log axis: sets the app's routing default}{[TBD] scatter}\par
-  \vspace{0.3cm}
-  \panel{Handwritten crops, by strike type}{HWG: where models should beat the shipped CNN}{[TBD] grouped bars}\hfill
-  \panel{Review load at a fixed recall}{Share of cells a coordinator must check}{[TBD] curve}
-\end{frame}
-
-% 19 Benchmark tab --------------------------------------------------------
-\begin{frame}{The benchmark tab already reads its numbers from the API}
-  \vspace{0.1cm}
-  \begin{columns}[c,onlytextwidth]
-    \begin{column}{0.62\textwidth}
-      \begin{tikzpicture}
-        \node[inner sep=0pt,draw=rule] (img) {\includegraphics[width=\linewidth]{figures/benchmark-tab.png}};
-        \node[fill=strike,text=white,font=\small\bfseries,rounded corners=1mm,inner sep=2mm,
-          anchor=north east] at ([xshift=-2mm,yshift=-2mm]img.north east) {SAMPLE DATA, NOT RESULTS};
-      \end{tikzpicture}
-    \end{column}
-    \begin{column}{0.33\textwidth}
-      \begin{itemize}\addtolength{\itemsep}{0.5em}
-        \item \texttt{GET /api/metrics} serves it today from a sample file.
-        \item \textbf{Next:} load the B3 results instead.
-        \item Swap accuracy for \textbf{leakage, cost and seconds per cell.}
-      \end{itemize}
-    \end{column}
-  \end{columns}
-\end{frame}
-
-% 20 MS3 ------------------------------------------------------------------
+% 18 MS3 ------------------------------------------------------------------
 \begin{frame}{MS3 moves training onto Vertex AI and serving onto Cloud Run}
   \vspace{0.2cm}
   \renewcommand{\arraystretch}{1.5}
   \begin{tabularx}{\textwidth}{@{}>{\bfseries}p{4.6cm}>{\raggedright\arraybackslash}X@{}}
     \hd{Requirement} & \hd{Plan, due Thu 11/12} \\ \midrule
-    W\&B & Every Z0 and fine-tune run \\
-    Vertex AI training & The HWG fine-tune \\
+    W\&B & Every Z0 iteration and fine-tune run \\
+    Vertex AI training & Fine-tune the CNN on handwritten crops (HWG), with printed ruling as hard
+      negatives \\
     Vertex AI Pipelines & preprocess $\rightarrow$ train $\rightarrow$ evaluate \\
     Cloud Run + Logging & The detection API \\
-    Data & Logbook cells labelled for the benchmark \\
+    Data & Hand-labelled logbook cells \\
+    App & The review API in place of the mock data \\
     \bottomrule
   \end{tabularx}
 \end{frame}
