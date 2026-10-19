@@ -2,8 +2,11 @@
 
 Each change to a rule of [PREREG.md](PREREG.md) after `prereg-1`: the date, what changed, why,
 and the results both ways (PREREG.md, Operations). The first three came out of stage B2's pilot,
-on dev pages, before any test page was touched; the fourth out of the test run's reports, and the
-fifth out of its audit.
+on dev pages, before any test page was touched; the fourth out of the test run's reports, the fifth
+out of its audit, and the sixth records audit answers changed after labelling. A run's folder,
+`runs/<run>/`, is published as `frontier/<run>/` in the Hugging Face dataset
+`niles-liu/strikethrough-benchmark`, without its logs and batch records and with two account IDs
+scrubbed, as the dataset's card says.
 
 ## 1. How a page is scored
 
@@ -27,7 +30,7 @@ Furniture; `bench/score.py`, `bench/g2.py`.
   words. It is drawn, not text, so the ground truth had lacked them.
 
 G1's ground truth and every page list and sample are unchanged (`g1 check`, and the dev pages
-redraw as `config/dev_pages.json`). G2's gains the seal's 130 words on its 26 first pages and is
+redraw as `config/prereg1.json` lists them). G2's gains the seal's 130 words on its 26 first pages and is
 otherwise identical (`g2 check`).
 
 **Why.** Each rule as written charged a reader for reading the page right, and P-native, which
@@ -227,11 +230,12 @@ reading "§" as "S" inside a token glued to its neighbours, which a join must eq
 question 2 the key was wrong on two G1 words: "CO2CO2", whose struck "CO2" is the second, and
 "Eaffects", struck in two places.
 
-**Results both ways.** The test stage, scored as frozen (`75574f6`) and with this change. G1's
+**Results both ways.** The test stage, scored as frozen (`75574f6`, the `prereg-2` code) and with
+this change. G1's
 relabel, in the rescore on `c29474f`, moves none of the figures below.
-- **Endpoints:** no claim changes its verdict. On G2, endpoint 2's p falls from 0.0058 to 0.0001
-  for Opus 5.5 and from 0.0027 to 0.0001 for GPT-6 Astra; endpoint 4's for Grok 4.7 rises from
-  0.50 to 1.
+- **Endpoints:** no claim changes its verdict. On G2, endpoint 2's p before the Holm adjustment
+  falls from 0.0058 to 0.0001 for Opus 5.5 and from 0.0027 to 0.0001 for GPT-6 Astra; endpoint 4's
+  for Grok 4.7 rises from 0.50 to 1.
 - **Routes:** each page kind keeps its systems. For handwriting, P-scan's leakage falls from 31.6%
   to 29.5% and Gemini 4 Argon's (R5, C2) from 6.0% to 5.6%, its misses from 17.8% to 17.6%, while
   their inserted tokens per 1,000 rise from 160.9 to 163.3 and from 6.4 to 6.6: the tokens no
@@ -283,3 +287,32 @@ relabel, in the rescore on `c29474f`, moves none of the figures below.
 | Opus 5.5 R2 C2 | G5 | 11.2% → 10.0% | 28.0% → 27.4% | = | = |
 | Sonnet 5.5 R0 C2 | G5 | 17.6% → 15.1% | = | = | = |
 | Sonnet 5.5 R2 C2 | G5 | 11.8% → 10.7% | = | = | = |
+
+## 6. Audit answers changed after labelling
+
+**2026-10-19, from the audits.** PREREG.md, The audit.
+
+**What changed.**
+- **G1's error-rate sample.** One answer, i055, a live word labelled "struck", was corrected to "not
+  struck" as a misclick at 05:19 UTC, after every stage of the test run was scored (05:08 to
+  05:16 UTC); PREREG has the sample labelled before any answer is scored. In `runs/g1-audit/`,
+  `A.csv` is as labelled, and `A-corrected.csv` carries the fix, with `correction.txt`.
+- **The test audit.** After labelling, the author checked each item against the whole page and the
+  whole output, beyond the audit page PREREG names, and changed 24 answers: 3 blanks filled, 17
+  answers to question 3 from no to yes, and 4 from yes to no. In `runs/test/audit/`, `A.csv` is as
+  labelled, and `A-reviewed.csv` carries the changes, each listed in `review.txt`.
+
+**Why.** The word i055 names is not struck on its page. The audit page shows a crop around each
+word and an excerpt of the output: the crops did not show charts, photos or a model's own text,
+and some excerpts were hard to read, so some answers judged what the page could not show.
+
+**Results both ways.**
+- **G1's error rate:** live words wrong in the key, 1 of 200 as labelled (0.5%, 95% interval 0.1%
+  to 2.8%) and 0 of 200 corrected (up to 1.9%); struck words, 0 of 200 either way. Nothing else
+  reads the sample.
+- **The test audit:** question 3's "no" answers (the scorer read the output wrong) are 65 as
+  labelled and 52 reviewed; question 2's (the key is wrong) are i077 and i106 either way, so the
+  relabel is the same. Four of deviation 5's 32 fixes rest on answers the review changed to "no":
+  the two ties (i048, i100) and two of the three live parts (i045, i060). PREREG has every "no"
+  fixed at its source, but 20 of the 52 are not: the 18 words the key lacks, the misread the rule
+  scores as written, and the token glued to its neighbours (deviation 5, Why).
