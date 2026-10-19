@@ -62,14 +62,14 @@ at list price; B1–B3 $560.75 against the $1,150 cap). The test cells' 11,833 a
 `length`, 2 `parse_error` and 2 `refusal`. No model drifted, and each used 0.96 days of its window.
 The free arms' cost and latency passes ran 10/18 on an otherwise idle machine. G1's error-rate
 sample, labelled before anything was scored, has 0 of 200 struck and 0 of 200 live words wrong (95%
-up to 1.9%; one misclick corrected, `runs/g1-audit/correction.txt`). Every stage is scored on
-`75574f6`; deviation 4 fixed the canary report. Before the audits (`runs/test/`):
+up to 1.9%; one misclick corrected, `runs/g1-audit/correction.txt`). Deviation 4 fixed the canary
+report. Every B3 stage is rescored on `c29474f`, with deviation 5 and G1's relabel (`runs/test/`):
 
 | Page kind | Free default (misses) | Paid option (misses, $ per 1,000 pages at list) |
 |---|---|---|
 | Born-digital | P-native (11.4%) | Opus 5.5, R2 on C1 (0.1%, $18.52) |
 | Images of print | P-scan (22.3%) | Haiku 5.5, R2 on C2 (1.3%, $0.78) |
-| Handwriting | P-scan (98.4%) | Gemini 4 Argon, R5 on C2 (17.8%, $156.72) |
+| Handwriting | P-scan (98.4%) | Gemini 4 Argon, R5 on C2 (17.6%, $156.72) |
 
 On G2: endpoint 1 holds for Grok 4.7 alone (Opus 5.5 leaks less than the package on both inputs);
 endpoint 2 for Opus 5.5 and GPT-6 Astra; on endpoint 3 Opus 5.5, Gemini 4 Argon and GPT-6 Astra
@@ -78,13 +78,15 @@ beat P-scan's F1 by about 6 points and P-scan beats Grok 4.7; endpoint 4 holds f
 The test audit is labelled (160 items; 24 answers changed after a check against whole pages and
 outputs, each in `runs/test/audit/review.txt`). The scorer read 52 outputs wrong: deviation 5 fixes
 32, which changes no endpoint's verdict and no route's system; 18 read text the key doesn't hold.
-The key was wrong on two G1 words, which go to the relabel.
+The key was wrong on two G1 words. G1's relabel corrected both and kept the key's label on the one
+word three flagships dispute; it moves none of the numbers above (`runs/test/g1-relabel/`;
+`review.txt` there has one answer the author confirmed, rewritten with tildes).
 
 | Material | Status |
 |---|---|
 | **Models** | Ten, pinned in `config/models.toml` (IDs confirmed by smoke answers, cutoffs, C1 routes); G2's cutoff is 2026-06-30. Vertex batches run in `us` (`global` is refused); Azure bills GPT-6's cache writes at 1.25 times input, so B3 sends GPT-6 with the cache off (`prompt_cache`); xAI spends prepaid credit. |
 | **G0** synthetic redlines | 21 dev and 53 test pages, byte-identical on a rebuild. |
-| **G1** public redlines | 2 dev documents (477 pages), 7 test (73 pages); the error-rate sample is drawn. |
+| **G1** public redlines | 2 dev documents (477 pages), 7 test (73 pages); the error-rate sample is drawn; the relabel corrected two test words (`data/gt/G1-corrections.jsonl`). |
 | **G2** US Congress bills | 45 test bills (6 strict), 51 pages; dev: 3 bills, 6 pages. |
 | **G5** BRESSAY | 143 test pages (133 struck, 10 strike-free); R0 runs on a 50-page core. |
 | **G4** logbooks | Outlined in PREREG (cell crops, about 10 dev and 50 test pages), paid from the reserve, due MS3 (Thu 11/12). |
@@ -92,18 +94,14 @@ The key was wrong on two G1 words, which go to the relabel.
 | **Inputs** | C1, C1′, C2 and C2-tiled for G0–G2's 681 pages; C2 and C2-tiled for G5's 143. |
 | **Free arms** | Run on all 504 dev pages; P-scan failed G1-dev `p111` (deviation 2). On one thread a scan arm takes 7 to 11 CPU-seconds a page, the others a third of a second or less; runs on several workers are not priced. The test pages' cost and latency passes ran 10/18. |
 | **Prompts** | R0–R6, three paraphrases each; R6's examples from `G0.dev-002.p0`; dev lists of 34, 24, 20 and 10 pages. |
-| **Code** | Every module in [Layout](#layout), 441 tests, lint- and format-clean. |
+| **Code** | Every module in [Layout](#layout), 442 tests, lint- and format-clean. |
 
 ## Next
 
 Open items only: delete each one when it is done. Commit before any paid step, score or report:
 each records its commit, marked dirty when anything under this folder is uncommitted.
 
-1. **G1's relabel:** the author labels `runs/test/g1-relabel/A.html` (3 items: the one word three
-   flagships dispute, and the test audit's two key errors); `audit ingest` it, then `g1 build`.
-2. **The rescore and final reports,** on a commit: test, fable and latency rescored under
-   deviation 5 and the relabel, then the reports and figures, as under [Commands](#commands).
-3. **The write-up and publishing:** the results table, with the limitation that inserted tokens
+1. **The write-up and publishing:** the results table, with the limitation that inserted tokens
    count text read from charts, images and headings drawn as pictures, which a key built from the
    text layer lacks (18 of the test audit's 39 extra words); the package README's sentence (PREREG,
    Primary endpoints), the scatter and the gallery; the responses, scores and labels published
@@ -202,15 +200,18 @@ python -m bench audit ingest runs/g1-audit runs/g1-audit/A.csv   # its error rat
                                         # every B3 stage (canary-1 to -4, test, fable, qa, latency)
 python -m bench report endpoints test   # each claim, with and without failed pages
 python -m bench report tables test      # every metric per arm, set and cluster, $ per 1,000
-                                        # pages, the calibration and the cascade
+                                        # pages, the calibration and the cascade; likewise fable, qa
 python -m bench report tables latency   # Q5's seconds per page
 python -m bench report routes test      # the app's routes per page kind, with every guard
 python -m bench report canary           # drift between each model's canary runs, and its window
+                                        # (endpoints, routes and canary print: runs/test/ keeps
+                                        # them as endpoints.json, routes.txt and canary.json)
 python -m bench audit build test        # the test audit; `audit ingest` its labels
 python -m bench audit relabel           # G1 words three flagships dispute, and the audit's key errors
-python -m bench audit ingest runs/test/g1-relabel runs/test/g1-relabel/A.csv   # G1's corrections
+python -m bench audit ingest runs/test/g1-relabel runs/test/g1-relabel/A-read.csv   # G1's
+                                        # corrections (A-read.csv: one answer retyped, review.txt)
 python -m bench g1 build && python -m bench harness score test  # apply them, rescore every arm;
-                                        # score fable and latency again, then the reports
+                                        # likewise every other B3 stage, then the reports
 python figures.py scatter test          # the leakage-against-cost scatter -> runs/test/scatter.svg
 python figures.py gallery test          # each arm's worst failures -> runs/test/gallery.html
 ```

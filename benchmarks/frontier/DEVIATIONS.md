@@ -210,7 +210,9 @@ first canary. The drift tests read no times.
   under a fold, since a crop can't show a chart, a photo or a heading drawn as a picture.
 - **G1's key errors** the test audit found (question 2) join the relabel page, so their
   corrections reach the key as the relabel's do. A word struck in part is typed with its struck
-  parts between tildes (`CO2~CO2~`), which also says which of two equal parts is struck.
+  parts between tildes (`CO2~CO2~`), which also says which of two equal parts is struck; struck
+  letters typed alone, which the page allows when they occur once in the word, are refused when
+  they occur twice.
 
 **Why.** The test audit (`runs/test/audit/`; 24 answers changed after a check of each item
 against the whole page and output, each listed in `review.txt`). On question 3, 52 of its 160
@@ -225,15 +227,16 @@ reading "§" as "S" inside a token glued to its neighbours, which a join must eq
 question 2 the key was wrong on two G1 words: "CO2CO2", whose struck "CO2" is the second, and
 "Eaffects", struck in two places.
 
-**Results both ways.** The test stage, scored as frozen (`75574f6`) and with this change; G1's
-relabel not yet in.
+**Results both ways.** The test stage, scored as frozen (`75574f6`) and with this change. G1's
+relabel, in the rescore on `c29474f`, moves none of the figures below.
 - **Endpoints:** no claim changes its verdict. On G2, endpoint 2's p falls from 0.0058 to 0.0001
   for Opus 5.5 and from 0.0027 to 0.0001 for GPT-6 Astra; endpoint 4's for Grok 4.7 rises from
   0.50 to 1.
 - **Routes:** each page kind keeps its systems. For handwriting, P-scan's leakage falls from 31.6%
-  to 29.5% and Gemini 4 Argon's (R5, C2) from 6.0% to 5.6%, its misses from 17.8% to 17.6%; the
-  inserted tokens per 1,000 of Opus 5.5 on born-digital pages fall from 0.11 to 0 and P-scan's on
-  images of print from 0.83 to 0.71.
+  to 29.5% and Gemini 4 Argon's (R5, C2) from 6.0% to 5.6%, its misses from 17.8% to 17.6%, while
+  their inserted tokens per 1,000 rise from 160.9 to 163.3 and from 6.4 to 6.6: the tokens no
+  longer paired with a struck word far away. Opus 5.5's inserted tokens on born-digital pages fall
+  from 0.11 to 0, and P-scan's on images of print from 0.83 to 0.71.
 - **G1's relabel:** as frozen, two words three flagships dispute, one of them the split
   "(aRELHCl/aRELCl2)"; with the change, one, beside the audit's two key errors.
 - **Cells,** every one whose leakage, unmarked share or either over-deletion moves by half a point
