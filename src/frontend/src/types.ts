@@ -57,3 +57,23 @@ export interface Decision {
   reviewer: string;
   at: string;
 }
+
+export interface StruckWord {
+  page: number;
+  text: string;
+  bbox_frac: [number, number, number, number];
+  partial: boolean;
+  final: boolean;
+  confidence: number;
+}
+
+export interface DetectResult {
+  filename: string;
+  page_count: number;
+  page_sources: ("native" | "scanned")[];
+  words: StruckWord[];
+  passages: string[];
+  markdown: string;
+  clean_text: string;
+  warnings: string[];
+}

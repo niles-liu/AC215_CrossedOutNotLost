@@ -16,7 +16,9 @@ echo "==> Enabling required APIs"
 gcloud services enable \
   container.googleapis.com \
   artifactregistry.googleapis.com \
-  storage.googleapis.com
+  storage.googleapis.com \
+  logging.googleapis.com \
+  monitoring.googleapis.com
 
 echo "==> Creating Artifact Registry repo (if not exists)"
 gcloud artifacts repositories create "${REPO_NAME}" \
