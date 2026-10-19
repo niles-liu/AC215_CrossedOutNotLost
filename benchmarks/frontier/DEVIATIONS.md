@@ -1,8 +1,8 @@
 # Deviations
 
 Each change to a rule of [PREREG.md](PREREG.md) after `prereg-1`: the date, what changed, why,
-and the results both ways (PREREG.md, Operations). All three came out of stage B2's pilot, on
-dev pages, before any test page was touched.
+and the results both ways (PREREG.md, Operations). The first three came out of stage B2's pilot,
+on dev pages, before any test page was touched; the fourth out of the test run's reports.
 
 ## 1. How a page is scored
 
@@ -153,3 +153,23 @@ pass.
 born-digital pages, with no paid system on C1; for images of print, P-scan as the free default and
 Sonnet 5.5 as the paid option. The change moves only against the package: P-scan's misses on images
 of print are 26.0% as the unmarked share, against 25.3% as leakage.
+
+## 4. When a batched xAI request was sent
+
+**2026-10-19, running the test run's reports.** PREREG.md, Operations (the test window);
+`bench/report.py` (`report canary`).
+
+**What changed.** The window check times a request by its own start only when that records a
+time; a bare date falls back to the batch's submission, as a batched request with no start
+already did. A time with no UTC offset is read as UTC, the harness's own clock.
+
+**Why.** xAI's batch metadata gives a request's start as a date with no time (`2026-10-18`), so
+all 941 of Grok 4.3's batched canary and test answers recorded one, and the report stopped when
+it compared those dates with Grok 4.3's latency-sample times. Read as midnight, all of Grok 4.3's
+batched sends, canaries included, would fall on one instant a day, and the check would say
+nothing about that model.
+
+**Results both ways.** As frozen, `report canary` stops with an error and reports nothing. With
+the fix, no model drifts (every p is 0.25 or more), every model's window lasts 0.96 days, and no
+test request falls outside its canaries; Grok 4.3's first test request went 64 minutes after its
+first canary. The drift tests read no times.
