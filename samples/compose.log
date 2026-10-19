@@ -1,0 +1,60 @@
+ Container ac215-climate-data-rescue-ingest-1  Creating
+ Container ac215-climate-data-rescue-ingest-1  Created
+ Container ac215-climate-data-rescue-preprocess-1  Creating
+ Container ac215-climate-data-rescue-preprocess-1  Created
+ Container ac215-climate-data-rescue-baseline-1  Creating
+ Container ac215-climate-data-rescue-baseline-1  Created
+ Container ac215-climate-data-rescue-evaluate-1  Creating
+ Container ac215-climate-data-rescue-evaluate-1  Created
+Attaching to baseline-1, evaluate-1, ingest-1, preprocess-1
+ingest-1      | pipeline.ingest: downloading https://zenodo.org/records/15730546/files/UoS_Data_Rescue.zip
+ingest-1      | pipeline.ingest: saved to /tmp/tmpq6vcxida/UoS_Data_Rescue.zip
+ingest-1      | pipeline.ingest: 48 pages, 23124 cells -> /data/.ingest.ingest-1/uos
+[Kingest-1 exited with code 0
+preprocess-1  | pipeline.preprocess: Bear-AG-29-1940-09_10: 12 dry-bulb cells, scale 0.245
+preprocess-1  | pipeline.preprocess: Bear-AG-29-1940-09_32: 12 dry-bulb cells, scale 0.254
+preprocess-1  | pipeline.preprocess: Bear-AG-29-1940-09_40: 12 dry-bulb cells, scale 0.252
+preprocess-1  | pipeline.preprocess: Bear-AG-29-1940-09_46: 12 dry-bulb cells, scale 0.252
+preprocess-1  | pipeline.preprocess: Bear-AG-29-1940-09_48: 12 dry-bulb cells, scale 0.254
+preprocess-1  | pipeline.preprocess: Bear-AG-29-1940-09_52: 12 dry-bulb cells, scale 0.247
+preprocess-1  | pipeline.preprocess: Bear-AG-29-1940-09_58: 12 dry-bulb cells, scale 0.253
+preprocess-1  | pipeline.preprocess: Bear-AG-29-1940-09_6: 12 dry-bulb cells, scale 0.254
+preprocess-1  | pipeline.preprocess: Bear-AG-29-1940-09_62: 12 dry-bulb cells, scale 0.240
+preprocess-1  | pipeline.preprocess: Bear-AG-29-1940-09_8: 12 dry-bulb cells, scale 0.254
+preprocess-1  | pipeline.preprocess: Tennessee-BB-43-1946-01_10: 24 dry-bulb cells, scale 0.238
+preprocess-1  | pipeline.preprocess: Tennessee-BB-43-1946-01_12: 24 dry-bulb cells, scale 0.240
+preprocess-1  | pipeline.preprocess: Tennessee-BB-43-1946-01_16: 24 dry-bulb cells, scale 0.242
+preprocess-1  | pipeline.preprocess: Tennessee-BB-43-1946-01_22: 24 dry-bulb cells, scale 0.241
+preprocess-1  | pipeline.preprocess: Tennessee-BB-43-1946-01_24: 23 dry-bulb cells, scale 0.238
+preprocess-1  | pipeline.preprocess: Tennessee-BB-43-1946-01_28: 24 dry-bulb cells, scale 0.239
+preprocess-1  | pipeline.preprocess: Tennessee-BB-43-1946-01_30: 23 dry-bulb cells, scale 0.238
+preprocess-1  | pipeline.preprocess: Tennessee-BB-43-1946-01_32: 24 dry-bulb cells, scale 0.232
+preprocess-1  | pipeline.preprocess: Tennessee-BB-43-1946-01_34: 24 dry-bulb cells, scale 0.239
+preprocess-1  | pipeline.preprocess: Tennessee-BB-43-1946-01_36: 24 dry-bulb cells, scale 0.233
+preprocess-1  | pipeline.preprocess: Tennessee-BB-43-1946-01_38: 24 dry-bulb cells, scale 0.244
+preprocess-1  | pipeline.preprocess: Tennessee-BB-43-1946-01_40: 24 dry-bulb cells, scale 0.251
+preprocess-1  | pipeline.preprocess: Tennessee-BB-43-1946-01_42: 25 dry-bulb cells, scale 0.241
+preprocess-1  | pipeline.preprocess: Tennessee-BB-43-1946-01_44: 24 dry-bulb cells, scale 0.242
+preprocess-1  | pipeline.preprocess: Tennessee-BB-43-1946-01_51: 24 dry-bulb cells, scale 0.247
+preprocess-1  | pipeline.preprocess: Tennessee-BB-43-1946-01_55: 24 dry-bulb cells, scale 0.240
+preprocess-1  | pipeline.preprocess: Tennessee-BB-43-1946-01_57: 23 dry-bulb cells, scale 0.237
+preprocess-1  | pipeline.preprocess: Tennessee-BB-43-1946-01_59: 24 dry-bulb cells, scale 0.242
+preprocess-1  | pipeline.preprocess: Tennessee-BB-43-1946-01_61: 24 dry-bulb cells, scale 0.240
+preprocess-1  | pipeline.preprocess: Tennessee-BB-43-1946-01_63: 24 dry-bulb cells, scale 0.240
+preprocess-1  | pipeline.preprocess: Tennessee-BB-43-1946-01_67: 24 dry-bulb cells, scale 0.245
+preprocess-1  | pipeline.preprocess: Tennessee-BB-43-1946-01_69: 24 dry-bulb cells, scale 0.242
+preprocess-1  | pipeline.preprocess: Tennessee-BB-43-1946-01_71: 24 dry-bulb cells, scale 0.237
+preprocess-1  | pipeline.preprocess: Tennessee-BB-43-1946-01_75: 23 dry-bulb cells, scale 0.242
+preprocess-1  | pipeline.preprocess: Tennessee-BB-43-1946-01_77: 22 dry-bulb cells, scale 0.231
+preprocess-1  | pipeline.preprocess: Tennessee-BB-43-1946-01_79: 24 dry-bulb cells, scale 0.235
+preprocess-1  | pipeline.preprocess: Tennessee-BB-43-1946-01_8: 24 dry-bulb cells, scale 0.240
+preprocess-1  | pipeline.preprocess: Tennessee-BB-43-1946-01_83: 24 dry-bulb cells, scale 0.242
+preprocess-1  | pipeline.preprocess: Tennessee-BB-43-1946-01_87: 24 dry-bulb cells, scale 0.237
+preprocess-1  | pipeline.preprocess: Tennessee-BB-43-1946-01_89: 24 dry-bulb cells, scale 0.242
+preprocess-1  | pipeline.preprocess: 835 cells from 40 pages; 8 pages skipped, 4 duplicate cells and 0 malformed rows dropped
+[Kpreprocess-1 exited with code 0
+baseline-1    | pipeline.baseline: scored 835 cells on 40 pages
+[Kbaseline-1 exited with code 0
+evaluate-1    | matplotlib.font_manager: generated new fontManager
+evaluate-1    | pipeline.evaluate: 835 cells: 4.3% flagged, 0.7% saturated high
+[Kevaluate-1 exited with code 0

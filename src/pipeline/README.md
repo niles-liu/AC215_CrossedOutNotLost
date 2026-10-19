@@ -18,7 +18,14 @@ crop margins assume.
 
 ## Run
 
-In a container, each stage is `python -m pipeline.<stage> --in data/<previous> --out data/<stage>`.
+All four stages at once:
+
+```bash
+GIT_COMMIT=$(git rev-parse HEAD) docker compose up --build
+```
+
+In a container, each stage is `python -m pipeline.<stage> --in /data/<previous> --out /data/<stage>`.
+The ingest stage has no upstream; it downloads from Zenodo: `python -m pipeline.ingest --out /data/ingest`.
 Mount the whole `data/` folder, not each stage's: a stage replaces its `--out` folder, which it
 can't do to a mount point, so it refuses one. A container has no git checkout, so set `GIT_COMMIT`
 for the manifests.
@@ -26,6 +33,7 @@ for the manifests.
 From the repo root, after `uv sync`:
 
 ```bash
+uv run python -m src.pipeline.ingest --out data/ingest [--zip /path/to/UoS_Data_Rescue.zip]
 uv run python -m src.pipeline.preprocess --in data/ingest --out data/preprocess
 uv run python -m src.pipeline.baseline --in data/preprocess --out data/baseline
 uv run --project src/pipeline/evaluate python -m src.pipeline.evaluate --in data/baseline --out data/evaluate

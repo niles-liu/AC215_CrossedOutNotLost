@@ -39,8 +39,12 @@ Kubernetes, secrets go in the `climate-data-rescue-secrets` Secret and other set
 ```
 ac215-climate-data-rescue/
   benchmarks/frontier/    # Frontier-model benchmark plan
-  k8s/                    # Kubernetes manifests (AWS EKS draft, moving to GKE)
+  docker-compose.yml      # Pipeline orchestration (ingest → preprocess → baseline → evaluate)
+  experiments/            # Pipeline experiment logs
+  k8s/                    # Kubernetes manifests (GKE)
   milestone-guidelines/   # AC215 course milestone requirements
+  samples/                # One-page pipeline run artifacts
+  src/pipeline/           # Data pipeline stages, one container per stage
   tests/                  # Test suite
   ROADMAP.md              # Plan for MS2 to MS5
 ```
@@ -57,22 +61,39 @@ uv pip sync --python benchmarks/frontier/.venv benchmarks/frontier/requirements.
 [`PLAN.md`](benchmarks/frontier/PLAN.md) gives the design and
 [`PREREG.md`](benchmarks/frontier/PREREG.md) the pre-registered rules. API keys come from `.env`.
 
+## Pipeline
+
+The data pipeline runs in four containers (ingest → preprocess → baseline → evaluate), chained by
+`docker compose`. Each stage reads the previous stage's output from `data/` and writes its own.
+
+```bash
+GIT_COMMIT=$(git rev-parse HEAD) docker compose up --build
+```
+
+See [`src/pipeline/README.md`](src/pipeline/README.md) for stage details, data layout and local
+run commands. Pipeline data is versioned with DVC (GCS remote `gs://ac215-group8-pipeline-data`).
+
 ## Deployment
 
-The image is a multi-stage build with production dependencies only. It serves `app:app` with
-gunicorn on port 8000 and checks `/health`; both arrive with the API service.
+The app image is a multi-stage build with production dependencies only. It serves `app:app` with
+gunicorn on port 8000 and checks `/health`.
 
 ```bash
 docker build -t climate-data-rescue .
 docker run -p 8000:8000 climate-data-rescue
 ```
 
-The target is GKE ([ROADMAP.md](ROADMAP.md)); `k8s/` is still an AWS EKS draft, deployed with
-kubectl and the AWS CLI. It is a Kustomize base: the deployment with resource limits and health
-probes, a ClusterIP service, an ALB ingress and the configmap.
+One-command deploy to GKE:
 
 ```bash
-aws eks update-kubeconfig --name <cluster-name> --region <region>
+bash deploy.sh
+```
+
+This creates the GKE cluster (if needed), builds and pushes the image to Artifact Registry, and
+applies the Kubernetes manifests. To deploy manually:
+
+```bash
+gcloud container clusters get-credentials climate-data-rescue --zone us-central1-a
 kubectl apply -k k8s/
 kubectl get pods -l app=climate-data-rescue
 ```

@@ -1,0 +1,205 @@
+{
+  "n_cells": 835,
+  "n_scored": 835,
+  "n_unscorable": 0,
+  "share_saturated_high": 0.0072,
+  "share_saturated_low": 0.5186,
+  "share_struck": 0.0431,
+  "share_unsure": 0.103,
+  "share_clean": 0.8539,
+  "n_struck": 36,
+  "quantiles": {
+    "0.1": 0.0,
+    "0.25": 0.0,
+    "0.5": 0.0008,
+    "0.75": 0.0162,
+    "0.9": 0.4036
+  },
+  "histogram": {
+    "bins": 20,
+    "counts": [
+      670,
+      30,
+      13,
+      12,
+      8,
+      6,
+      6,
+      6,
+      6,
+      5,
+      5,
+      5,
+      1,
+      7,
+      2,
+      9,
+      8,
+      5,
+      12,
+      19
+    ]
+  },
+  "per_page": {
+    "Bear-AG-29-1940-09_10": {
+      "cells": 12,
+      "flagged": 1
+    },
+    "Bear-AG-29-1940-09_32": {
+      "cells": 12,
+      "flagged": 1
+    },
+    "Bear-AG-29-1940-09_40": {
+      "cells": 12,
+      "flagged": 0
+    },
+    "Bear-AG-29-1940-09_46": {
+      "cells": 12,
+      "flagged": 0
+    },
+    "Bear-AG-29-1940-09_48": {
+      "cells": 12,
+      "flagged": 0
+    },
+    "Bear-AG-29-1940-09_52": {
+      "cells": 12,
+      "flagged": 1
+    },
+    "Bear-AG-29-1940-09_58": {
+      "cells": 12,
+      "flagged": 3
+    },
+    "Bear-AG-29-1940-09_6": {
+      "cells": 12,
+      "flagged": 1
+    },
+    "Bear-AG-29-1940-09_62": {
+      "cells": 12,
+      "flagged": 4
+    },
+    "Bear-AG-29-1940-09_8": {
+      "cells": 12,
+      "flagged": 2
+    },
+    "Tennessee-BB-43-1946-01_10": {
+      "cells": 24,
+      "flagged": 0
+    },
+    "Tennessee-BB-43-1946-01_12": {
+      "cells": 24,
+      "flagged": 0
+    },
+    "Tennessee-BB-43-1946-01_16": {
+      "cells": 24,
+      "flagged": 0
+    },
+    "Tennessee-BB-43-1946-01_22": {
+      "cells": 24,
+      "flagged": 0
+    },
+    "Tennessee-BB-43-1946-01_24": {
+      "cells": 23,
+      "flagged": 0
+    },
+    "Tennessee-BB-43-1946-01_28": {
+      "cells": 24,
+      "flagged": 1
+    },
+    "Tennessee-BB-43-1946-01_30": {
+      "cells": 23,
+      "flagged": 0
+    },
+    "Tennessee-BB-43-1946-01_32": {
+      "cells": 24,
+      "flagged": 0
+    },
+    "Tennessee-BB-43-1946-01_34": {
+      "cells": 24,
+      "flagged": 4
+    },
+    "Tennessee-BB-43-1946-01_36": {
+      "cells": 24,
+      "flagged": 0
+    },
+    "Tennessee-BB-43-1946-01_38": {
+      "cells": 24,
+      "flagged": 0
+    },
+    "Tennessee-BB-43-1946-01_40": {
+      "cells": 24,
+      "flagged": 0
+    },
+    "Tennessee-BB-43-1946-01_42": {
+      "cells": 25,
+      "flagged": 1
+    },
+    "Tennessee-BB-43-1946-01_44": {
+      "cells": 24,
+      "flagged": 0
+    },
+    "Tennessee-BB-43-1946-01_51": {
+      "cells": 24,
+      "flagged": 3
+    },
+    "Tennessee-BB-43-1946-01_55": {
+      "cells": 24,
+      "flagged": 0
+    },
+    "Tennessee-BB-43-1946-01_57": {
+      "cells": 23,
+      "flagged": 1
+    },
+    "Tennessee-BB-43-1946-01_59": {
+      "cells": 24,
+      "flagged": 2
+    },
+    "Tennessee-BB-43-1946-01_61": {
+      "cells": 24,
+      "flagged": 0
+    },
+    "Tennessee-BB-43-1946-01_63": {
+      "cells": 24,
+      "flagged": 0
+    },
+    "Tennessee-BB-43-1946-01_67": {
+      "cells": 24,
+      "flagged": 0
+    },
+    "Tennessee-BB-43-1946-01_69": {
+      "cells": 24,
+      "flagged": 1
+    },
+    "Tennessee-BB-43-1946-01_71": {
+      "cells": 24,
+      "flagged": 0
+    },
+    "Tennessee-BB-43-1946-01_75": {
+      "cells": 23,
+      "flagged": 0
+    },
+    "Tennessee-BB-43-1946-01_77": {
+      "cells": 22,
+      "flagged": 0
+    },
+    "Tennessee-BB-43-1946-01_79": {
+      "cells": 24,
+      "flagged": 0
+    },
+    "Tennessee-BB-43-1946-01_8": {
+      "cells": 24,
+      "flagged": 0
+    },
+    "Tennessee-BB-43-1946-01_83": {
+      "cells": 24,
+      "flagged": 5
+    },
+    "Tennessee-BB-43-1946-01_87": {
+      "cells": 24,
+      "flagged": 2
+    },
+    "Tennessee-BB-43-1946-01_89": {
+      "cells": 24,
+      "flagged": 3
+    }
+  }
+}

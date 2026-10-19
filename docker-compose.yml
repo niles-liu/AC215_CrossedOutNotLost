@@ -1,0 +1,46 @@
+services:
+  ingest:
+    build:
+      context: .
+      dockerfile: src/pipeline/ingest/Dockerfile
+    volumes:
+      - ${DATA_DIR:-./data}:/data
+    environment:
+      - GIT_COMMIT=${GIT_COMMIT:-}
+
+  preprocess:
+    build:
+      context: .
+      dockerfile: src/pipeline/preprocess/Dockerfile
+    volumes:
+      - ${DATA_DIR:-./data}:/data
+    environment:
+      - GIT_COMMIT=${GIT_COMMIT:-}
+    depends_on:
+      ingest:
+        condition: service_completed_successfully
+    mem_limit: 768m
+
+  baseline:
+    build:
+      context: .
+      dockerfile: src/pipeline/baseline/Dockerfile
+    volumes:
+      - ${DATA_DIR:-./data}:/data
+    environment:
+      - GIT_COMMIT=${GIT_COMMIT:-}
+    depends_on:
+      preprocess:
+        condition: service_completed_successfully
+
+  evaluate:
+    build:
+      context: .
+      dockerfile: src/pipeline/evaluate/Dockerfile
+    volumes:
+      - ${DATA_DIR:-./data}:/data
+    environment:
+      - GIT_COMMIT=${GIT_COMMIT:-}
+    depends_on:
+      baseline:
+        condition: service_completed_successfully
