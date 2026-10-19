@@ -88,7 +88,10 @@ labelling), the tables in `results/` and the prompts went to the package's repo 
 `results-1` on `402c750`, immutable, not latest), with the run's summary in its README; the
 requests, responses, scores, audit pages and labels, G0's pages and a RapidOCR mirror went to the
 HF dataset's `frontier/` (revision `ba024df`; the two account IDs scrubbed, logs and batch records
-left out). The harness code is still private; RESULTS.md says it is to follow.
+left out), and the release's files to Zenodo as
+[10.5281/zenodo.23481018](https://doi.org/10.5281/zenodo.23481018), a new version of the same
+record (its nine MD5s match `runs/zenodo-results-1/md5.txt`). The harness code is still private;
+RESULTS.md says it is to follow.
 
 | Material | Status |
 |---|---|
@@ -109,9 +112,7 @@ left out). The harness code is still private; RESULTS.md says it is to follow.
 Open items only: delete each one when it is done. Commit before any paid step, score or report:
 each records its commit, marked dirty when anything under this folder is uncommitted.
 
-1. **Zenodo, by hand:** `results-1` as a new version of the record 10.5281/zenodo.23425895; the
-   files, their MD5s and the metadata are in `runs/zenodo-results-1/`. Then add its DOI here.
-2. **The harness code,** which RESULTS.md says is to follow and PLAN promises public: `bench/`,
+1. **The harness code,** which RESULTS.md says is to follow and PLAN promises public: `bench/`,
    `config/` (`budget.toml`'s account lines removed), `tests/`, `figures.py` and the requirements
    at `c29474f`, with a new public README, after its own review. Google's terms ask a published
    benchmark to carry what replicates it; the prompts and G0's pages already do.
