@@ -7,7 +7,7 @@ binding rules and [PLAN.md](PLAN.md) the reasons. Both are public since `prereg-
 SOW wording stays here and in ROADMAP, and PREREG.md changes only by a logged deviation
 ([DEVIATIONS.md](DEVIATIONS.md)). This page has the status, what is next and the commands.
 
-## Where it stands, as of 2026-10-17
+## Where it stands, as of 2026-10-19
 
 **Stage B1 is done:** the build, the smoke tests (about $7) and `prereg-1`, tagged on `5eb0cdf`
 (PREREG.md sha256 `af555b03…`), released in the package's repo on `907b6e1` (#45) and on Zenodo
@@ -57,6 +57,24 @@ Why (the numbers are in each stage's `runs/` folder):
   writing nothing to Azure's cache; the same request in the smoke test wrote 4,487 of its 4,490
   input tokens, at 1.25 times input. B3 sends GPT-6 with it off; the stages before kept theirs.
 
+**Stage B3 is sent and scored,** 10/17–10/19: all 12,973 requests final, $492.90 recorded ($618.78
+at list price; B1–B3 $560.75 against the $1,150 cap). The test cells' 11,833 answers hold 2
+`length`, 2 `parse_error` and 2 `refusal`. No model drifted, and each used 0.96 days of its window.
+The free arms' cost and latency passes ran 10/18 on an otherwise idle machine. G1's error-rate
+sample, labelled before anything was scored, has 0 of 200 struck and 0 of 200 live words wrong (95%
+up to 1.9%; one misclick corrected, `runs/g1-audit/correction.txt`). Every stage is scored on
+`75574f6`; deviation 4 fixed the canary report. Before the audits (`runs/test/`):
+
+| Page kind | Free default (misses) | Paid option (misses, $ per 1,000 pages at list) |
+|---|---|---|
+| Born-digital | P-native (11.4%) | Opus 5.5, R2 on C1 (0.1%, $18.52) |
+| Images of print | P-scan (22.3%) | Haiku 5.5, R2 on C2 (1.3%, $0.78) |
+| Handwriting | P-scan (98.4%) | Gemini 4 Argon, R5 on C2 (17.8%, $156.72) |
+
+On G2: endpoint 1 holds for Grok 4.7 alone (Opus 5.5 leaks less than the package on both inputs);
+endpoint 2 for Opus 5.5 and GPT-6 Astra; on endpoint 3 Opus 5.5, Gemini 4 Argon and GPT-6 Astra
+beat P-scan's F1 by about 6 points and P-scan beats Grok 4.7; endpoint 4 holds for GPT-6 Astra.
+
 | Material | Status |
 |---|---|
 | **Models** | Ten, pinned in `config/models.toml` (IDs confirmed by smoke answers, cutoffs, C1 routes); G2's cutoff is 2026-06-30. Vertex batches run in `us` (`global` is refused); Azure bills GPT-6's cache writes at 1.25 times input, so B3 sends GPT-6 with the cache off (`prompt_cache`); xAI spends prepaid credit. |
@@ -67,31 +85,26 @@ Why (the numbers are in each stage's `runs/` folder):
 | **G4** logbooks | Outlined in PREREG (cell crops, about 10 dev and 50 test pages), paid from the reserve, due MS3 (Thu 11/12). |
 | **Hosted OCR** | Datalab's D-track and D-plain, deferred to stage B7. |
 | **Inputs** | C1, C1′, C2 and C2-tiled for G0–G2's 681 pages; C2 and C2-tiled for G5's 143. |
-| **Free arms** | Run on all 504 dev pages; P-scan failed G1-dev `p111` (deviation 2). On one thread a scan arm takes 7 to 11 CPU-seconds a page, the others a third of a second or less; runs on several workers are not priced. |
+| **Free arms** | Run on all 504 dev pages; P-scan failed G1-dev `p111` (deviation 2). On one thread a scan arm takes 7 to 11 CPU-seconds a page, the others a third of a second or less; runs on several workers are not priced. The test pages' cost and latency passes ran 10/18. |
 | **Prompts** | R0–R6, three paraphrases each; R6's examples from `G0.dev-002.p0`; dev lists of 34, 24, 20 and 10 pages. |
-| **Code** | Every module in [Layout](#layout), 412 tests, lint- and format-clean. |
+| **Code** | Every module in [Layout](#layout), 424 tests, lint- and format-clean. |
 
 ## Next
 
-Open items only: delete each one when it is done. Commit before any paid step: every response
-records its commit, marked dirty when anything under this folder is uncommitted.
+Open items only: delete each one when it is done. Commit before any paid step, score or report:
+each records its commit, marked dirty when anything under this folder is uncommitted.
 
-1. **Stage B3, the test run** (expected about $520): the account checks below first, then each
-   model's canaries, test cells, Fable, QA and latency inside its 7-day window, as under
-   [Commands](#commands).
-
-For sizing stage B3: B2's actuals ran 48 to 83% of the dry runs; GPT-6 Sol's 140 to 216 requests
-took 28 to 60 min at 8 workers; batches took up to 56 min (Vertex `us`) and 80 (Opus 5.5).
+1. **The test audit:** the author labels `runs/test/audit/A.html` (160 items); `audit ingest`
+   it; a ground-truth error or scorer bug is fixed at its source and every arm rescored.
+2. **G1's relabel,** once the audit's fixes are in: `audit relabel`, the author's labels,
+   `audit ingest`, then `g1 build` and a rescore of test, fable and latency.
+3. **The final reports and figures** on the rescored stages, as under [Commands](#commands).
+4. **The write-up and publishing:** the results table, the package README's sentence (PREREG,
+   Primary endpoints), the scatter and the gallery; the responses, scores and labels published
+   with a dataset card, xAI's team ID scrubbed from its error texts first.
 
 Needed later, with lead time:
-- **Before the test run:** read each GPT-6 deployment's tokens-per-minute limit in Azure (it
-  counts every request's 64k output cap, so 8 workers want about 1M), and lift any account limit
-  below its models' lines in `harness dry-run b3`. Check the GCP trial in the console (Billing:
-  Credits, and Reports with credits shown): whether its $300 is drawn at gross charges, which run
-  about twice the recorded cost, and whether another project bills to it; an empty trial would
-  stop Gemini 4 Argon mid-window.
-- **Labels:** the author labels the audits and G1's error-rate sample (PREREG, The audit), the
-  sample once the test run's answers are in and before they are scored.
+- **Stage B4,** from the reserve: check the GCP trial's credits in the console first.
 - **G4:** the logbook pages, set aside before any of the project's training once the team picks
   the collection (ROADMAP, decision 4), labelled in time for MS3.
 
@@ -105,6 +118,7 @@ Needed later, with lead time:
 | `config/` | Models, prices, seeds, the budget, the B2 choices, the dev pages, and what each tag fixes (`prereg1.json`; `prereg2.json` at `prereg-2`). |
 | `prompts/` | The prompt ladder and its paraphrases, the QA and stage B4 prompts, R6's worked examples. |
 | `bench/` | The code: `fetch` and `corpus` (downloads), `g0`, `g1`, `g2`, `g5` (ground truth), `render` (inputs), `arms` (the free arms), `prompts` and `plans` (requests), `providers/` (one adapter each, and a fake), `harness`, `score`, `stats`, `audit`, `report`, `common`. |
+| `figures.py` | The scatter and the failure gallery, outside `bench/` so scores keep recording the code `prereg-2` froze. |
 | `tests/` | Golden tests for every module. |
 | `results/` | Results kept in git: `dev-free-arms/`, the package zero-shot on the pilot's dev pages. |
 | `data/`, `runs/` | Downloads, ground truth, inputs and responses: git-ignored, pinned by sha256. `runs/` and the held-back seed are backed up in a private repo of the author's. |
@@ -178,6 +192,8 @@ python -m bench arms run --stage test   # the free arms' cost pass
 python -m bench harness submit test     # likewise fable, qa and latency
 python -m bench arms run --stage latency --latency   # the free arms' latency pass, a new process
 python -m bench audit g1                # the G1 sample's page: label it before scoring the test run
+python -m bench audit ingest runs/g1-audit runs/g1-audit/A.csv   # its error rates; then score
+                                        # every B3 stage (canary-1 to -4, test, fable, qa, latency)
 python -m bench report endpoints test   # each claim, with and without failed pages
 python -m bench report tables test      # every metric per arm, set and cluster, $ per 1,000
                                         # pages, the calibration and the cascade
@@ -189,6 +205,8 @@ python -m bench audit relabel           # G1 words three flagships dispute
 python -m bench audit ingest runs/test/g1-relabel runs/test/g1-relabel/A.csv   # G1's corrections
 python -m bench g1 build && python -m bench harness score test  # apply them, rescore every arm;
                                         # score fable and latency again, then the reports
+python figures.py scatter test          # the leakage-against-cost scatter -> runs/test/scatter.svg
+python figures.py gallery test          # each arm's worst failures -> runs/test/gallery.html
 ```
 
 - **Reruns and limits.** `harness status <stage>` shows what is final, pending or in a batch; a
