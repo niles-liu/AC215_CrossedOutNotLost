@@ -1,4 +1,5 @@
 import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -64,6 +65,16 @@ def test_a_failed_run_keeps_the_last_good_output(tmp_path):
             raise RuntimeError("model crashed")
     assert sorted(p.name for p in out.iterdir()) == ["manifest.json", "scores.jsonl"]
     assert [p.name for p in tmp_path.iterdir()] == ["baseline"]
+
+
+def test_a_mounted_output_folder_is_refused_and_left_alone(tmp_path, monkeypatch):
+    out = tmp_path / "baseline"
+    write_stage(out, "baseline", ["scores.jsonl"])
+    monkeypatch.setattr(os.path, "ismount", lambda p: Path(p) == out)
+    with pytest.raises(StageError, match="mount point"):
+        with stage_output(out, "baseline"):
+            pass
+    assert sorted(p.name for p in out.iterdir()) == ["manifest.json", "scores.jsonl"]
 
 
 def test_the_wrong_upstream_is_refused(tmp_path):

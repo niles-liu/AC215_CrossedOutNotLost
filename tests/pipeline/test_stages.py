@@ -1,5 +1,6 @@
 import json
 
+import numpy as np
 import pytest
 from PIL import Image, ImageDraw, ImageFont
 
@@ -123,6 +124,30 @@ def test_a_box_running_off_the_page_is_clamped_and_still_scored(tmp_path):
     assert crops[-1]["text"] == "64"
     assert all(0 <= v <= 1 for c in crops for v in c["bbox_frac"])
     assert stage(baseline, tmp_path, "preprocess", "baseline") == 0
+
+
+def test_the_baseline_scores_exactly_the_audit_crop(tmp_path):
+    from pdf_strikethrough import word_crop_px
+
+    # Its top edge lands where a box fraction rounded to six places truncates to the pixel above.
+    on_the_edge = {"page": STEM, "box": [600, 1036, 920, 1196], "text": "64"}
+    make_ingest(tmp_path / "ingest", extra=[on_the_edge])
+    assert stage(preprocess, tmp_path, "ingest", "preprocess") == 0
+    out = tmp_path / "preprocess"
+    page = np.asarray(Image.open(out / "pages" / f"{STEM}.png"))
+    for crop in read_jsonl(out / "crops.jsonl"):
+        audit = np.asarray(Image.open(out / "crops" / STEM / f"{crop['id']}.png"))
+        assert np.array_equal(word_crop_px(page, crop["bbox_frac"]), audit), crop["id"]
+
+
+@pytest.mark.parametrize("scale", [0.24, 0.26])
+def test_a_page_is_shrunk_by_lanczos_alone_on_either_side_of_a_quarter(tmp_path, scale):
+    make_ingest(tmp_path / "ingest")
+    path = tmp_path / "ingest" / "uos" / "pages" / f"{STEM}.jpg"
+    with Image.open(path) as img:
+        size = (round(img.width * scale), round(img.height * scale))
+        expected = img.convert("L").resize(size, Image.Resampling.LANCZOS)
+    assert np.array_equal(np.asarray(preprocess.load_page(path, scale)), np.asarray(expected))
 
 
 def test_a_stage_refuses_the_wrong_input_folder(tmp_path):

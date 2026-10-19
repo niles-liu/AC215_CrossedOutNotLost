@@ -89,6 +89,12 @@ def stage_output(out_dir: Path, stage: str) -> Iterator[Path]:
             raise StageError(
                 f"{out_dir} holds something other than a {stage} output; not replacing it"
             )
+        # A mount point can't be renamed or removed: rmtree would empty it and then fail,
+        # losing the last good output.
+        if os.path.ismount(out_dir):
+            raise StageError(
+                f"{out_dir} is a mount point; mount the folder above it so the stage can replace it"
+            )
     out_dir.parent.mkdir(parents=True, exist_ok=True)
     work = out_dir.with_name(f".{out_dir.name}.{stage}-{os.getpid()}")
     shutil.rmtree(work, ignore_errors=True)
@@ -99,8 +105,12 @@ def stage_output(out_dir: Path, stage: str) -> Iterator[Path]:
         shutil.rmtree(work, ignore_errors=True)
         raise
     if out_dir.exists():
-        shutil.rmtree(out_dir)
-    work.rename(out_dir)
+        old = work.with_name(f"{work.name}-old")
+        out_dir.rename(old)
+        work.rename(out_dir)
+        shutil.rmtree(old)
+    else:
+        work.rename(out_dir)
 
 
 def git_commit() -> str | None:

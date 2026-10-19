@@ -98,4 +98,4 @@ The `benchmarks/frontier/` directory has its own isolated environment:
 uv venv benchmarks/frontier/.venv --python 3.14
 uv pip sync --python benchmarks/frontier/.venv benchmarks/frontier/requirements.txt
 ```
-It pins `pdf-strikethrough-detect==0.12.1` from PyPI. See `PLAN.md` for experimental design and `PREREG.md` for the pre-registration protocol. The benchmark is at stage B0 (draft, nothing has run yet).
+It pins `pdf-strikethrough-detect==0.12.1` from PyPI. See `PLAN.md` for experimental design and `PREREG.md` for the pre-registration protocol. Its status and next steps are in `benchmarks/frontier/README.md` on the `frontier-benchmark-b1` branch.

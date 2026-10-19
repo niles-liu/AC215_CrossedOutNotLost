@@ -83,7 +83,10 @@ def load_page(path: Path, scale: float) -> Image.Image:
         if orientation not in (None, 1):
             raise ValueError(f"EXIF orientation {orientation}")
         size = (max(1, round(img.width * scale)), max(1, round(img.height * scale)))
-        img.draft("L", size)
+        # Decoded in grey at full size: a JPEG draft at the target size would shrink the page
+        # by 1/2 or 1/4 inside the decoder depending on which side of 0.25 the scale falls, and
+        # the UoS pages' scales straddle it, which alone changed 16 of Z0's verdicts.
+        img.draft("L", img.size)
         return img.convert("L").resize(size, Image.Resampling.LANCZOS)
 
 
@@ -161,7 +164,9 @@ def run(in_dir: Path, out: Path) -> dict[str, Any]:
                     "page": stem,
                     "row": row,
                     "box": list(box_of(cell)),
-                    "bbox_frac": [round(v, 6) for v in bbox_frac],
+                    # Unrounded: the baseline re-crops from it, and a rounded fraction can
+                    # truncate to the next pixel and score a different crop than this audit one.
+                    "bbox_frac": list(bbox_frac),
                     "text": cell.get("text") or "",
                     "scale": round(scale, 6),
                 }

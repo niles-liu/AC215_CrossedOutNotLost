@@ -19,7 +19,11 @@ crop margins assume.
 ## Run
 
 In a container, each stage is `python -m pipeline.<stage> --in data/<previous> --out data/<stage>`.
-From the repo root, after `uv sync --group deploy`:
+Mount the whole `data/` folder, not each stage's: a stage replaces its `--out` folder, which it
+can't do to a mount point, so it refuses one. A container has no git checkout, so set `GIT_COMMIT`
+for the manifests.
+
+From the repo root, after `uv sync`:
 
 ```bash
 uv run python -m src.pipeline.preprocess --in data/ingest --out data/preprocess
