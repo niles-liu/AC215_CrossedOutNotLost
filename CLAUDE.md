@@ -43,6 +43,8 @@ Add deps with `uv add <pkg>` (core) or `uv add --group <group> <pkg>`.
 - `src/backend/` — Python FastAPI backend (`app.py`, `sample_metrics.json`)
 - `src/frontend/` — TypeScript React frontend (Vite, Chart.js); built output goes to `src/frontend/dist/`
 - `model/` — shared Pydantic data schemas (`metrics.py`; `review.py`, which mirrors `src/frontend/src/types.ts` key for key, pinned by `tests/test_contract.py`)
+- `src/pipeline/` — the data pipeline, one container per stage (preprocess, baseline Z0, evaluate), each with its own `pyproject.toml` and `uv.lock`; stage contract and run commands in its `README.md`. `g4_ineligible.json` lists logbook pages that may never join the frontier benchmark's G4
+- `experiments/` — one committed log per pipeline run (`YYYY-MM-DD-<name>.md` plus its histogram)
 - `benchmarks/frontier/` — frontier model comparison experiments (PLAN.md, PREREG.md); has its own pinned venv (`benchmarks/frontier/.venv`) and `requirements.txt`, separate from the project root
 - `k8s/` — Kubernetes manifests, an AWS EKS draft (Kustomize base with deployment, service, ALB ingress, configmap); the target is GKE
 - `tests/` — pytest test suite
