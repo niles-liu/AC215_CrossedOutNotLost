@@ -57,7 +57,7 @@ Why (the numbers are in each stage's `runs/` folder):
   writing nothing to Azure's cache; the same request in the smoke test wrote 4,487 of its 4,490
   input tokens, at 1.25 times input. B3 sends GPT-6 with it off; the stages before kept theirs.
 
-**Stage B3 is sent and scored,** 10/17–10/19: all 12,973 requests final, $492.90 recorded ($618.78
+**Stage B3 is sent and scored,** 10/18–10/19 (UTC): all 12,973 requests final, $492.90 recorded ($618.78
 at list price; B1–B3 $560.75 against the $1,150 cap). The test cells' 11,833 answers hold 2
 `length`, 2 `parse_error` and 2 `refusal`. No model drifted, and each used 0.96 days of its window.
 The free arms' cost and latency passes ran 10/18 on an otherwise idle machine. G1's error-rate
@@ -82,6 +82,14 @@ The key was wrong on two G1 words. G1's relabel corrected both and kept the key'
 word three flagships dispute; it moves none of the numbers above (`runs/test/g1-relabel/`;
 `review.txt` there has one answer the author confirmed, rewritten with tildes).
 
+**The results are published,** 10/19, after three review agents and two verifiers:
+[RESULTS.md](RESULTS.md), DEVIATIONS.md (deviation 6 logs the audit answers changed after
+labelling), the tables in `results/` and the prompts went to the package's repo (#48, release
+`results-1` on `402c750`, immutable, not latest), with the run's summary in its README; the
+requests, responses, scores, audit pages and labels, G0's pages and a RapidOCR mirror went to the
+HF dataset's `frontier/` (revision `ba024df`; the two account IDs scrubbed, logs and batch records
+left out). The harness code is still private; RESULTS.md says it is to follow.
+
 | Material | Status |
 |---|---|
 | **Models** | Ten, pinned in `config/models.toml` (IDs confirmed by smoke answers, cutoffs, C1 routes); G2's cutoff is 2026-06-30. Vertex batches run in `us` (`global` is refused); Azure bills GPT-6's cache writes at 1.25 times input, so B3 sends GPT-6 with the cache off (`prompt_cache`); xAI spends prepaid credit. |
@@ -101,11 +109,12 @@ word three flagships dispute; it moves none of the numbers above (`runs/test/g1-
 Open items only: delete each one when it is done. Commit before any paid step, score or report:
 each records its commit, marked dirty when anything under this folder is uncommitted.
 
-1. **The write-up and publishing:** the results table, with the limitation that inserted tokens
-   count text read from charts, images and headings drawn as pictures, which a key built from the
-   text layer lacks (18 of the test audit's 39 extra words); the package README's sentence (PREREG,
-   Primary endpoints), the scatter and the gallery; the responses, scores and labels published
-   with a dataset card, xAI's team ID scrubbed from its error texts first.
+1. **Zenodo, by hand:** `results-1` as a new version of the record 10.5281/zenodo.23425895; the
+   files, their MD5s and the metadata are in `runs/zenodo-results-1/`. Then add its DOI here.
+2. **The harness code,** which RESULTS.md says is to follow and PLAN promises public: `bench/`,
+   `config/` (`budget.toml`'s account lines removed), `tests/`, `figures.py` and the requirements
+   at `c29474f`, with a new public README, after its own review. Google's terms ask a published
+   benchmark to carry what replicates it; the prompts and G0's pages already do.
 
 Needed later, with lead time:
 - **Stage B4,** from the reserve: check the GCP trial's credits in the console first.
@@ -124,7 +133,7 @@ Needed later, with lead time:
 | `bench/` | The code: `fetch` and `corpus` (downloads), `g0`, `g1`, `g2`, `g5` (ground truth), `render` (inputs), `arms` (the free arms), `prompts` and `plans` (requests), `providers/` (one adapter each, and a fake), `harness`, `score`, `stats`, `audit`, `report`, `common`. |
 | `figures.py` | The scatter and the failure gallery, outside `bench/` so scores keep recording the code `prereg-2` froze. |
 | `tests/` | Golden tests for every module. |
-| `results/` | Results kept in git: `dev-free-arms/`, the package zero-shot on the pilot's dev pages. |
+| `RESULTS.md`, `results/` | The test run's results, and its report tables kept in git (`test/`, `latency/`, `fable/`, `qa/`); `results/dev-free-arms/` holds the package zero-shot on the pilot's dev pages. |
 | `data/`, `runs/` | Downloads, ground truth, inputs and responses: git-ignored, pinned by sha256. `runs/` and the held-back seed are backed up in a private repo of the author's. |
 
 ## Setup
