@@ -1,6 +1,6 @@
 # Roadmap
 
-The plan for MS2 to MS5, as of 2026-10-18. Everyone must be able to explain every part at each TF
+The plan for MS2 to MS5, as of 2026-10-19. Everyone must be able to explain every part at each TF
 meeting.
 
 ## The project
@@ -23,13 +23,14 @@ All due 10:00 PM ET; MS2–MS4 are a 15-minute TF presentation on a `milestoneN`
 
 ## MS2: left to do
 
-- **Niles:** merge PR #4 (pipeline stages, Z0 log); copy B3's result tables into
-  `experiments/frontier-benchmark/`; results for the deck.
+- **Niles:** nothing left. PR #4 (pipeline stages, Z0's log) is merged; the benchmark's results
+  move to MS3.
 - **Wilson:** UoS ingest to the layout in `src/pipeline/README.md`, under DVC with a GCS remote;
   `docker compose` running the stages; `samples/` with a run log; IAM; the screenshot; GKE write
   access to the uploads bucket; README's Deployment section (still describes EKS).
 - **Vivian:** the deck. HWG is out (slides 9, 11–12); fill `\tbd` from Z0's log; the benchmark
-  slide uses B2's dev results. Merge it before `milestone2` is cut.
+  slide shows the package's dev free-arms results (`frontier-benchmark-b1`,
+  `benchmarks/frontier/results/dev-free-arms/`). Merge it before `milestone2` is cut.
 - **All:** walkthrough Monday, run-through Tuesday; move `milestone2` to the final `main` and submit
   its hash.
 
@@ -37,7 +38,8 @@ All due 10:00 PM ET; MS2–MS4 are a 15-minute TF presentation on a `milestoneN`
 
 - **MS3:** the review API (detection, batches, decisions, export) in place of the frontend's mocks;
   HWG and a Vertex AI fine-tune once G3's split is fixed; W&B; Cloud Run, Cloud Logging and a
-  Vertex AI Pipelines workflow; the logbook set G4 labelled. Z0's next iterations: remove printed
+  Vertex AI Pipelines workflow; the logbook set G4 labelled; the frontier benchmark's B3 results,
+  with their tables in `experiments/frontier-benchmark/`. Z0's next iterations: remove printed
   ruling before scoring, score at nearby scales, hand-label.
 - **MS4:** the review app wired to the API; design doc; coverage ≥50%.
 - **MS5:** Pulumi, GKE scaling demo, retraining behind a gate, coverage ≥70%.

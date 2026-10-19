@@ -43,6 +43,8 @@ Add deps with `uv add <pkg>` (core) or `uv add --group <group> <pkg>`.
 - `src/backend/` — Python FastAPI backend (`app.py`, `sample_metrics.json`)
 - `src/frontend/` — TypeScript React frontend (Vite, Chart.js); built output goes to `src/frontend/dist/`
 - `model/` — shared Pydantic data schemas (`metrics.py`; `review.py`, which mirrors `src/frontend/src/types.ts` key for key, pinned by `tests/test_contract.py`)
+- `src/pipeline/` — the data pipeline, one container per stage (preprocess, baseline Z0, evaluate), each with its own `pyproject.toml` and `uv.lock`; stage contract and run commands in its `README.md`. `g4_ineligible.json` lists logbook pages that may never join the frontier benchmark's G4
+- `experiments/` — one committed log per pipeline run (`YYYY-MM-DD-<name>.md` plus its histogram)
 - `benchmarks/frontier/` — frontier model comparison experiments (PLAN.md, PREREG.md); has its own pinned venv (`benchmarks/frontier/.venv`) and `requirements.txt`, separate from the project root
 - `k8s/` — Kubernetes manifests, an AWS EKS draft (Kustomize base with deployment, service, ALB ingress, configmap); the target is GKE
 - `tests/` — pytest test suite
@@ -81,7 +83,7 @@ go to `UPLOAD_DIR` (default `_uploads/`), so the app runs with no cloud credenti
 
 - Docker multi-stage build: builder installs deps with uv, final image runs as non-root `app` user
 - Serves on port 8000 via gunicorn + uvicorn workers; health endpoint at `/health`
-- K8s manifests in `k8s/` target GKE Standard (zonal, 1x e2-small, LoadBalancer service)
+- K8s manifests in `k8s/` target GKE Standard (zonal, 1x e2-medium, LoadBalancer service)
 - Image registry: Artifact Registry at `us-central1-docker.pkg.dev/ac215-group8/climate-data-rescue/`
 - Deploy: `bash deploy.sh` (builds, pushes, creates cluster if needed, applies k8s manifests)
 - CI/CD: GitHub Actions (`.github/workflows/ci.yaml`) — lint, test, build on PRs; deploy to GKE on push to main
@@ -96,4 +98,4 @@ The `benchmarks/frontier/` directory has its own isolated environment:
 uv venv benchmarks/frontier/.venv --python 3.14
 uv pip sync --python benchmarks/frontier/.venv benchmarks/frontier/requirements.txt
 ```
-It pins `pdf-strikethrough-detect==0.12.1` from PyPI. See `PLAN.md` for experimental design and `PREREG.md` for the pre-registration protocol. The benchmark is at stage B0 (draft, nothing has run yet).
+It pins `pdf-strikethrough-detect==0.12.1` from PyPI. See `PLAN.md` for experimental design and `PREREG.md` for the pre-registration protocol. Its status and next steps are in `benchmarks/frontier/README.md` on the `frontier-benchmark-b1` branch.

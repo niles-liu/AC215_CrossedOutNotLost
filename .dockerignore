@@ -16,6 +16,7 @@ data/
 _uploads/
 tests/
 benchmarks/
+experiments/
 milestone-guidelines/
 *.md
 !README.md
