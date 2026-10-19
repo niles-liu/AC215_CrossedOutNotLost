@@ -1,0 +1,13 @@
+[project]
+name = "pipeline-baseline"
+version = "0.1.0"
+description = "Z0: score each dry-bulb cell with the strike CNN as shipped"
+requires-python = ">=3.14"
+dependencies = [
+    "numpy>=2.0",
+    "pillow>=11.0",
+    "pdf-strikethrough-detect==0.12.1",
+]
+
+[tool.uv]
+package = false

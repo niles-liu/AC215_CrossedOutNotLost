@@ -1,0 +1,13 @@
+[project]
+name = "pipeline-preprocess"
+version = "0.1.0"
+description = "Cut logbook dry-bulb cells at the strike CNN's scale"
+requires-python = ">=3.14"
+dependencies = [
+    "numpy>=2.0",
+    "pillow>=11.0",
+    "pdf-strikethrough-detect==0.12.1",
+]
+
+[tool.uv]
+package = false

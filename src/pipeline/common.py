@@ -1,0 +1,170 @@
+import argparse
+import hashlib
+import json
+import logging
+import os
+import re
+import shutil
+import subprocess
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Iterable, Iterator
+
+MANIFEST = "manifest.json"
+# Page names become file names, so they may not climb out of a stage's folder.
+SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+
+log = logging.getLogger("pipeline")
+
+
+class StageError(Exception):
+    """A stage refuses to run; the message says why."""
+
+
+def stage_args(description: str, argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=description)
+    parser.add_argument(
+        "--in", dest="in_dir", type=Path, required=True, help="previous stage's output"
+    )
+    parser.add_argument(
+        "--out", dest="out_dir", type=Path, required=True, help="this stage's output"
+    )
+    return parser.parse_args(argv)
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def read_jsonl(path: Path) -> list[dict[str, Any]]:
+    rows = []
+    with open(path, encoding="utf-8") as f:
+        for n, line in enumerate(f, start=1):
+            if not line.strip():
+                continue
+            try:
+                rows.append(json.loads(line))
+            except json.JSONDecodeError as e:
+                raise StageError(f"{path}:{n}: not JSON ({e.msg})") from None
+    return rows
+
+
+def write_jsonl(path: Path, rows: Iterable[dict[str, Any]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        for row in rows:
+            f.write(json.dumps(row) + "\n")
+
+
+def read_manifest(stage_dir: Path) -> dict[str, Any] | None:
+    path = stage_dir / MANIFEST
+    return json.loads(path.read_text()) if path.exists() else None
+
+
+def require_upstream(in_dir: Path, stage: str) -> dict[str, Any]:
+    """The previous stage's manifest, refusing a folder some other stage wrote."""
+    manifest = read_manifest(in_dir)
+    if manifest is None or manifest.get("stage") != stage:
+        found = "no manifest.json" if manifest is None else f"a {manifest.get('stage')} manifest"
+        raise StageError(f"{in_dir} is not a {stage} output ({found}); run the {stage} stage first")
+    return manifest
+
+
+@contextmanager
+def stage_output(out_dir: Path, stage: str) -> Iterator[Path]:
+    """A fresh folder to write into, which replaces out_dir only once the stage succeeds, so a
+    rerun leaves no stale file beside new ones and a failed run leaves the last good output.
+    out_dir must be empty or this stage's own earlier output: a mistyped --out is refused rather
+    than emptied."""
+    if out_dir.exists():
+        previous = read_manifest(out_dir) if out_dir.is_dir() else None
+        if not out_dir.is_dir() or (
+            any(out_dir.iterdir()) and (previous or {}).get("stage") != stage
+        ):
+            raise StageError(
+                f"{out_dir} holds something other than a {stage} output; not replacing it"
+            )
+        # A mount point can't be renamed or removed: rmtree would empty it and then fail,
+        # losing the last good output.
+        if os.path.ismount(out_dir):
+            raise StageError(
+                f"{out_dir} is a mount point; mount the folder above it so the stage can replace it"
+            )
+    out_dir.parent.mkdir(parents=True, exist_ok=True)
+    work = out_dir.with_name(f".{out_dir.name}.{stage}-{os.getpid()}")
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir()
+    try:
+        yield work
+    except BaseException:
+        shutil.rmtree(work, ignore_errors=True)
+        raise
+    if out_dir.exists():
+        old = work.with_name(f"{work.name}-old")
+        out_dir.rename(old)
+        work.rename(out_dir)
+        shutil.rmtree(old)
+    else:
+        work.rename(out_dir)
+
+
+def git_commit() -> str | None:
+    """The pipeline code's commit: GIT_COMMIT when a container sets it, else the HEAD of the
+    checkout this file lives in (not the caller's working directory), marked -dirty when that
+    checkout has uncommitted changes, since then HEAD is not the code that ran."""
+    if commit := os.environ.get("GIT_COMMIT"):
+        return commit
+    here = Path(__file__).resolve().parent
+    try:
+        head = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=here,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=10,
+        ).stdout.strip()
+        status = subprocess.run(
+            ["git", "status", "--porcelain"],
+            cwd=here,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=10,
+        ).stdout
+    except OSError, subprocess.SubprocessError:
+        return None
+    return f"{head}-dirty" if status.strip() else head or None
+
+
+def write_manifest(
+    in_dir: Path,
+    out_dir: Path,
+    stage: str,
+    inputs: Iterable[Path],
+    params: dict[str, Any],
+    **extra: Any,
+) -> dict[str, Any]:
+    """Record what this stage read, by sha256, and carry the data version down the chain."""
+    upstream = read_manifest(in_dir) or {}
+    data_version = upstream.get("data_version") or os.environ.get("DATA_VERSION")
+    if data_version is None:
+        log.warning("no data version upstream or in DATA_VERSION; the manifest records none")
+    manifest = {
+        "stage": stage,
+        "created": datetime.now(UTC).isoformat(timespec="seconds"),
+        "git_commit": git_commit(),
+        "data_version": data_version,
+        "upstream": {k: upstream.get(k) for k in ("stage", "created", "params", "upstream")},
+        "inputs": {p.relative_to(in_dir).as_posix(): sha256_file(p) for p in sorted(inputs)},
+        "params": params,
+        **extra,
+    }
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n")
+    return manifest

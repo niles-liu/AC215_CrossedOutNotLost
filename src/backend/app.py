@@ -1,10 +1,8 @@
-import functools
 import json
 import logging
-import os
 import uuid
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -13,10 +11,9 @@ from fastapi.staticfiles import StaticFiles
 
 from model.metrics import BenchmarkResponse
 from model.review import Batch
+from src.backend.storage import make_storage
 
 logger = logging.getLogger(__name__)
-
-GCS_BUCKET = os.environ.get("GCS_BUCKET", "ac215-group8-climate-uploads")
 MAX_UPLOAD_MB = 100
 MAX_FILES = 50
 UPLOAD_CONTENT_TYPES = {
@@ -56,16 +53,7 @@ app.add_middleware(
 _metrics_raw = json.loads((Path(__file__).parent / "sample_metrics.json").read_text())
 _metrics = BenchmarkResponse.model_validate(_metrics_raw)
 
-
-@functools.cache
-def _bucket() -> Any:
-    from google.cloud import storage
-
-    return storage.Client().bucket(GCS_BUCKET)
-
-
-def _upload_to_gcs(file: BinaryIO, destination: str, content_type: str) -> None:
-    _bucket().blob(destination).upload_from_file(file, content_type=content_type, rewind=True)
+store = make_storage()
 
 
 @app.get("/health")
@@ -96,9 +84,9 @@ def upload(files: list[UploadFile]) -> Batch:
     for f, ext in zip(files, exts):
         blob_name = f"uploads/{batch_id}/{uuid.uuid4().hex[:8]}{ext}"
         try:
-            _upload_to_gcs(f.file, blob_name, UPLOAD_CONTENT_TYPES[ext])
+            store.put_file(blob_name, f.file, UPLOAD_CONTENT_TYPES[ext])
         except Exception:
-            logger.exception("Upload of %s to gs://%s failed", f.filename, GCS_BUCKET)
+            logger.exception("Upload of %s failed", f.filename)
             raise HTTPException(503, "Upload storage is unavailable")
         total_pages += 3 if ext == ".pdf" else 1
 
