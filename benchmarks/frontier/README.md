@@ -75,6 +75,11 @@ On G2: endpoint 1 holds for Grok 4.7 alone (Opus 5.5 leaks less than the package
 endpoint 2 for Opus 5.5 and GPT-6 Astra; on endpoint 3 Opus 5.5, Gemini 4 Argon and GPT-6 Astra
 beat P-scan's F1 by about 6 points and P-scan beats Grok 4.7; endpoint 4 holds for GPT-6 Astra.
 
+The test audit is labelled (160 items; 24 answers changed after a check against whole pages and
+outputs, each in `runs/test/audit/review.txt`). The scorer read 52 outputs wrong: deviation 5 fixes
+32, which changes no endpoint's verdict and no route's system; 18 read text the key doesn't hold.
+The key was wrong on two G1 words, which go to the relabel.
+
 | Material | Status |
 |---|---|
 | **Models** | Ten, pinned in `config/models.toml` (IDs confirmed by smoke answers, cutoffs, C1 routes); G2's cutoff is 2026-06-30. Vertex batches run in `us` (`global` is refused); Azure bills GPT-6's cache writes at 1.25 times input, so B3 sends GPT-6 with the cache off (`prompt_cache`); xAI spends prepaid credit. |
@@ -87,19 +92,20 @@ beat P-scan's F1 by about 6 points and P-scan beats Grok 4.7; endpoint 4 holds f
 | **Inputs** | C1, C1′, C2 and C2-tiled for G0–G2's 681 pages; C2 and C2-tiled for G5's 143. |
 | **Free arms** | Run on all 504 dev pages; P-scan failed G1-dev `p111` (deviation 2). On one thread a scan arm takes 7 to 11 CPU-seconds a page, the others a third of a second or less; runs on several workers are not priced. The test pages' cost and latency passes ran 10/18. |
 | **Prompts** | R0–R6, three paraphrases each; R6's examples from `G0.dev-002.p0`; dev lists of 34, 24, 20 and 10 pages. |
-| **Code** | Every module in [Layout](#layout), 424 tests, lint- and format-clean. |
+| **Code** | Every module in [Layout](#layout), 441 tests, lint- and format-clean. |
 
 ## Next
 
 Open items only: delete each one when it is done. Commit before any paid step, score or report:
 each records its commit, marked dirty when anything under this folder is uncommitted.
 
-1. **The test audit:** the author labels `runs/test/audit/A.html` (160 items); `audit ingest`
-   it; a ground-truth error or scorer bug is fixed at its source and every arm rescored.
-2. **G1's relabel,** once the audit's fixes are in: `audit relabel`, the author's labels,
-   `audit ingest`, then `g1 build` and a rescore of test, fable and latency.
-3. **The final reports and figures** on the rescored stages, as under [Commands](#commands).
-4. **The write-up and publishing:** the results table, the package README's sentence (PREREG,
+1. **G1's relabel:** the author labels `runs/test/g1-relabel/A.html` (3 items: the one word three
+   flagships dispute, and the test audit's two key errors); `audit ingest` it, then `g1 build`.
+2. **The rescore and final reports,** on a commit: test, fable and latency rescored under
+   deviation 5 and the relabel, then the reports and figures, as under [Commands](#commands).
+3. **The write-up and publishing:** the results table, with the limitation that inserted tokens
+   count text read from charts, images and headings drawn as pictures, which a key built from the
+   text layer lacks (18 of the test audit's 39 extra words); the package README's sentence (PREREG,
    Primary endpoints), the scatter and the gallery; the responses, scores and labels published
    with a dataset card, xAI's team ID scrubbed from its error texts first.
 
@@ -201,7 +207,7 @@ python -m bench report tables latency   # Q5's seconds per page
 python -m bench report routes test      # the app's routes per page kind, with every guard
 python -m bench report canary           # drift between each model's canary runs, and its window
 python -m bench audit build test        # the test audit; `audit ingest` its labels
-python -m bench audit relabel           # G1 words three flagships dispute
+python -m bench audit relabel           # G1 words three flagships dispute, and the audit's key errors
 python -m bench audit ingest runs/test/g1-relabel runs/test/g1-relabel/A.csv   # G1's corrections
 python -m bench g1 build && python -m bench harness score test  # apply them, rescore every arm;
                                         # score fable and latency again, then the reports

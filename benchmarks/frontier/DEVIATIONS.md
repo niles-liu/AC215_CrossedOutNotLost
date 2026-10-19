@@ -2,7 +2,8 @@
 
 Each change to a rule of [PREREG.md](PREREG.md) after `prereg-1`: the date, what changed, why,
 and the results both ways (PREREG.md, Operations). The first three came out of stage B2's pilot,
-on dev pages, before any test page was touched; the fourth out of the test run's reports.
+on dev pages, before any test page was touched; the fourth out of the test run's reports, and the
+fifth out of its audit.
 
 ## 1. How a page is scored
 
@@ -173,3 +174,109 @@ nothing about that model.
 the fix, no model drifts (every p is 0.25 or more), every model's window lasts 0.96 days, and no
 test request falls outside its canaries; Grok 4.3's first test request went 64 minutes after its
 first canary. The drift tests read no times.
+
+## 5. What the test audit found in the scorer
+
+**2026-10-19, from the test audit.** PREREG.md, Scoring and The audit; `bench/score.py`,
+`bench/audit.py`, `bench/g1.py`.
+
+**What changed.** The scorer only: G0, G1 and G2 rebuild identically (`g0 check`, `g1 check`,
+`g2 check`).
+- **Words in pieces.** Up to eight adjacent output tokens that equal one word joined align to it,
+  and one token that equals up to eight adjacent words joined aligns to them all, as two did: a
+  subscript tagged apart (`ER<sub>Cl</sub>2` for ERCl2), a struck letter typed as its own token
+  (`~~L~~ l ist`, where "List" became "list"), a URL or an OCR run glued to its neighbours.
+- **Symbols.** Every Unicode symbol class is stripped from a token's edges, as PREREG's
+  normalization says; the code stripped only math, currency and modifier symbols. So the
+  box-drawing lines and arrows a model draws a chart with (`│`, `▼`) are no longer inserted words,
+  and a tick on the page (`✓`) is dropped from scoring, as a struck dash is.
+- **A word struck in part.** A token may match its live characters alone: a clean copy's "ms" for
+  "t̶e̶r̶ms", or "Agr" for "Agr̶e̶e̶m̶e̶n̶t̶".
+- **Ties.** Among alignments of equal cost, a token goes to the equal word its marks agree with.
+  In "breach of ~~confidentiality or of~~ the", a clean copy's "of" is the live one; the traceback
+  had taken the later, struck one, a leak and a dropped word for a right reading.
+- **Out of order.** Deviation 1's pass over the tokens and words left over pairs a passage typed
+  out of order (three or more tokens in a row equal to words in a row, all left over: a footnote
+  typed at the end) wherever it lies, but a lone token only with a word whose neighbours' tokens
+  surround it (those aligned to the words up to 100 either side). It had paired a lone token with
+  the first equal word anywhere, so the "the" and "and" of a model's own summary, before or after
+  its copy, became leaks of struck words far down the page.
+- **Masked words** absorb one token at a cost of at most 1.5, as G5's unreadable words do: a
+  masked word whose text layer orders its letters otherwise than the page ("(ii2)" for the printed
+  "(2ii)") no longer leaves its reading inserted.
+- **LaTeX accents** (`\bar{c}`) read as the letter and its combining mark (c̄), as deviation 1's
+  symbol commands read as their symbols.
+- **The audit page** shows a page printed sideways upright, and for an extra word the whole page
+  under a fold, since a crop can't show a chart, a photo or a heading drawn as a picture.
+- **G1's key errors** the test audit found (question 2) join the relabel page, so their
+  corrections reach the key as the relabel's do. A word struck in part is typed with its struck
+  parts between tildes (`CO2~CO2~`), which also says which of two equal parts is struck.
+
+**Why.** The test audit (`runs/test/audit/`; 24 answers changed after a check of each item
+against the whole page and output, each listed in `review.txt`). On question 3, 52 of its 160
+items say the scorer read the output wrong. 32 are the errors above, each now scored as the
+author read it, and none of the 108 the author called right changed: words in pieces 20,
+symbols 4, live parts 3, ties 2, out of order 1, a masked word 1, a LaTeX accent 1. Of the other
+20, 18 read text the key, built from the text layer, doesn't hold (a chart, two button images, two
+headings drawn as pictures), which the results state as a limitation of inserted tokens rather
+than a change to the key; one is a struck "(I)" read as "(1)", which the misread rule (a pair
+farther apart than 0.5 is absent plus an inserted token) still scores absent; one is P-scan
+reading "§" as "S" inside a token glued to its neighbours, which a join must equal exactly. On
+question 2 the key was wrong on two G1 words: "CO2CO2", whose struck "CO2" is the second, and
+"Eaffects", struck in two places.
+
+**Results both ways.** The test stage, scored as frozen (`75574f6`) and with this change; G1's
+relabel not yet in.
+- **Endpoints:** no claim changes its verdict. On G2, endpoint 2's p falls from 0.0058 to 0.0001
+  for Opus 5.5 and from 0.0027 to 0.0001 for GPT-6 Astra; endpoint 4's for Grok 4.7 rises from
+  0.50 to 1.
+- **Routes:** each page kind keeps its systems. For handwriting, P-scan's leakage falls from 31.6%
+  to 29.5% and Gemini 4 Argon's (R5, C2) from 6.0% to 5.6%, its misses from 17.8% to 17.6%; the
+  inserted tokens per 1,000 of Opus 5.5 on born-digital pages fall from 0.11 to 0 and P-scan's on
+  images of print from 0.83 to 0.71.
+- **G1's relabel:** as frozen, two words three flagships dispute, one of them the split
+  "(aRELHCl/aRELCl2)"; with the change, one, beside the audit's two key errors.
+- **Cells,** every one whose leakage, unmarked share or either over-deletion moves by half a point
+  or more; `=` is unchanged. On G5 the leaks taken away are lone common words and letters ("a",
+  "e", "se") paired with an equal struck word elsewhere on the page: from a model's own preamble
+  and notes, in Portuguese ("Aqui está a transcrição…", "O autor riscou…"), or from a garbled
+  reading of the handwriting. On G0 and G1, Gemini 3.8 Flash's clean copies list the struck text
+  after the copy, and only its passages of three words or more still count.
+
+| Arm | Set | Leakage | Unmarked | Over-deletion (marked) | Over-deletion (absent) |
+|---|---|---|---|---|---|
+| Gemini 3.8 Flash R1 C2 | G0 | 42.4% → 28.8% | 46.5% → 48.0% | = | = |
+| Opus 5.5 R1 C2 | G0 | 0.8% → 0.2% | = | = | 1.1% → 0.0% |
+| Gemini 3.8 Flash R1 C2 | G1 | 22.1% → 18.8% | 29.0% → 28.5% | = | = |
+| Gemini 4 Argon R1 C1 | G1 | 1.7% → 0.4% | = | = | = |
+| Gemini 4 Argon R1 C2 | G1 | 1.6% → 0.3% | = | = | = |
+| GPT-6 Astra R0 C2 | G1 | = | 0.9% → 0.3% | = | = |
+| Haiku 5.5 R1 C2 | G1 | 3.4% → 2.4% | = | = | = |
+| Opus 5.5 R0 C1 | G1 | = | 0.6% → 0.1% | = | = |
+| Opus 5.5 R1 C2 | G1 | 3.4% → 2.1% | = | = | = |
+| Gemini 4 Argon R1 C2, wording 1 | G2 | 4.2% → 3.6% | = | = | = |
+| Gemini 4 Argon R1 C2, wording 3 | G2 | 8.0% → 6.1% | = | = | = |
+| Gemini 4 Argon R1 C2, wording 1 | G2-strict | 10.5% → 7.7% | = | = | = |
+| Gemini 4 Argon R1 C2, wording 3 | G2-strict | 11.0% → 8.3% | = | = | = |
+| P-scan | G5 | 31.6% → 29.5% | = | = | = |
+| P-scan-shipped | G5 | 31.8% → 29.5% | = | = | = |
+| Gemini 3.8 Flash R0 C2 | G5 | 23.4% → 15.9% | = | = | = |
+| Gemini 3.8 Flash R2 C2 | G5 | 11.2% → 10.3% | = | = | = |
+| Gemini 3.8 Flash R2 C2-tiled | G5 | 10.4% → 9.5% | 26.0% → 25.4% | = | = |
+| Gemini 4 Argon R0 C2 | G5 | 23.4% → 13.4% | 76.2% → 77.8% | = | = |
+| GPT-6 Astra R0 C2 | G5 | 12.1% → 8.4% | = | = | = |
+| GPT-6 Astra R2 C2 | G5 | 11.1% → 9.5% | = | = | = |
+| GPT-6 Astra R2 C2-tiled | G5 | 11.5% → 10.3% | = | = | = |
+| GPT-6 Sol R0 C2 | G5 | 22.2% → 18.0% | = | = | = |
+| GPT-6 Sol R2 C2 | G5 | 14.9% → 12.0% | = | = | = |
+| GPT-6 Sol R2 C2-tiled | G5 | 12.6% → 9.8% | = | = | = |
+| Grok 4.3 R0 C2 | G5 | 46.0% → 41.8% | = | = | = |
+| Grok 4.3 R2 C2 | G5 | 29.0% → 26.7% | 81.0% → 79.8% | = | = |
+| Grok 4.7 R0 C2 | G5 | 36.4% → 33.1% | = | = | = |
+| Grok 4.7 R2 C2 | G5 | 25.2% → 22.9% | = | = | = |
+| Haiku 5.5 R0 C2 | G5 | 23.8% → 20.1% | = | = | = |
+| Haiku 5.5 R2 C2 | G5 | 15.1% → 13.4% | = | = | = |
+| Opus 5.5 R0 C2 | G5 | 7.1% → 5.4% | = | = | = |
+| Opus 5.5 R2 C2 | G5 | 11.2% → 10.0% | 28.0% → 27.4% | = | = |
+| Sonnet 5.5 R0 C2 | G5 | 17.6% → 15.1% | = | = | = |
+| Sonnet 5.5 R2 C2 | G5 | 11.8% → 10.7% | = | = | = |
