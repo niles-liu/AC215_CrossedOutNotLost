@@ -18,7 +18,9 @@ venv/
 *.onnx
 
 runs/
-data/
+data/*
+!data/.gitignore
+!data/*.dvc
 _uploads/
 
 .DS_Store
@@ -29,3 +31,7 @@ src/frontend/dist/
 
 # GCP Artifacts
 ac215-group8-*.json
+
+# DVC
+.dvc/tmp/
+.dvc/cache/

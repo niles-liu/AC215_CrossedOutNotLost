@@ -111,7 +111,17 @@ export default function Root() {
     <>
       <nav className="nav">
         {tabs.map((t) => (
-          <a key={t.label} href={t.href} className={t.active ? "active" : ""}>
+          <a
+            key={t.label}
+            href={t.href}
+            className={t.active ? "active" : ""}
+            onClick={(e) => {
+              e.preventDefault();
+              if (window.location.hash !== t.href) {
+                window.location.hash = t.href;
+              }
+            }}
+          >
             {t.label}
           </a>
         ))}
