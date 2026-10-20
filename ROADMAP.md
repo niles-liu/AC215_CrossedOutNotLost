@@ -1,7 +1,7 @@
 # Roadmap
 
-The plan for MS2 to MS5, as of 2026-10-19. Everyone must be able to explain every part at each TF
-meeting.
+What is still open for MS2 to MS5, as of 2026-10-19. Everyone must be able to explain every part at
+each TF meeting.
 
 ## The project
 
@@ -23,24 +23,36 @@ All due 10:00 PM ET; MS2–MS4 are a 15-minute TF presentation on a `milestoneN`
 
 ## MS2: left to do
 
-- **Niles:** nothing left. PR #4 (pipeline stages, Z0's log) is merged; the benchmark's results
-  move to MS3.
-- **Wilson:** UoS ingest to the layout in `src/pipeline/README.md`, under DVC with a GCS remote;
-  `docker compose` running the stages; `samples/` with a run log; IAM; the screenshot; GKE write
-  access to the uploads bucket; README's Deployment section (still describes EKS).
-- **Vivian:** the deck. HWG is out (slides 9, 11–12); fill `\tbd` from Z0's log; the benchmark
-  slide shows the package's dev free-arms results (`frontier-benchmark-b1`,
-  `benchmarks/frontier/results/dev-free-arms/`). Merge it before `milestone2` is cut.
-- **All:** walkthrough Monday, run-through Tuesday; move `milestone2` to the final `main` and submit
-  its hash.
+The rest of MS2 is on `main`: the four stages run with one command (`samples/compose.log`), Z0 is
+logged in `experiments/`, and the app is live on GKE.
+
+- **Wilson:**
+  - `uv run dvc push`, so the GCS remote holds `data/ingest` (PR #6 left it unchecked); then
+    `uv run dvc status -c` should report it in sync.
+  - A real screenshot of the running instances, in the deck and the repo: slide 5 shows typed
+    `kubectl` output.
+  - Check that the GKE app can write to the uploads bucket, with one upload at
+    `http://35.232.173.5`.
+- **Vivian, the deck (`vivian/ms2-slides`):**
+  - Slide 5's `kubectl get svc` line runs past its box, and slide 10's bucket URL past the slide.
+  - Slide 16's "7–11 CPU-seconds" has no source in the repo: cite one or drop it.
+  - Merge it into `main` by PR, adding `docs/slides/` to README's Project Structure.
+- **All:** run-through Tuesday; then move `milestone2` to `main`'s final commit and submit that
+  hash on Canvas.
 
 ## Later
 
-- **MS3:** the review API (detection, batches, decisions, export) in place of the frontend's mocks;
-  HWG and a Vertex AI fine-tune once G3's split is fixed; W&B; Cloud Run, Cloud Logging and a
-  Vertex AI Pipelines workflow; the logbook set G4 labelled; the frontier benchmark's B3 results,
-  with their tables in `experiments/frontier-benchmark/`. Z0's next iterations: remove printed
-  ruling before scoring, score at nearby scales, hand-label.
+- **MS3:**
+  - The review API (detection, batches, decisions, export) in place of the frontend's mocks. PR #5
+    (JSON logs for Cloud Logging, a mock `/api/detect`, `API.md`, `MONITORING.md`) is a start; it
+    conflicts with `main` and re-adds `model/detect.py`, which `main` dropped.
+  - HWG and a Vertex AI fine-tune once G3's split is fixed; W&B; Cloud Run, Cloud Logging and a
+    Vertex AI Pipelines workflow.
+  - Z0's next iterations: remove printed ruling before scoring, score at nearby scales,
+    hand-label.
+  - The frontier benchmark: label the logbook set G4 and run it, with the tables in
+    `experiments/frontier-benchmark/`. Results 1 (B3) has been public since 10/19 (Zenodo
+    10.5281/zenodo.23481018); results 2 (a scorer fix and B4) is held to go out with G4.
 - **MS4:** the review app wired to the API; design doc; coverage ≥50%.
 - **MS5:** Pulumi, GKE scaling demo, retraining behind a gate, coverage ≥70%.
 
