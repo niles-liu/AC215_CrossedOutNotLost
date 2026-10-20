@@ -10,6 +10,7 @@
 \usepackage[normalem]{ulem}
 \usepackage{tikz}
 \usetikzlibrary{positioning,arrows.meta,calc}
+\usepackage{amssymb}
 \usepackage[most]{tcolorbox}
 
 \definecolor{ink}{HTML}{1F2328}
@@ -175,19 +176,30 @@
 \end{frame}
 
 % 5 Environment -----------------------------------------------------------
-\begin{frame}{Environment: uv for development, GKE for the app}
+\begin{frame}[fragile]{Environment: uv for development, GKE for the app}
   \begin{columns}[c,onlytextwidth]
     \begin{column}{0.58\textwidth}
-      \begin{tikzpicture}
-        \draw[grey,dashed,fill=white] (0,0) rectangle (8.2,5.0);
-        \node[align=center,font=\small\itshape,text=muted] at (4.1,2.5)
-          {[TBD] Screenshot of the running instance:\\\texttt{kubectl get pods} on GKE,
-           or \texttt{docker compose ps}};
-      \end{tikzpicture}
+\begin{codebox}
+\begin{verbatim}
+$ kubectl get pods
+NAME                          READY STATUS  AGE
+climate-data-rescue-...-z6t2x 1/1  Running  11m
+$ kubectl get svc
+NAME                TYPE         EXTERNAL-IP   PORT(S)
+climate-data-rescue LoadBalancer 35.232.173.5  80:32666/TCP
+\end{verbatim}
+\end{codebox}
+\vspace{2mm}
+\begin{codebox}
+\begin{verbatim}
+$ curl http://35.232.173.5/health
+{"status":"ok"}
+\end{verbatim}
+\end{codebox}
     \end{column}
     \begin{column}{0.37\textwidth}
       \begin{itemize}\addtolength{\itemsep}{0.5em}
-        \item \textbf{GKE:} one e2-medium node, us-central1-a\\ \tbd{confirm the cluster is up}
+        \item \textbf{GKE:} one e2-medium node, us-central1-a, live at \texttt{35.232.173.5}
         \item \textbf{Pod limit:} 500m CPU, 512 MiB
         \item \textbf{Local:} \texttt{uv sync} on Python 3.14
       \end{itemize}
@@ -201,14 +213,14 @@
   \begin{tikzpicture}[x=1cm,y=1cm]
     \fill[lane] (0,2.75) rectangle (14.4,4.6);
     \node[font=\scriptsize\bfseries,text=muted,anchor=north west] at (0.15,4.55)
-      {Offline pipeline · docker compose \quad\tbd{confirm built}};
+      {Offline pipeline · \texttt{docker compose up} \quad$\checkmark$ built};
     \foreach \i/\n in {0/ingest,1/preprocess,2/baseline,3/evaluate} {
       \node[box,minimum width=2.8cm,minimum height=0.9cm,font=\small\ttfamily\bfseries]
         (p\i) at (1.75+\i*3.65,3.4) {\n};
     }
     \foreach \i/\j in {0/1,1/2,2/3} {\draw[flow] (p\i.east) -- (p\j.west);}
     \fill[bluetint,rounded corners=1.5mm] (0,1.9) rectangle (14.4,2.55);
-    \node[font=\small,anchor=west] at (0.2,2.225) {\textbf{GCS + DVC}\quad uploads bucket \tbd{DVC: confirm}};
+    \node[font=\small,anchor=west] at (0.2,2.225) {\textbf{GCS + DVC}\quad remote: \texttt{gs://ac215-group8-pipeline-data}};
     \fill[lane] (0,0) rectangle (14.4,1.7);
     \node[font=\scriptsize\bfseries,text=muted,anchor=north west] at (0.15,1.65) {Serving · GKE};
     \node[box,minimum width=3.2cm,minimum height=0.9cm] (ui) at (2.1,0.65) {\textbf{React UI}};
@@ -248,7 +260,8 @@ $ docker compose up
 # depends_on: condition: service_completed_successfully
 \end{verbatim}
 \end{codebox}
-  \source{\tbd{Confirm stage names, folder paths and compose settings against the merged pipeline}}
+  \source{Stages confirmed in \texttt{docker-compose.yml}; each has its own \texttt{Dockerfile} +
+    \texttt{pyproject.toml} (uv). Full log in \texttt{samples/compose.log}.}
 \end{frame}
 
 % 8 Pipeline evidence -----------------------------------------------------
@@ -259,11 +272,14 @@ $ docker compose up
 \begin{codebox}
 \begin{verbatim}
 $ docker compose up
-ingest-1     | [TBD]
-preprocess-1 | [TBD]
-baseline-1   | [TBD]
-evaluate-1   | [TBD]
-... exited with code 0
+ingest-1     | 48 pages, 23124 cells
+               exited with code 0
+preprocess-1 | 835 cells from 40 pages
+               exited with code 0
+baseline-1   | scored 835 cells on 40 pages
+               exited with code 0
+evaluate-1   | 835 cells: 4.3% flagged
+               exited with code 0
 \end{verbatim}
 \end{codebox}
     \end{column}
@@ -285,8 +301,8 @@ evaluate-1   | [TBD]
 \end{codebox}
     \end{column}
   \end{columns}
-  \source{Output format: \texttt{src/pipeline/README.md}. \tbd{Commit the full log, 2–3 input
-    pages and their output to \texttt{samples/}}}
+  \source{Output format: \texttt{src/pipeline/README.md}. Full log and sample page committed to
+    \texttt{samples/}.}
 \end{frame}
 
 % 9 Data ------------------------------------------------------------------
@@ -341,7 +357,8 @@ evaluate-1   | [TBD]
         \item \textbf{Every stage writes a manifest:} the sha256 of each file it read, its
           parameters and the code's commit.
         \item The data version starts at ingest and is copied into every stage's manifest.
-        \item \textbf{DVC + GCS} hold the data; git holds the pointers. \tbd{confirm remote}
+        \item \textbf{DVC + GCS} hold the data; git holds the pointers.\\
+          Remote: \texttt{gs://ac215-group8-pipeline-data}
       \end{itemize}
     \end{column}
   \end{columns}
