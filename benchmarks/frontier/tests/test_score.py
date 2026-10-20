@@ -619,6 +619,31 @@ def test_a_tie_goes_to_the_word_the_tokens_marks_agree_with():
     assert {o for _, o in got[3:7]} == {"absent"}
 
 
+def test_a_tie_goes_to_the_token_whose_marks_agree_with_the_word():
+    # deviation 7: a bill's struck "2026" and the live "2026" of the page's slug, furniture
+    pg = page("Act", "of", ("2026", [[0, 4]]), {"text": "VerDate", "furniture": True},
+              {"text": "2026", "furniture": True}, "SEC.")  # fmt: skip
+    assert outcomes(pg, "Act of ~~2026~~ VerDate 2026 SEC.")[2] == ("2026", "marked")
+    assert outcomes(pg, "Act of 2026 VerDate 2026 SEC.")[2] == ("2026", "live")
+    assert outcomes(pg, "Act of ~~2026~~ VerDate ~~2026~~ SEC.")[2] == ("2026", "marked")
+
+
+def test_a_strike_closed_but_never_opened_is_text():
+    # deviation 7: a page that opens inside a struck passage; markdown reads its first `~~` as text
+    pg = page(("struck", [[0, 6]]), ("business.", [[0, 8]]), "kept", ("gone", [[0, 4]]), "end")
+    assert outcomes(pg, "struck business.~~\n\nkept ~~gone~~ end") == [
+        ("struck", "live"), ("business", "live"), ("kept", "live"), ("gone", "marked"),
+        ("end", "live"),
+    ]  # fmt: skip
+    # a `~~` on a line of its own still opens, and one between words opens or closes as before
+    assert outcomes(pg, "~~\nstruck business.\n~~ kept ~~gone~~ end")[:4] == [
+        ("struck", "marked"), ("business", "marked"), ("kept", "live"), ("gone", "marked"),
+    ]  # fmt: skip
+    assert outcomes(pg, "~~struck business.~~ kept ~~gone~~ end")[2:4] == [
+        ("kept", "live"), ("gone", "marked"),
+    ]  # fmt: skip
+
+
 def test_the_leftover_pass_ignores_a_models_own_summary_and_far_passages():
     words = [f"w{i}" for i in range(12)]
     pg = page(*words, ("and", [[0, 3]]), ("rules", [[0, 5]]))

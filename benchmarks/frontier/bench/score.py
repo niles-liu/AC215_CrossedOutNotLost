@@ -156,6 +156,9 @@ def _parse_markdown(text: str) -> list[Token]:
     for m in FENCE.finditer(text):
         _flag(drop, m.start(), m.end())
     search = FENCE.sub(lambda m: " " * len(m.group()), text)  # a fence is never a marker
+    for s in _stray_closers(search):  # deviation 7: text, as markdown reads it
+        _flag(drop, s, s + 2)
+        search = search[:s] + "  " + search[s + 2 :]
     for m in MARKERS.finditer(search):
         s, e = m.span(m.lastindex)
         _flag(marked, s, e)
@@ -195,6 +198,21 @@ def _parse_markdown(text: str) -> list[Token]:
             chars[m.start() : m.start() + len(rep)] = rep
             _flag(drop, m.start() + len(rep), m.end())
     return _tokenize([(c, marked[i], drop[i], brk[i]) for i, c in enumerate(chars)])
+
+
+def _stray_closers(text: str) -> list[int]:
+    """Deviation 7: an output whose `~~` are odd in number and whose first can only close (typed
+    straight after text, then a space, a line break or the end): that first `~~` is text, as
+    markdown reads it. A page that opens inside a struck passage gets its closer typed and not its
+    opener, and paired left to right that closer would reverse every strike after it. Every other
+    `~~` pairs as before, `information~~ is collected~~` included, as the model meant it."""
+    at = [m.start() for m in re.finditer("~~", text)]
+    if len(at) % 2 == 0:
+        return []
+    p = at[0]
+    before = text[p - 1] if p else "\n"
+    after = text[p + 2] if p + 2 < len(text) else "\n"
+    return [p] if not before.isspace() and after.isspace() else []
 
 
 def _latex(name: str) -> str | None:
@@ -506,11 +524,15 @@ def align_chars(a: str, b: str) -> list[tuple[int, int]]:
 
 
 def _by_marks(steps: list[Step], marked: list[bool], state: list[str | None],
-              gt: list[str]) -> list[Step]:  # fmt: skip
+              gt: list[str], out: list[str] | None = None) -> list[Step]:  # fmt: skip
     """Deviation 5: a token paired with a word its marks contradict (an unmarked token with a
     struck word, a marked one with a live word) moves to an equal word, unpaired, between the
     words its neighbours aligned to, whose state its marks match: an equal-cost tie the text
-    can't decide ("breach of the" against "breach of confidentiality or ~~of~~ the")."""
+    can't decide ("breach of the" against "breach of confidentiality or ~~of~~ the").
+    Deviation 7, given the tokens' texts (`out`): the same tie from the other side. A word paired
+    with a token its marks contradict takes an equal token, unpaired, between the tokens its
+    neighbours aligned to, whose marks match the word's state (a bill's struck "2026" paired with
+    the live "2026" of the page's slug, its own marked copy just before it left over)."""
     paired = [s for s, (o, g) in enumerate(steps) if o and g]
     taken = {j for s in paired for j in steps[s][1]}
     steps = list(steps)
@@ -528,6 +550,24 @@ def _by_marks(steps: list[Step], marked: list[bool], state: list[str | None],
             x = min(near, key=lambda x: abs(x - j))
             taken = taken - {j} | {x}
             steps[s] = (steps[s][0], (x,))
+    if out is None:
+        return steps
+    paired = [s for s, (o, g) in enumerate(steps) if o and g]
+    taken = {i for s in paired for i in steps[s][0]}
+    for n, s in enumerate(paired):
+        outs, gs = steps[s]
+        if len(outs) != 1 or len(gs) != 1 or state[gs[0]] is None:
+            continue
+        i, want = outs[0], state[gs[0]] == "struck"
+        if marked[i] == want:
+            continue
+        lo = max(steps[paired[n - 1]][0]) if n else -1
+        hi = min(steps[paired[n + 1]][0]) if n + 1 < len(paired) else len(out)
+        if near := [x for x in range(lo + 1, hi)
+                    if x not in taken and out[x] == out[i] and marked[x] == want]:  # fmt: skip
+            x = min(near, key=lambda x: abs(x - i))
+            taken = taken - {i} | {x}
+            steps[s] = ((x,), gs)
     return steps
 
 
@@ -598,7 +638,7 @@ def match(tokens: list[Token], texts: list[str], early: bool = False,
         steps = align_words(out_norm, gt_norm, joins, splits, early, wild_at, most, absorb_at, alt)
         if states is not None:
             steps = _by_marks(steps, [marked(k) for k in outs_at], [states[j] for j in gts_at],
-                              gt_norm)  # fmt: skip
+                              gt_norm, out_norm)  # fmt: skip
         for outs, gts in steps:
             if not outs or not gts:
                 continue
