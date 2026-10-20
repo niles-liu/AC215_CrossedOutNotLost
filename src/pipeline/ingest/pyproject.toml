@@ -1,0 +1,9 @@
+[project]
+name = "pipeline-ingest"
+version = "0.1.0"
+description = "Download and extract UoS naval logbook pages from Zenodo"
+requires-python = ">=3.14"
+dependencies = []
+
+[tool.uv]
+package = false

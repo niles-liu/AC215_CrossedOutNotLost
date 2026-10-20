@@ -1,0 +1,6 @@
+outs:
+- md5: 1dac2bdff11f1e091b96f83fcd87ec46.dir
+  size: 404719538
+  nfiles: 50
+  hash: md5
+  path: ingest

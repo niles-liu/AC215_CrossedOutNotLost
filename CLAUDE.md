@@ -43,10 +43,11 @@ Add deps with `uv add <pkg>` (core) or `uv add --group <group> <pkg>`.
 - `src/backend/` — Python FastAPI backend (`app.py`, `sample_metrics.json`)
 - `src/frontend/` — TypeScript React frontend (Vite, Chart.js); built output goes to `src/frontend/dist/`
 - `model/` — shared Pydantic data schemas (`metrics.py`; `review.py`, which mirrors `src/frontend/src/types.ts` key for key, pinned by `tests/test_contract.py`)
-- `src/pipeline/` — the data pipeline, one container per stage (preprocess, baseline Z0, evaluate), each with its own `pyproject.toml` and `uv.lock`; stage contract and run commands in its `README.md`. `g4_ineligible.json` lists logbook pages that may never join the frontier benchmark's G4
+- `src/pipeline/` — the data pipeline, one container per stage (ingest, preprocess, baseline Z0, evaluate), each with its own `pyproject.toml`, `uv.lock` and `Dockerfile`; orchestrated by `docker-compose.yml` at the root; stage contract and run commands in its `README.md`. `g4_ineligible.json` lists logbook pages that may never join the frontier benchmark's G4
 - `experiments/` — one committed log per pipeline run (`YYYY-MM-DD-<name>.md` plus its histogram)
+- `samples/` — one-page pipeline run artifacts (UoS CC-BY 4.0)
 - `benchmarks/frontier/` — frontier model comparison experiments (PLAN.md, PREREG.md); has its own pinned venv (`benchmarks/frontier/.venv`) and `requirements.txt`, separate from the project root
-- `k8s/` — Kubernetes manifests, an AWS EKS draft (Kustomize base with deployment, service, ALB ingress, configmap); the target is GKE
+- `k8s/` — Kubernetes manifests (GKE Standard, zonal, LoadBalancer service, Kustomize base)
 - `tests/` — pytest test suite
 - `milestone-guidelines/` — AC215 course requirements (read-only reference)
 - `ROADMAP.md` — the plan for MS2 to MS5: platform (GCP), tracks, open work, decisions, risks
@@ -78,6 +79,15 @@ Copy `.env.example` to `.env` (gitignored). Required API keys for frontier bench
 Credential files (e.g. a GCP service-account JSON) go in `../secrets/`, outside the repo.
 Uploads go to the bucket named by `GCS_BUCKET` (set on GKE by `k8s/configmap.yaml`); unset, they
 go to `UPLOAD_DIR` (default `_uploads/`), so the app runs with no cloud credentials.
+
+## Pipeline
+
+- `docker-compose.yml` orchestrates the four stages: ingest → preprocess → baseline → evaluate
+- Run: `GIT_COMMIT=$(git rev-parse HEAD) docker compose up --build`
+- `DATA_DIR` env var overrides the data mount (default `./data`); set it when Docker can't access the project dir
+- DVC tracks `data/ingest/` with GCS remote `gs://ac215-group8-pipeline-data`; push with `uv run dvc push`
+- Stage details, data layout and local run commands: `src/pipeline/README.md`
+- `samples/` has one page's full trace through the pipeline (UoS CC-BY 4.0)
 
 ## Deployment
 
