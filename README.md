@@ -40,6 +40,7 @@ Kubernetes, secrets go in the `climate-data-rescue-secrets` Secret and other set
 ac215-climate-data-rescue/
   benchmarks/frontier/    # Frontier-model benchmark plan
   docker-compose.yml      # Pipeline orchestration (ingest → preprocess → baseline → evaluate)
+  docs/slides/            # Milestone presentation decks (Beamer), one folder per milestone
   experiments/            # Pipeline experiment logs
   k8s/                    # Kubernetes manifests (GKE)
   milestone-guidelines/   # AC215 course milestone requirements
