@@ -91,7 +91,10 @@ requests, responses, scores, audit pages and labels, G0's pages and a RapidOCR m
 HF dataset's `frontier/` (revision `ba024df`; the two account IDs scrubbed, logs and batch records
 left out), and the release's files to Zenodo as
 [10.5281/zenodo.23481018](https://doi.org/10.5281/zenodo.23481018), a new version of the same
-record (its nine MD5s match `runs/zenodo-results-1/md5.txt`).
+record (its nine MD5s match `runs/zenodo-results-1/md5.txt`). **The code results 1 was scored
+with** went out 10/19 as the package's PR #50, rebase-merged (each change its own commit; tree
+identical to `5e705de`'s code), and release `results-1-code` on `695a16e` (immutable, not latest),
+its README listing deviation 7's two errors as known issues.
 
 **Results 2, 10/19, not yet published.** A review of the code before its release found two scorer
 errors: deviation 7 fixes them (`dd559fc`), and every B3 stage and B4 is rescored on that commit
@@ -122,12 +125,9 @@ but stays worse than P-scan on the bills (RESULTS.md, Stage B4).
 Open items only: delete each one when it is done. Commit before any paid step, score or report:
 each records its commit, marked dirty when anything under this folder is uncommitted.
 
-1. **The results-1 code release,** prepped, out on his word: the package's PR #50 (pushed only up
-   to an earlier README; locally rebased on #51) holds the code's history from `prereg-2` to
-   `5e705de`, byte-identical to what scored results 1, with a public README (a fresh clone
-   reproduced every published test score) and a Known issues note on deviation 7's two errors.
-   Force-push, CI, rebase merge, release `results-1-code` (not latest); drafts in
-   `scratch/frontier-results-2/results-1-code-release.md`.
+1. **Zenodo results-1, a metadata edit** (no new version): a dated correction paragraph, the code's
+   new home in the last sentence and a link to `results-1-code`; text in
+   `runs/zenodo-results-1/correction.md`, pasted by hand.
 2. **Results 2, held** for one Zenodo version with G4 and the open-weights models (his call): the
    package's local branch `frontier-results-2` adds deviation 7's commit and "Benchmark: results
    2" (reviewed by three agents, fixes in); the HF staging script and card are in
