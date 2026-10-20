@@ -63,7 +63,8 @@ at list price; B1–B3 $560.75 against the $1,150 cap). The test cells' 11,833 a
 The free arms' cost and latency passes ran 10/18 on an otherwise idle machine. G1's error-rate
 sample, labelled before anything was scored, has 0 of 200 struck and 0 of 200 live words wrong (95%
 up to 1.9%; one misclick corrected, `runs/g1-audit/correction.txt`). Deviation 4 fixed the canary
-report. Every B3 stage is rescored on `c29474f`, with deviation 5 and G1's relabel (`runs/test/`):
+report. Every B3 stage was rescored on `c29474f`, with deviation 5 and G1's relabel, for results 1,
+and again on `dd559fc` under deviation 7 for results 2 (below; the table is results 2's):
 
 | Page kind | Free default (misses) | Paid option (misses, $ per 1,000 pages at list) |
 |---|---|---|
@@ -94,12 +95,13 @@ record (its nine MD5s match `runs/zenodo-results-1/md5.txt`).
 
 **Results 2, 10/19, not yet published.** A review of the code before its release found two scorer
 errors: deviation 7 fixes them (`dd559fc`), and every B3 stage and B4 is rescored on that commit
-(the tables now in `results/`). No verdict or route system changes, but the package's 0.24% G2
+(the tables now in `results/`). No verdict changes, and each page kind keeps its free default and
+paid option (the born-digital reference becomes Opus 5.5 at R0 on C1′), but the package's 0.24% G2
 leakage was an artefact, so the README sentence's "Claude Opus 5.5 left less" becomes "not shown to
 differ". **Stage B4** ran 10/19 (416 requests, $25.43; the first send stopped at xAI's empty
 balance, resent after a top-up): given P-scan's reading, Opus 5.5, Gemini 4 Argon and GPT-6 Astra
-leave almost nothing live, as they do alone, and Grok 4.7 halves its leakage but stays worse than
-P-scan on the bills (RESULTS.md, Stage B4).
+leave almost nothing live, as they do alone, and Grok 4.7 cuts its leakage by two fifths to a half
+but stays worse than P-scan on the bills (RESULTS.md, Stage B4).
 
 | Material | Status |
 |---|---|

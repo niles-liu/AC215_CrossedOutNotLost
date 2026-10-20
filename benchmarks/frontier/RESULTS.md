@@ -12,10 +12,11 @@ two scorer errors were found in a review before the code was published (deviatio
 B4 added. Seven changes since `prereg-1` are logged in [DEVIATIONS.md](DEVIATIONS.md), each with
 its results both ways: the first three on the pilot's dev pages, before `prereg-2` froze them, and
 the last four after the test run. Deviations 5 and 7 change no primary endpoint's verdict, though
-deviation 7 changes the README summary's Opus 5.5 clause; deviations 3, 4 and 6 touch none, P-scan's
-call as shipped (deviation 2) is reported beside P-scan on every set, and the test pages were never
-scored under the scoring deviation 1 replaced. The tables are in [`results/`](results/); every response, score and
-audit label, with each request's settings and the sha256 of its prompt and input, is in the dataset
+deviation 7 changes three models' clauses in the README summary; deviations 3, 4 and 6 touch no
+endpoint, P-scan's call as shipped (deviation 2) is reported beside P-scan on every set, and the
+test pages were never scored under the scoring deviation 1 replaced. The tables are in
+[`results/`](results/); every response, score and audit label, with each request's settings and
+the sha256 of its prompt and input, is in the dataset
 [`niles-liu/strikethrough-benchmark`](https://huggingface.co/datasets/niles-liu/strikethrough-benchmark/tree/main/frontier),
 under `frontier/`.
 
@@ -33,17 +34,18 @@ The package's README reports the run in a form PREREG fixes:
 > the same on 1; told in one line, Claude Opus 5.5 and GPT-6 Astra were no worse on all 6, Gemini 4
 > Argon on 2 and Grok 4.7 on none.
 
-"Not shown to differ" covers a split: Gemini 4 Argon left 25 points more struck text live than the
-package when sent the page as an image, and GPT-6 Astra 33 points more when sent it as a PDF, each
-the same on its other input. Endpoint 1 needs a difference on both. Results 1 had Claude Opus 5.5
-leaving less and the package leaving 0.24% of the bills' struck text live; all of that was a
-scorer error (deviation 7), and both leave none.
+For Gemini 4 Argon and GPT-6 Astra, "not shown to differ" covers a split: Argon left 25 points
+more struck text live than the package when sent the page as an image, and Astra 33 points more
+when sent it as a PDF, each the same on its other input. Endpoint 1 needs a difference on both.
+Results 1 had Claude Opus 5.5 leaving less, three models leaving less on one bill, and the
+package's PDF path (P-native) leaving 0.24% of the bills' struck text live; all of that was a
+scorer error (deviation 7), and no endpoint's verdict changes.
 
 ## Findings
 
-- **Asked only to transcribe,** on the bills Claude Opus 5.5 kept no struck text as current, and
-  neither did the package, and Grok 4.7 kept nearly all of it (99%; on G0 half to two thirds); for
-  Gemini 4 Argon and GPT-6 Astra it depends on how the page is sent.
+- **Asked only to transcribe,** on the bills Claude Opus 5.5 kept no struck text as current, nor
+  did the package's PDF path, and Grok 4.7 kept nearly all of it (99%; on G0 half to two thirds);
+  for Gemini 4 Argon and GPT-6 Astra it depends on how the page is sent.
 - **One line of instruction,** tested on page images, made Opus 5.5 and GPT-6 Astra no worse than
   the package in every wording tried; sent the PDF, GPT-6 Astra still leaked 15.8% of the bills'
   struck text at R1 (44.2% of G0's). The line cut Gemini 4 Argon's leakage on images from 25% to
@@ -236,33 +238,37 @@ it on two pages whose answer opens inside a struck passage: it closes a strike i
 the struck text before that closer reads as live (deviation 7). Opus at R2 on the image leaked none;
 GPT-6 Astra at R2 on the PDF leaked 44.4%, 14.5% and 6.0% on G0, G1 and G2. Deviation 7 also moved
 the born-digital reference from Opus 5.5's R2 on C1 to its R0 on C1′, with 0.02 points fewer
-misses. Every guard: [`routes.csv`](results/test/routes.csv), [`route_guards.csv`](results/test/route_guards.csv).
+misses. Every guard: [`routes.csv`](results/test/routes.csv),
+[`route_guards.csv`](results/test/route_guards.csv).
 
 ## Stage B4: a model given the package's reading
 
-The app's second look, page by page: each flagship got R2's prompt and the page's image (C2), with
-P-scan's reading of the page (its struck words with their struck characters, and its live text)
-introduced as "A strikethrough detector reports the following for this page. Use it, but trust the
-page where they disagree." PREREG fixed the prompt at `prereg-2` and names no claim for it, so it is
-reported without tests. It ran on 2026-10-19 on G0's and G2's test pages: 416 requests, $25.43.
-Leakage, alone being each model at its R-best rung on C2 in the test run:
+PLAN's "M+P context" arm (`M+P` in [`results/b4/`](results/b4/)), a stand-in for an app's second
+look, in which a model checks the package's reading of a page: each flagship got R2's prompt and the
+page's image (C2), with P-scan's reading of the page (its struck words with their struck characters,
+and its live text) introduced as "A strikethrough detector reports the following for this page. Use
+it, but trust the page where they disagree." PREREG fixed the prompt at `prereg-2` and names no
+claim for it, so it is reported without tests. It ran on 2026-10-19 on G0's and G2's test pages:
+416 requests, $25.43 recorded ($28.38 at list price). Leakage; "alone" is each model at its R-best
+rung on C2 in the test run:
 
 | | G0 alone | G0 with the reading | G2 alone | G2 with the reading | $ / 1,000 pages with the reading (G0, G2) |
 |---|---|---|---|---|---|
-| Claude Opus 5.5 (R2) | 0.1% | 0.1% | 0.0% | 0.0% | $31.28, $17.32 |
-| Gemini 4 Argon (R5) | 1.2% | 2.3% | 0.0% | 0.0% | $88.57, $23.64 |
-| GPT-6 Astra (R2) | 1.1% | 1.2% | 0.0% | 0.0% | $118.40, $40.98 |
-| Grok 4.7 (R2) | 48.0% | 23.5% | 89.0% | 53.9% | $158.18, $62.56 |
+| Claude Opus 5.5 (alone at R2) | 0.1% | 0.1% | 0.0% | 0.0% | $31.28, $17.32 |
+| Gemini 4 Argon (alone at R5) | 1.2% | 2.3% | 0.0% | 0.0% | $88.57, $23.64 |
+| GPT-6 Astra (alone at R2) | 1.1% | 1.2% | 0.0% | 0.0% | $118.40, $40.98 |
+| Grok 4.7 (alone at R2) | 48.0% | 23.5% | 89.0% | 53.9% | $158.18, $62.56 |
 | P-scan alone | 27.7% | | 10.9% | | $0.13, $0.09 |
 
 Given the reading, Opus 5.5, Gemini 4 Argon and GPT-6 Astra left almost no struck text live, as
 they did alone at their best rungs, against P-scan's 27.7% and 10.9%. Gemini 4 Argon leaked 51.0%
-and 25.3% alone at R0; the test run has no Argon at R2 alone, so the reading's share of that gain and
-the prompt's can't be told apart. It also marked 1.5% of G0's live text struck with the reading,
-against 0.5% at R5. Grok 4.7 roughly halved its leakage with the reading but stayed worse than P-scan
-alone on the bills (53.9% against 10.9%), overriding a reading that was mostly right. So the reading
-lifts a model that is weak alone only if the model defers to it, and the strong models do as well
-without it. On crops and logbooks, where the app's second look acts, G3 and G4 have not run.
+and 25.3% alone at R0; the test run has no Argon at R2 alone, so the reading's share of that gain
+and the prompt's can't be told apart. It also marked 1.5% of G0's live text struck with the reading,
+against 0.5% at R5. Grok 4.7, the one flagship weak alone, improved with the reading but used it
+only in part: from 48.0% to 23.5% on G0 and from 89.0% to 53.9% on the bills, still far above
+P-scan's 10.9% there (on the 6 strict bills, 13.8% against P-scan's 14.4%). The strong models did as
+well without it. On crops and logbooks, where an app's second look would act, G3 and G4 have not
+run.
 
 ## Other results (exploratory)
 
@@ -330,9 +336,10 @@ Each in [DEVIATIONS.md](DEVIATIONS.md), with its results both ways:
 6. **Audit answers changed after labelling:** the G1 sample's misclick, corrected after the scoring,
    and the test audit's answers changed after a check against whole pages and outputs.
 7. **Two scorer errors found after results 1:** a tie between equal output tokens now goes to the
-   token whose marks agree with the word, and a strike closer typed with no opener, at the start of
-   an answer with an odd number of them, reads as text; no endpoint's verdict changes, but the
-   README summary's Opus 5.5 clause does.
+   token whose marks agree with the word, and the first `~~` of an answer with an odd number of
+   them reads as text when it can only close a strike (typed straight after text, then a space or
+   a line break); no endpoint's verdict changes, but three models' clauses in the README summary
+   do.
 
 ## Limitations
 
@@ -357,7 +364,7 @@ Each in [DEVIATIONS.md](DEVIATIONS.md), with its results both ways:
   R1's four.
 - **Single runs.** Each test cell is one run, and the intervals cover pages, not reruns. On the dev
   pages the canary's four identical runs (10 pages, R0 on C2) gave Gemini 4 Argon 40% to 75%
-  leakage, Grok 4.7 49% to 61%, Grok 4.3 28% to 35% and Gemini 3.8 Flash 9% to 27%, while GPT-6
+  leakage, Grok 4.7 49% to 61%, Grok 4.3 28% to 35% and Gemini 3.8 Flash 9% to 26%, while GPT-6
   Sol moved under a point and the Claude models and GPT-6 Astra under half a point; over the
   repeats' three runs (20 pages) Gemini 3.8 Flash's R0 unmarked share ran from 19.4% to 55.2%, and
   at R2 no ladder model moved more than 6.7 points. Each R0 cell, Gemini 4 Argon's above all, is one
@@ -384,7 +391,8 @@ xAI's Batch API for Grok 4.3; Grok 4.7 has none), so a page sent interactively c
 much. The free arms' cost is their CPU-seconds on one thread at $0.048559 per vCPU-hour (GCP
 n2-standard-2 on demand, us-central1), timed on an otherwise idle 13th Gen Intel Core i7-1365U
 under Windows 11 Pro. Stages B1 to B3 recorded $560.75 in all, $492.90 of it the test run, which
-comes to $618.78 at list price: Gemini ran at half price under a promotion.
+comes to $618.78 at list price: Gemini ran at half price under a promotion. Stage B4 recorded
+$25.43, $28.38 at list price.
 
 ## Files
 
@@ -392,7 +400,8 @@ comes to $618.78 at list price: Gemini ran at half price under a promotion.
   arm, set and metric; `strata.csv` G0's strata; `clusters.csv` each document and bill;
   `endpoints.json` every claim; `routes.csv` and `route_guards.csv` the routes; `canary.json` the
   drift checks; `scatter.svg` leakage against cost. [`results/latency/`](results/latency/),
-  [`results/fable/`](results/fable/) and [`results/qa/`](results/qa/) hold those runs' tables.
+  [`results/fable/`](results/fable/), [`results/qa/`](results/qa/) and [`results/b4/`](results/b4/)
+  hold those runs' tables.
 - [`prompts/`](prompts/): every prompt template the run used, each rung's components in its four
   wordings, R6's worked examples and the QA probe's framing, each file matching its sha256 in
   `config/prereg2.json`.
@@ -402,10 +411,9 @@ comes to $618.78 at list price: Gemini ran at half price under a promotion.
   corrections, G0's dev and test pages with the questions the QA probe drew from, RapidOCR's three
   model files (Apache-2.0, each matching the sha256 the free arms recorded), and the
   [failure gallery](https://huggingface.co/datasets/niles-liu/strikethrough-benchmark/resolve/main/frontier/test/gallery.html?download=true)
-  (13 MB, a download: open it in a browser, since the Hub shows it without its styles or page
+  (12 MB, a download: open it in a browser, since the Hub shows it without its styles or page
   crops, as it does the audit pages), each file pinned by sha256 in `frontier/manifest.json`. Its
   card states each source's licence.
-- [`results/b4/`](results/b4/): stage B4's tables.
 - The code: the harness and scorer, G0's generator among them, with how to check them against
   `config/prereg2.json`'s pins and re-score the run, are in this folder ([README.md](README.md)).
 - Not here: the inputs rendered from the pages (C1's re-saved PDFs and the C2 images), which

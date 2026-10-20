@@ -332,11 +332,12 @@ and some excerpts were hard to read, so some answers judged what the page could 
   strike, as markdown reads it, so it is text; every other `~~` pairs as before.
 
 **Why.**
-- **Ties.** On five bills' first pages the struck short title ends in "2026’’." and the page's slug,
-  furniture, holds a live "2026". P-native marked the title's "2026" struck, but the alignment
+- **Ties.** On five bills' first pages the struck short title ends in "2026’’." and the page's
+  slug, furniture, holds a live "2026". P-native marked the title's "2026" struck, but the alignment
   gave the word the slug's equal, unmarked token, and the furniture's pass took P-native's own
-  marked one. All of P-native's G2 leakage was this, and so were a few other cells' leaks on the
-  first pages of bills read from the PDF.
+  marked one. All of P-native's G2 leakage was this. The same tie, a word given an equal token
+  whose marks contradict it while its own lay unpaired, moved 66 rows in all, on G0, G1, G2 and
+  G5, read from PDFs and from images.
 - **Closers.** Four answers open inside a struck passage and close a strike they never opened
   ("…for that business.~~"). Paired left to right, that closer opened a strike instead, and every
   mark after it was reversed: Opus 5.5 at R2 on the PDF of `ccpa-mod-redline-2020`'s page 19 read
@@ -345,14 +346,15 @@ and some excerpts were hard to read, so some answers judged what the page could 
   closer: so read, those four pages would leak nothing.
 
 **Results both ways.** Every stage the test run published, scored as results 1 (`c29474f`) and
-with this change (`dd559fc`). It changes 70 of the test stage's 13,004 rows, one page each of the
-Fable 5.1 subset and the latency sample (P-native's), and five of the canaries' (Gemini 3.8
-Flash's); each changed row leaves fewer struck words live, fewer live words marked, or both.
+with this change (`dd559fc`). It changes the counts of 70 of the test stage's 13,004 rows (66 by
+the tie, 4 by the closer) and one more row's split across G0's strata, one page each of the Fable
+5.1 subset and the latency sample (P-native's), and five of the canaries' (Gemini 3.8 Flash's);
+each row whose counts change leaves fewer struck words live, fewer live words marked, or both.
 - **Endpoints:** no claim changes its verdict or its p. On G2, endpoint 1's differences for Opus
   5.5 on C1 and C2, Gemini 4 Argon on C1 and GPT-6 Astra on C2 go from −0.24 [−0.53, −0.05] to
   0.00 [0.00, 0.00]; endpoint 2's worst wording goes from −0.15 [−0.44, +0.10] to +0.10 [0.00,
   +0.26] for Opus 5.5 and from −0.19 [−0.49, 0.00] to +0.05 [0.00, +0.17] for GPT-6 Astra. On
-  G2-strict, bill s4965's differences each rise by 5.6 points.
+  G2-strict, bill s4965's leakage differences each rise by 5.6 points.
 - **The README summary:** "Claude Opus 5.5 left less" becomes "not shown to differ", and its
   per-bill clause "left less on 1 and the same on 5" becomes "the same on all 6"; Gemini 4 Argon's
   "left less on 1, more on 2 as images only and the same on 3" becomes "more on 2 as images only
@@ -368,7 +370,7 @@ Flash's); each changed row leaves fewer struck words live, fewer live words mark
 |---|---|---|---|---|---|
 | Haiku 5.5 R2 C2 | G1 | 1.8% → 1.1% | 1.9% → 1.2% | 0.8% → 0.1% | = |
 | Opus 5.5 R2 C1 | G1 | 6.1% → 2.3% | 6.1% → 2.3% | 2.5% → 0.0% | = |
-| Sonnet 5.5 R0 C1 | G1 | = | = | 1.5% → 0.0% | = |
+| Sonnet 5.5 R0 C1 | G1 | 20.1% → 19.9% | 21.1% → 20.9% | 1.5% → 0.0% | = |
 | P-native | G2-strict | 0.6% → 0.0% | 0.6% → 0.0% | = | = |
 | Gemini 3.8 Flash R1 C2 | G2-strict | 3.3% → 1.7% | 3.3% → 1.7% | = | = |
 | GPT-6 Astra R0 C1′ | G2-strict | 0.6% → 0.0% | 0.6% → 0.0% | = | = |
