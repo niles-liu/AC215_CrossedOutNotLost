@@ -122,11 +122,17 @@ but stays worse than P-scan on the bills (RESULTS.md, Stage B4).
 Open items only: delete each one when it is done. Commit before any paid step, score or report:
 each records its commit, marked dirty when anything under this folder is uncommitted.
 
-1. **Publish results 2,** with the code: the package's PR #50 holds the code's history from
-   `prereg-2` to `5e705de` with a public README (a fresh clone reproduced every published test
-   score); it gains deviation 7's commit, RESULTS.md, DEVIATIONS.md and `results/`, then reviews,
-   a rebase merge and release `results-2`; the HF dataset's `frontier/` gains the rescored stages
-   and `b4/` (xAI's team ID scrubbed), and Zenodo a new version.
+1. **The results-1 code release,** prepped, out on his word: the package's PR #50 (pushed only up
+   to an earlier README; locally rebased on #51) holds the code's history from `prereg-2` to
+   `5e705de`, byte-identical to what scored results 1, with a public README (a fresh clone
+   reproduced every published test score) and a Known issues note on deviation 7's two errors.
+   Force-push, CI, rebase merge, release `results-1-code` (not latest); drafts in
+   `scratch/frontier-results-2/results-1-code-release.md`.
+2. **Results 2, held** for one Zenodo version with G4 and the open-weights models (his call): the
+   package's local branch `frontier-results-2` adds deviation 7's commit and "Benchmark: results
+   2" (reviewed by three agents, fixes in); the HF staging script and card are in
+   `scratch/frontier-results-2/`. GitHub and HF can go before Zenodo; the README's `HF_REVISION`
+   waits for the upload.
 
 Needed later, with lead time:
 - **G4:** the logbook pages, set aside before any of the project's training once the team picks
