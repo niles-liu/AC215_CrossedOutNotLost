@@ -461,10 +461,13 @@ evaluate-1   | 835 cells: 4.3% flagged
       \begin{itemize}\addtolength{\itemsep}{0.5em}
         \item \texttt{POST /api/upload} sends files to FastAPI, then a GCS bucket.
         \item Review and export run on mock data at MS2.
-        \item Plan for the GKE demo: cell crops, since \textbf{full pages take 7–11 CPU-seconds.}
+        \item Plan for the GKE demo: cell crops, since \textbf{a full scanned page takes 5–7
+          seconds.}
       \end{itemize}
     \end{column}
   \end{columns}
+  \source{Page time: the package's scan path on printed test pages, one laptop CPU. Source: branch
+    \texttt{frontier-benchmark-b1}, \texttt{benchmarks/frontier/results/latency/results.csv}.}
 \end{frame}
 
 % 17 Benchmark ------------------------------------------------------------
