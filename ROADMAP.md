@@ -54,7 +54,8 @@ MS2:
   published); stage B2 is done (10/17: dev runs $61, `prereg-2` frozen); stage B3, the test
   run, is sent, scored, audited and published (10/18–10/19, $493; the routes per page kind in
   [its README](benchmarks/frontier/README.md#where-it-stands-as-of-2026-10-19), the full results in
-  [RESULTS.md](benchmarks/frontier/RESULTS.md)).
+  [RESULTS.md](benchmarks/frontier/RESULTS.md)); stage B4, a model given the package's reading
+  (the VLM second look, on printed pages), ran 10/19 ($25), with a scorer fix (deviation 7).
   Already in hand for MS2, offline and free:
   [the package zero-shot on 34 printed dev pages](benchmarks/frontier/results/dev-free-arms/),
   scored by the benchmark's harness. These are printed pages, not the SOW's logbook baselines.

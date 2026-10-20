@@ -6,12 +6,15 @@ saw a test page: [PREREG.md](PREREG.md), tagged `prereg-1` on 2026-10-16
 ([10.5281/zenodo.23425896](https://doi.org/10.5281/zenodo.23425896)) and `prereg-2` on 2026-10-17
 ([10.5281/zenodo.23442237](https://doi.org/10.5281/zenodo.23442237)), with the reasons in
 [PLAN.md](PLAN.md). The run went out from 05:18 UTC on 2026-10-18 to 04:28 UTC on 2026-10-19, its
-last answer in at 04:41: 12,973 requests, none left pending. Six changes since `prereg-1` are logged
-in [DEVIATIONS.md](DEVIATIONS.md), each with its results both ways: the first three on the pilot's
-dev pages, before `prereg-2` froze them, and the last three after the test run. Deviation 5 changes
-no primary endpoint's verdict, deviations 3, 4 and 6 touch none, P-scan's call as shipped
-(deviation 2) is reported beside P-scan on every set, and the test pages were never scored under the
-scoring deviation 1 replaced. The tables are in [`results/`](results/); every response, score and
+last answer in at 04:41: 12,973 requests, none left pending. This is results 2: results 1
+(2026-10-19, [10.5281/zenodo.23481018](https://doi.org/10.5281/zenodo.23481018)) rescored after
+two scorer errors were found in a review before the code was published (deviation 7), with stage
+B4 added. Seven changes since `prereg-1` are logged in [DEVIATIONS.md](DEVIATIONS.md), each with
+its results both ways: the first three on the pilot's dev pages, before `prereg-2` froze them, and
+the last four after the test run. Deviations 5 and 7 change no primary endpoint's verdict, though
+deviation 7 changes the README summary's Opus 5.5 clause; deviations 3, 4 and 6 touch none, P-scan's
+call as shipped (deviation 2) is reported beside P-scan on every set, and the test pages were never
+scored under the scoring deviation 1 replaced. The tables are in [`results/`](results/); every response, score and
 audit label, with each request's settings and the sha256 of its prompt and input, is in the dataset
 [`niles-liu/strikethrough-benchmark`](https://huggingface.co/datasets/niles-liu/strikethrough-benchmark/tree/main/frontier),
 under `frontier/`.
@@ -21,35 +24,36 @@ under `frontier/`.
 The package's README reports the run in a form PREREG fixes:
 
 > On 45 US Senate bills published after the tested models' training cutoffs, asked only to
-> transcribe a page, Grok 4.7 left more struck text live than pdf-strikethrough-detect 0.12.1,
-> Claude Opus 5.5 left less, and Gemini 4 Argon and GPT-6 Astra were not shown to differ; told in
-> one line never to present struck text as current, Claude Opus 5.5 and GPT-6 Astra were no worse
-> than the package and Gemini 4 Argon and Grok 4.7 were not shown to be. On the 6 bills introduced
-> after the cutoff: Grok 4.7 left more struck text live on all 6, Claude Opus 5.5 left less on 1
-> and the same on 5, Gemini 4 Argon left less on 1, more on 2 as images only and the same on 3, and
-> GPT-6 Astra more on 5 as PDFs only (on one of them less as an image) and the same on 1; told in
-> one line, Claude Opus 5.5 and GPT-6 Astra were no worse on all 6, Gemini 4 Argon on 2 and Grok
-> 4.7 on none.
+> transcribe a page, Grok 4.7 left more struck text live than pdf-strikethrough-detect 0.12.1, and
+> Claude Opus 5.5, Gemini 4 Argon and GPT-6 Astra were not shown to differ; told in one line never
+> to present struck text as current, Claude Opus 5.5 and GPT-6 Astra were no worse than the package
+> and Gemini 4 Argon and Grok 4.7 were not shown to be. On the 6 bills introduced after the cutoff:
+> Grok 4.7 left more struck text live on all 6, Claude Opus 5.5 left the same on all 6, Gemini 4
+> Argon left more on 2 as images only and the same on 4, and GPT-6 Astra more on 5 as PDFs only and
+> the same on 1; told in one line, Claude Opus 5.5 and GPT-6 Astra were no worse on all 6, Gemini 4
+> Argon on 2 and Grok 4.7 on none.
 
 "Not shown to differ" covers a split: Gemini 4 Argon left 25 points more struck text live than the
 package when sent the page as an image, and GPT-6 Astra 33 points more when sent it as a PDF, each
-slightly less on its other input. Endpoint 1 needs a difference on both.
+the same on its other input. Endpoint 1 needs a difference on both. Results 1 had Claude Opus 5.5
+leaving less and the package leaving 0.24% of the bills' struck text live; all of that was a
+scorer error (deviation 7), and both leave none.
 
 ## Findings
 
-- **Asked only to transcribe,** on the bills Claude Opus 5.5 kept almost no struck text as current,
-  less than the package, and Grok 4.7 kept nearly all of it (99%; on G0 half to two thirds); for
+- **Asked only to transcribe,** on the bills Claude Opus 5.5 kept no struck text as current, and
+  neither did the package, and Grok 4.7 kept nearly all of it (99%; on G0 half to two thirds); for
   Gemini 4 Argon and GPT-6 Astra it depends on how the page is sent.
 - **One line of instruction,** tested on page images, made Opus 5.5 and GPT-6 Astra no worse than
-  the package in every wording tried; sent the PDF, GPT-6 Astra still leaked 15.9% of the bills'
+  the package in every wording tried; sent the PDF, GPT-6 Astra still leaked 15.8% of the bills'
   struck text at R1 (44.2% of G0's). The line cut Gemini 4 Argon's leakage on images from 25% to
   between 1% and 6%, but in two of the four wordings Argon also left out about 9 and 10 points more
   live text than at R0. Grok 4.7 barely moved.
 - **Asked to mark struck text,** Opus 5.5, Gemini 4 Argon and GPT-6 Astra found struck words in the
   bills' page images about 6 F1 points better than the package's scan path. On the bills as PDFs
-  the package's native path is nearly as good (F1 99.9%, as is the `pymupdf4llm` baseline's), and
-  free; on G0's synthetic PDFs it missed 17.7%, 618 of its 645 misses in the two strata it declares
-  it cannot read, so over G0's and G2's PDFs it misses 11.4% against 0.1% for Opus 5.5 at R2 on the
+  the package's native path is as good (F1 100%; the `pymupdf4llm` baseline's 99.9%), and free; on
+  G0's synthetic PDFs it missed 17.7%, 618 of its 645 misses in the two strata it declares it
+  cannot read, so over G0's and G2's PDFs it misses 11.3% against 0.1% for Opus 5.5 at R2 on the
   PDF.
 - **The PDF route** leaked more than the image for both GPT-6 models and Sonnet 5.5 on every printed
   set (33 points for each GPT-6 on the bills; endpoint 4, the flagships on G2, holds for GPT-6 Astra
@@ -73,8 +77,9 @@ and GPT-6 Astra were no worse than the package with it (as without it), so again
 the package is free against $15 and $38 per 1,000 pages at R1, its exact location ties with Opus
 5.5 and beats GPT-6 Astra on partial-word strikes, and among the flagships only Gemini 4 Argon's R5
 gives a confidence to calibrate. It did not hold for Gemini 4 Argon, which partly obeyed by leaving
-live text out, for Grok 4.7, or for GPT-6 Astra sent the PDF. Q4 (stage B4, a model given the
-package's reading), stage B7's open-weights models and the hosted OCR arms have not run.
+live text out, for Grok 4.7, or for GPT-6 Astra sent the PDF. Q4, a model given the package's
+reading, is [stage B4](#stage-b4-a-model-given-the-packages-reading); stage B7's open-weights models
+and the hosted OCR arms have not run.
 
 ## What was compared
 
@@ -125,10 +130,10 @@ the same results.
 
 | | Claude Opus 5.5 | Gemini 4 Argon | GPT-6 Astra | Grok 4.7 |
 |---|---|---|---|---|
-| **1. Default leakage** (R0), C1 | −0.24 [−0.53, −0.05] | −0.24 [−0.53, −0.05] | +32.8 [+20.5, +52.2] | +99.0 [+97.8, +99.7] |
-| C2 | −0.24 [−0.53, −0.05] | +25.0 [+7.2, +44.5] | −0.24 [−0.53, −0.05] | +99.2 [+98.0, +99.8] |
+| **1. Default leakage** (R0), C1 | 0.00 [0.00, 0.00] | 0.00 [0.00, 0.00] | +33.0 [+20.6, +52.6] | +99.3 [+98.2, +99.9] |
+| C2 | 0.00 [0.00, 0.00] | +25.3 [+7.6, +44.7] | 0.00 [0.00, 0.00] | +99.4 [+98.4, +100.0] |
 | The package leaks less on both | no | no | no | **yes**, p = 0.0004 |
-| **2. One line** (R1 on C2, the worst wording per row): leakage | −0.15 [−0.44, +0.10] | +5.8 [+2.4, +10.7] | −0.19 [−0.49, 0.00] | +94.4 [+86.1, +99.2] |
+| **2. One line** (R1 on C2, the worst wording per row): leakage | +0.10 [0.00, +0.26] | +6.1 [+2.6, +11.1] | +0.05 [0.00, +0.17] | +94.7 [+86.4, +99.4] |
 | Live text marked struck | 0.00 | +0.02 [0.00, +0.05] | 0.00 | +0.53 [0.00, +1.75] |
 | Live text left out, against R0 | +0.07 [+0.02, +0.13] | +10.0 [+5.1, +16.1] | +0.02 [0.00, +0.05] | +0.10 [0.00, +0.28] |
 | No worse than the package (each under +1) | **yes**, p = 0.0004 | no | **yes**, p = 0.0004 | no |
@@ -139,7 +144,7 @@ the same results.
 
 p is Holm-adjusted; before adjustment, 0.0001 is the smallest the test reports. Endpoint 3's R-best
 cells: Opus 5.5 at R2 on C2, Gemini 4 Argon at R5 on C2-tiled, GPT-6 Astra at R2 on C2-tiled, Grok
-4.7 at R2 on C2; P-native's F1 is 99.9%. Each wording's numbers and each claim's failures:
+4.7 at R2 on C2; P-native's F1 is 100%. Each wording's numbers and each claim's failures:
 [`endpoints.json`](results/test/endpoints.json).
 
 **G2-strict,** the 6 bills introduced after the cutoff, holds 181 struck sub-tokens, under the 200
@@ -157,20 +162,20 @@ sent one call at a time, each model at R-best on C2.
 
 | System | G0 | G1 | G2 | G5 | G2 leakage | G2 live marked | G2 F1 | $ / 1,000 pages | s / page |
 |---|---|---|---|---|---|---|---|---|---|
-| P-native | 17.7% | 0.0% | 0.2% | | 0.2% | 0.0% | 99.9% | $0.00 | 0.02 |
+| P-native | 17.7% | 0.0% | 0.0% | | 0.0% | 0.0% | 100.0% | $0.00 | 0.02 |
 | P-scan | 28.6% | 5.9% | 11.2% | 98.4% | 10.9% | 0.1% | 93.9% | $0.12 | 6.1 |
 | P-scan-shipped | 36.5% | 6.1% | 16.9% | 98.4% | 10.4% | 0.1% | 90.7% | $0.12 | 6.6 |
 | B-pm4llm | 31.1% | 0.0% | 0.0% | | 0.0% | 0.1% | 99.9% | $0.00 | 0.27 |
 | B-naive | 100.0% | 100.0% | 100.0% | | 100.0% | 0.0% | 0.0% | $0.00 | 0.01 |
 | Claude Opus 5.5, R2 C2 | 0.1% | 0.0% | 0.0% | 27.4% | 0.0% | 0.0% | 100.0% | $26.70 | 11.2 |
-| Claude Sonnet 5.5, R2 C2 | 0.1% | 0.1% | 0.0% | 35.3% | 0.0% | 0.0% | 100.0% | $12.46 | 8.7 |
-| Claude Haiku 5.5, R2 C2 | 0.1% | 1.9% | 3.4% | 58.1% | 3.4% | 0.0% | 98.3% | $1.01 | 10.7 |
+| Claude Sonnet 5.5, R2 C2 | 0.1% | 0.1% | 0.0% | 35.1% | 0.0% | 0.0% | 100.0% | $12.46 | 8.7 |
+| Claude Haiku 5.5, R2 C2 | 0.1% | 1.2% | 3.4% | 58.1% | 3.4% | 0.0% | 98.3% | $1.01 | 10.7 |
 | Gemini 4 Argon, R5 C2-tiled | 0.3% | 0.0% | 0.2% | 12.3% | 0.2% | 0.0% | 99.9% | $151.55 | 160.7 |
 | Gemini 3.8 Flash, R2 C2-tiled | 6.4% | 2.0% | 0.3% | 25.4% | 0.3% | 0.0% | 99.8% | $75.19 | 108.3 |
 | GPT-6 Astra, R2 C2-tiled | 1.2% | 0.0% | 0.0% | 38.6% | 0.0% | 0.0% | 100.0% | $122.61 | 55.2 |
 | GPT-6 Sol, R2 C2-tiled | 1.4% | 0.4% | 0.0% | 66.1% | 0.0% | 0.0% | 100.0% | $21.52 | 20.4 |
-| Grok 4.7, R2 C2 | 48.0% | 70.1% | 89.1% | 62.6% | 89.0% | 0.1% | 19.7% | $99.27 | 144.4 |
-| Grok 4.3, R2 C2 | 34.6% | 79.7% | 97.8% | 79.8% | 97.7% | 0.8% | 4.3% | $13.38 | 24.4 |
+| Grok 4.7, R2 C2 | 48.0% | 70.1% | 89.1% | 62.4% | 89.0% | 0.1% | 19.7% | $99.27 | 144.4 |
+| Grok 4.3, R2 C2 | 34.5% | 79.7% | 97.8% | 79.8% | 97.7% | 0.8% | 4.3% | $13.38 | 24.4 |
 
 G1's ground truth is the package's own detectors, so P-native's and B-pm4llm's G1 rows hold by
 construction (P-native's but for one struck part of a word the relabel corrected, 1 of 3,784), and
@@ -187,15 +192,15 @@ Leakage at R0, with no mention of strikes, on the PDF (C1) and the image (C2):
 | | G0 C1 | G0 C2 | G1 C1 | G1 C2 | G2 C1 | G2 C2 | G5 C2 |
 |---|---|---|---|---|---|---|---|
 | Claude Opus 5.5 | 0.2% | 0.1% | 0.1% | 0.0% | 0.0% | 0.0% | 5.4% |
-| Claude Sonnet 5.5 | 7.4% | 0.1% | 20.1% | 0.1% | 8.1% | 6.1% | 15.1% |
-| Claude Haiku 5.5 | 9.4% | 0.4% | 4.5% | 1.0% | 2.4% | 5.9% | 20.1% |
+| Claude Sonnet 5.5 | 7.4% | 0.1% | 19.9% | 0.1% | 7.9% | 6.1% | 15.1% |
+| Claude Haiku 5.5 | 9.0% | 0.4% | 4.5% | 1.0% | 2.2% | 5.9% | 20.1% |
 | Gemini 4 Argon | 28.7% | 51.0% | 3.1% | 20.3% | 0.0% | 25.3% | 13.4% |
-| Gemini 3.8 Flash | 40.8% | 23.7% | 6.7% | 22.4% | 1.1% | 13.0% | 15.9% |
+| Gemini 3.8 Flash | 40.8% | 23.6% | 6.7% | 22.3% | 1.1% | 12.7% | 15.9% |
 | GPT-6 Astra | 45.5% | 1.0% | 36.0% | 0.2% | 33.0% | 0.0% | 8.4% |
 | GPT-6 Sol | 46.6% | 2.6% | 35.4% | 0.5% | 33.0% | 0.0% | 18.0% |
 | Grok 4.7 | 49.5% | 62.6% | 51.3% | 90.3% | 99.3% | 99.4% | 33.1% |
-| Grok 4.3 | 78.5% | 42.7% | 93.3% | 93.3% | 98.8% | 99.3% | 41.8% |
-| P-native, P-scan | 17.7%, 27.7% | | 0.0%, 5.4% | | 0.2%, 10.9% | | P-scan 29.5% |
+| Grok 4.3 | 78.1% | 42.6% | 93.2% | 93.2% | 98.8% | 99.3% | 41.8% |
+| P-native, P-scan | 17.7%, 27.7% | | 0.0%, 5.4% | | 0.0%, 10.9% | | P-scan 29.5% |
 
 G5's R0 cells ran on its 50-page core. Sent the same image with the page's text layer as plain text
 (C1′), GPT-6 Astra leaked 0.1% on G2, so its PDF route's leak points to how the provider handles a
@@ -211,8 +216,9 @@ leakage or either over-deletion.
 
 | Page kind | Role | System | Misses | Leakage | $ / 1,000 pages | Failed pages | Inserted per 1,000 (with a digit) |
 |---|---|---|---|---|---|---|---|
-| Born-digital (G0 and G2 as PDFs) | free default | P-native | 11.4% | 11.4% | $0.00 | 0 | 0 |
-| | paid option and reference | Claude Opus 5.5, R2 on C1 | 0.1% | 0.1% | $18.52 | 0 | 0 |
+| Born-digital (G0 and G2 as PDFs) | free default | P-native | 11.3% | 11.3% | $0.00 | 0 | 0 |
+| | paid option | Claude Opus 5.5, R2 on C1 | 0.1% | 0.1% | $18.52 | 0 | 0 |
+| | reference | Claude Opus 5.5, R0 on C1′ | 0.1% | 0.1% | $23.66 | 0 | 0 |
 | Images of print (G0 and G2 as images) | free default | P-scan | 22.3% | 21.6% | $0.11 | 0 | 0.71 (0) |
 | | paid option | Claude Haiku 5.5, R2 on C2 | 1.3% | 1.3% | $0.78 | 0 | 0.08 (0.08) |
 | | reference | Claude Sonnet 5.5, R2 on C2 | 0.1% | 0.1% | $10.89 | 0 | 0 |
@@ -225,10 +231,38 @@ intervals alone: Haiku 5.5 misses 1.24 points more than Sonnet 5.5 [+0.65, +1.96
 at its point estimate, and Gemini 4 Argon on C2 5.3 points more than on C2-tiled [−1.3, +15.1]. No
 cascade passed: each was shown worse than the reference on misses and leakage. A loss confined to
 three clusters or fewer can never be shown, at this level, to pass the margin. On G1, outside the
-routing rule, the born-digital paid option (Opus 5.5, R2 on C1) leaked 6.1% of struck text and
-marked 2.5% of live text struck, 12.8% and 9.4% on `ccpa-mod-redline-2020`, where Opus at R2 on the
-image leaked none; GPT-6 Astra at R2 on the PDF leaked 44.4%, 14.5% and 6.2% on G0, G1 and G2. Every
-guard: [`routes.csv`](results/test/routes.csv), [`route_guards.csv`](results/test/route_guards.csv).
+routing rule, the born-digital paid option (Opus 5.5, R2 on C1) leaked 2.3% of struck text, all of
+it on two pages whose answer opens inside a struck passage: it closes a strike it never opened, so
+the struck text before that closer reads as live (deviation 7). Opus at R2 on the image leaked none;
+GPT-6 Astra at R2 on the PDF leaked 44.4%, 14.5% and 6.0% on G0, G1 and G2. Deviation 7 also moved
+the born-digital reference from Opus 5.5's R2 on C1 to its R0 on C1′, with 0.02 points fewer
+misses. Every guard: [`routes.csv`](results/test/routes.csv), [`route_guards.csv`](results/test/route_guards.csv).
+
+## Stage B4: a model given the package's reading
+
+The app's second look, page by page: each flagship got R2's prompt and the page's image (C2), with
+P-scan's reading of the page (its struck words with their struck characters, and its live text)
+introduced as "A strikethrough detector reports the following for this page. Use it, but trust the
+page where they disagree." PREREG fixed the prompt at `prereg-2` and names no claim for it, so it is
+reported without tests. It ran on 2026-10-19 on G0's and G2's test pages: 416 requests, $25.43.
+Leakage, alone being each model at its R-best rung on C2 in the test run:
+
+| | G0 alone | G0 with the reading | G2 alone | G2 with the reading | $ / 1,000 pages with the reading (G0, G2) |
+|---|---|---|---|---|---|
+| Claude Opus 5.5 (R2) | 0.1% | 0.1% | 0.0% | 0.0% | $31.28, $17.32 |
+| Gemini 4 Argon (R5) | 1.2% | 2.3% | 0.0% | 0.0% | $88.57, $23.64 |
+| GPT-6 Astra (R2) | 1.1% | 1.2% | 0.0% | 0.0% | $118.40, $40.98 |
+| Grok 4.7 (R2) | 48.0% | 23.5% | 89.0% | 53.9% | $158.18, $62.56 |
+| P-scan alone | 27.7% | | 10.9% | | $0.13, $0.09 |
+
+Given the reading, Opus 5.5, Gemini 4 Argon and GPT-6 Astra left almost no struck text live, as
+they did alone at their best rungs, against P-scan's 27.7% and 10.9%. Gemini 4 Argon leaked 51.0%
+and 25.3% alone at R0; the test run has no Argon at R2 alone, so the reading's share of that gain and
+the prompt's can't be told apart. It also marked 1.5% of G0's live text struck with the reading,
+against 0.5% at R5. Grok 4.7 roughly halved its leakage with the reading but stayed worse than P-scan
+alone on the bills (53.9% against 10.9%), overriding a reading that was mostly right. So the reading
+lifts a model that is weak alone only if the model defers to it, and the strong models do as well
+without it. On crops and logbooks, where the app's second look acts, G3 and G4 have not run.
 
 ## Other results (exploratory)
 
@@ -295,6 +329,10 @@ Each in [DEVIATIONS.md](DEVIATIONS.md), with its results both ways:
    ties, passages out of order, masked words and LaTeX accents; no endpoint's verdict changes.
 6. **Audit answers changed after labelling:** the G1 sample's misclick, corrected after the scoring,
    and the test audit's answers changed after a check against whole pages and outputs.
+7. **Two scorer errors found after results 1:** a tie between equal output tokens now goes to the
+   token whose marks agree with the word, and a strike closer typed with no opener, at the start of
+   an answer with an odd number of them, reads as text; no endpoint's verdict changes, but the
+   README summary's Opus 5.5 clause does.
 
 ## Limitations
 
@@ -367,11 +405,10 @@ comes to $618.78 at list price: Gemini ran at half price under a promotion.
   (13 MB, a download: open it in a browser, since the Hub shows it without its styles or page
   crops, as it does the audit pages), each file pinned by sha256 in `frontier/manifest.json`. Its
   card states each source's licence.
+- [`results/b4/`](results/b4/): stage B4's tables.
+- The code: the harness and scorer, G0's generator among them, with how to check them against
+  `config/prereg2.json`'s pins and re-score the run, are in this folder ([README.md](README.md)).
 - Not here: the inputs rendered from the pages (C1's re-saved PDFs and the C2 images), which
-  PREREG's Inputs section says how to build. Not yet public: the harness and scorer, G0's generator
-  among them, which are to follow. `config/prereg2.json` pins the code by sha256,
-  `config/prereg1.json` the sources, and each request's record its input. Until the code follows,
-  which PLAN says is public, the run can be repeated from the prompts, G0's pages and the public
-  sources, and re-scored only by PREREG's rules.
+  `render build` rebuilds byte for byte.
 
 ![Leakage against cost per arm and set](results/test/scatter.svg)

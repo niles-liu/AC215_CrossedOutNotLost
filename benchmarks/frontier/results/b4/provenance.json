@@ -1,0 +1,15 @@
+{
+  "commit": "dd559fcf34a8724ae3df4c9d4a418daafa927d3a",
+  "tags": [
+    "prereg-1",
+    "prereg-2"
+  ],
+  "changed_since_prereg_2": [
+    "bench/audit.py",
+    "bench/g1.py",
+    "bench/report.py",
+    "bench/score.py"
+  ],
+  "scored": "2026-10-20T00:36:08.891702+00:00",
+  "partial": false
+}

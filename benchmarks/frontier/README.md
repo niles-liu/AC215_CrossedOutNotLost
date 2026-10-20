@@ -67,12 +67,12 @@ report. Every B3 stage is rescored on `c29474f`, with deviation 5 and G1's relab
 
 | Page kind | Free default (misses) | Paid option (misses, $ per 1,000 pages at list) |
 |---|---|---|
-| Born-digital | P-native (11.4%) | Opus 5.5, R2 on C1 (0.1%, $18.52) |
+| Born-digital | P-native (11.3%) | Opus 5.5, R2 on C1 (0.1%, $18.52) |
 | Images of print | P-scan (22.3%) | Haiku 5.5, R2 on C2 (1.3%, $0.78) |
 | Handwriting | P-scan (98.4%) | Gemini 4 Argon, R5 on C2 (17.6%, $156.72) |
 
-On G2: endpoint 1 holds for Grok 4.7 alone (Opus 5.5 leaks less than the package on both inputs);
-endpoint 2 for Opus 5.5 and GPT-6 Astra; on endpoint 3 Opus 5.5, Gemini 4 Argon and GPT-6 Astra
+On G2: endpoint 1 holds for Grok 4.7 alone (no model leaks less than the package, which leaves
+nothing live); endpoint 2 for Opus 5.5 and GPT-6 Astra; on endpoint 3 Opus 5.5, Gemini 4 Argon and GPT-6 Astra
 beat P-scan's F1 by about 6 points and P-scan beats Grok 4.7; endpoint 4 holds for GPT-6 Astra.
 
 The test audit is labelled (160 items; 24 answers changed after a check against whole pages and
@@ -90,8 +90,16 @@ requests, responses, scores, audit pages and labels, G0's pages and a RapidOCR m
 HF dataset's `frontier/` (revision `ba024df`; the two account IDs scrubbed, logs and batch records
 left out), and the release's files to Zenodo as
 [10.5281/zenodo.23481018](https://doi.org/10.5281/zenodo.23481018), a new version of the same
-record (its nine MD5s match `runs/zenodo-results-1/md5.txt`). The harness code is still private;
-RESULTS.md says it is to follow.
+record (its nine MD5s match `runs/zenodo-results-1/md5.txt`).
+
+**Results 2, 10/19, not yet published.** A review of the code before its release found two scorer
+errors: deviation 7 fixes them (`dd559fc`), and every B3 stage and B4 is rescored on that commit
+(the tables now in `results/`). No verdict or route system changes, but the package's 0.24% G2
+leakage was an artefact, so the README sentence's "Claude Opus 5.5 left less" becomes "not shown to
+differ". **Stage B4** ran 10/19 (416 requests, $25.43; the first send stopped at xAI's empty
+balance, resent after a top-up): given P-scan's reading, Opus 5.5, Gemini 4 Argon and GPT-6 Astra
+leave almost nothing live, as they do alone, and Grok 4.7 halves its leakage but stays worse than
+P-scan on the bills (RESULTS.md, Stage B4).
 
 | Material | Status |
 |---|---|
@@ -105,20 +113,20 @@ RESULTS.md says it is to follow.
 | **Inputs** | C1, C1′, C2 and C2-tiled for G0–G2's 681 pages; C2 and C2-tiled for G5's 143. |
 | **Free arms** | Run on all 504 dev pages; P-scan failed G1-dev `p111` (deviation 2). On one thread a scan arm takes 7 to 11 CPU-seconds a page, the others a third of a second or less; runs on several workers are not priced. The test pages' cost and latency passes ran 10/18. |
 | **Prompts** | R0–R6, three paraphrases each; R6's examples from `G0.dev-002.p0`; dev lists of 34, 24, 20 and 10 pages. |
-| **Code** | Every module in [Layout](#layout), 442 tests, lint- and format-clean. |
+| **Code** | Every module in [Layout](#layout), 444 tests, lint- and format-clean. |
 
 ## Next
 
 Open items only: delete each one when it is done. Commit before any paid step, score or report:
 each records its commit, marked dirty when anything under this folder is uncommitted.
 
-1. **The harness code,** which RESULTS.md says is to follow and PLAN promises public: `bench/`,
-   `config/` (`budget.toml`'s account lines removed), `tests/`, `figures.py` and the requirements
-   at `c29474f`, with a new public README, after its own review. Google's terms ask a published
-   benchmark to carry what replicates it; the prompts and G0's pages already do.
+1. **Publish results 2,** with the code: the package's PR #50 holds the code's history from
+   `prereg-2` to `5e705de` with a public README (a fresh clone reproduced every published test
+   score); it gains deviation 7's commit, RESULTS.md, DEVIATIONS.md and `results/`, then reviews,
+   a rebase merge and release `results-2`; the HF dataset's `frontier/` gains the rescored stages
+   and `b4/` (xAI's team ID scrubbed), and Zenodo a new version.
 
 Needed later, with lead time:
-- **Stage B4,** from the reserve: check the GCP trial's credits in the console first.
 - **G4:** the logbook pages, set aside before any of the project's training once the team picks
   the collection (ROADMAP, decision 4), labelled in time for MS3.
 
@@ -224,6 +232,8 @@ python -m bench g1 build && python -m bench harness score test  # apply them, re
                                         # likewise every other B3 stage, then the reports
 python figures.py scatter test          # the leakage-against-cost scatter -> runs/test/scatter.svg
 python figures.py gallery test          # each arm's worst failures -> runs/test/gallery.html
+python -m bench harness submit b4       # stage B4, from the reserve (done 10/19); then collect,
+                                        # score and `report tables b4`
 ```
 
 - **Reruns and limits.** `harness status <stage>` shows what is final, pending or in a batch; a

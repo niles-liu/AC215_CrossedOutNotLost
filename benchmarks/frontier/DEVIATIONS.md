@@ -3,7 +3,8 @@
 Each change to a rule of [PREREG.md](PREREG.md) after `prereg-1`: the date, what changed, why,
 and the results both ways (PREREG.md, Operations). The first three came out of stage B2's pilot,
 on dev pages, before any test page was touched; the fourth out of the test run's reports, the fifth
-out of its audit, and the sixth records audit answers changed after labelling. A run's folder,
+out of its audit, the sixth records audit answers changed after labelling, and the seventh came out
+of a review of the scorer after results 1 was published. A run's folder,
 `runs/<run>/`, is published as `frontier/<run>/` in the Hugging Face dataset
 `niles-liu/strikethrough-benchmark`, without its logs and batch records and with two account IDs
 scrubbed, as the dataset's card says.
@@ -316,3 +317,62 @@ and some excerpts were hard to read, so some answers judged what the page could 
   the two ties (i048, i100) and two of the three live parts (i045, i060). PREREG has every "no"
   fixed at its source, but 20 of the 52 are not: the 18 words the key lacks, the misread the rule
   scores as written, and the token glued to its neighbours (deviation 5, Why).
+
+## 7. Two scorer errors found after results 1
+
+**2026-10-19, from a review of the scorer before its code was published.** PREREG.md, Scoring;
+`bench/score.py` (`_by_marks`, `_stray_closers`).
+
+**What changed.** The scorer only, in two places:
+- **Ties between equal tokens.** Deviation 5 sends a token to the equal word whose state its marks
+  match. Now the other side too: a word paired with a token its marks contradict takes an equal
+  token, unpaired, between the tokens its neighbours aligned to, whose marks match the word's state.
+- **A strike closed but never opened.** In an answer whose `~~` are odd in number, a first `~~`
+  typed straight after text and followed by a space, a line break or the end can only close a
+  strike, as markdown reads it, so it is text; every other `~~` pairs as before.
+
+**Why.**
+- **Ties.** On five bills' first pages the struck short title ends in "2026’’." and the page's slug,
+  furniture, holds a live "2026". P-native marked the title's "2026" struck, but the alignment
+  gave the word the slug's equal, unmarked token, and the furniture's pass took P-native's own
+  marked one. All of P-native's G2 leakage was this, and so were a few other cells' leaks on the
+  first pages of bills read from the PDF.
+- **Closers.** Four answers open inside a struck passage and close a strike they never opened
+  ("…for that business.~~"). Paired left to right, that closer opened a strike instead, and every
+  mark after it was reversed: Opus 5.5 at R2 on the PDF of `ccpa-mod-redline-2020`'s page 19 read
+  as live text marked struck and struck text left live. Markdown's reading was chosen over taking
+  the page to open inside a strike, which would credit the model with marking the text before the
+  closer: so read, those four pages would leak nothing.
+
+**Results both ways.** Every stage the test run published, scored as results 1 (`c29474f`) and
+with this change (`dd559fc`). It changes 70 of the test stage's 13,004 rows, one page each of the
+Fable 5.1 subset and the latency sample (P-native's), and five of the canaries' (Gemini 3.8
+Flash's); each changed row leaves fewer struck words live, fewer live words marked, or both.
+- **Endpoints:** no claim changes its verdict or its p. On G2, endpoint 1's differences for Opus
+  5.5 on C1 and C2, Gemini 4 Argon on C1 and GPT-6 Astra on C2 go from −0.24 [−0.53, −0.05] to
+  0.00 [0.00, 0.00]; endpoint 2's worst wording goes from −0.15 [−0.44, +0.10] to +0.10 [0.00,
+  +0.26] for Opus 5.5 and from −0.19 [−0.49, 0.00] to +0.05 [0.00, +0.17] for GPT-6 Astra. On
+  G2-strict, bill s4965's differences each rise by 5.6 points.
+- **The README summary:** "Claude Opus 5.5 left less" becomes "not shown to differ", and its
+  per-bill clause "left less on 1 and the same on 5" becomes "the same on all 6"; Gemini 4 Argon's
+  "left less on 1, more on 2 as images only and the same on 3" becomes "more on 2 as images only
+  and the same on 4", and GPT-6 Astra's "(on one of them less as an image)" goes.
+- **Routes:** each page kind keeps its free default and paid option. On born-digital pages P-native
+  misses 11.3%, from 11.4%, and the reference becomes Opus 5.5 at R0 on C1′ (0.07% of struck text
+  missed, from 0.12%) instead of at R2 on C1 (0.09%).
+- **The canaries:** Gemini 3.8 Flash's drift p goes from 0.90 to 0.85; no model drifts either way.
+- **Cells,** every one whose leakage, unmarked share or either over-deletion moves by half a point
+  or more; `=` is unchanged.
+
+| Arm | Set | Leakage | Unmarked | Over-deletion (marked) | Over-deletion (absent) |
+|---|---|---|---|---|---|
+| Haiku 5.5 R2 C2 | G1 | 1.8% → 1.1% | 1.9% → 1.2% | 0.8% → 0.1% | = |
+| Opus 5.5 R2 C1 | G1 | 6.1% → 2.3% | 6.1% → 2.3% | 2.5% → 0.0% | = |
+| Sonnet 5.5 R0 C1 | G1 | = | = | 1.5% → 0.0% | = |
+| P-native | G2-strict | 0.6% → 0.0% | 0.6% → 0.0% | = | = |
+| Gemini 3.8 Flash R1 C2 | G2-strict | 3.3% → 1.7% | 3.3% → 1.7% | = | = |
+| GPT-6 Astra R0 C1′ | G2-strict | 0.6% → 0.0% | 0.6% → 0.0% | = | = |
+| Haiku 5.5 R0 C1 | G2-strict | 2.2% → 1.7% | 2.2% → 1.7% | = | = |
+| Opus 5.5 R0 C1′ | G2-strict | 0.6% → 0.0% | 0.6% → 0.0% | = | = |
+| Opus 5.5 R1 C1 | G2-strict | 0.6% → 0.0% | 0.6% → 0.0% | = | = |
+| Sonnet 5.5 R0 C1 | G2-strict | 0.6% → 0.0% | 0.6% → 0.0% | = | = |

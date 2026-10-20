@@ -1,5 +1,5 @@
 {
-  "commit": "c29474f79207223d5e9c0407b54bd638a9e37cee",
+  "commit": "dd559fcf34a8724ae3df4c9d4a418daafa927d3a",
   "tags": [
     "prereg-1",
     "prereg-2"
@@ -10,6 +10,6 @@
     "bench/report.py",
     "bench/score.py"
   ],
-  "scored": "2026-10-19T13:46:56.153836+00:00",
+  "scored": "2026-10-20T00:33:49.582141+00:00",
   "partial": false
 }
