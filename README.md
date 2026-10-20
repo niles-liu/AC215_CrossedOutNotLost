@@ -16,8 +16,8 @@ Needs [uv](https://docs.astral.sh/uv/). The project runs on Python 3.14, which `
 if it is missing.
 
 ```bash
-git clone https://github.com/niles-liu/ac215-climate-data-rescue.git
-cd ac215-climate-data-rescue
+git clone https://github.com/niles-liu/AC215_CrossedOutNotLost.git
+cd AC215_CrossedOutNotLost
 uv sync                         # core + dev dependencies
 uv run ruff check .             # lint
 uv run ruff format --check .    # format
@@ -37,13 +37,16 @@ Kubernetes, secrets go in the `climate-data-rescue-secrets` Secret and other set
 ## Project Structure
 
 ```
-ac215-climate-data-rescue/
+AC215_CrossedOutNotLost/
   benchmarks/frontier/    # Frontier-model benchmark plan
   docker-compose.yml      # Pipeline orchestration (ingest → preprocess → baseline → evaluate)
   experiments/            # Pipeline experiment logs
   k8s/                    # Kubernetes manifests (GKE)
   milestone-guidelines/   # AC215 course milestone requirements
+  model/                  # Shared Pydantic schemas (metrics, review contract)
   samples/                # One-page pipeline run artifacts
+  src/backend/            # FastAPI backend (uploads, metrics, health)
+  src/frontend/           # React + Vite frontend (batch, review, export, benchmark tabs)
   src/pipeline/           # Data pipeline stages, one container per stage
   tests/                  # Test suite
   ROADMAP.md              # Plan for MS2 to MS5
