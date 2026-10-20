@@ -177,28 +177,22 @@
 
 % 5 Environment -----------------------------------------------------------
 \begin{frame}[fragile]{Environment: uv for development, GKE for the app}
-  \begin{columns}[c,onlytextwidth]
-    \begin{column}{0.58\textwidth}
-\begin{codebox}
-\begin{verbatim}
-$ kubectl get pods
-NAME                          READY STATUS  AGE
-climate-data-rescue-...-z6t2x 1/1  Running  11m
-$ kubectl get svc
-NAME                TYPE         EXTERNAL-IP   PORT(S)
-climate-data-rescue LoadBalancer 35.232.173.5  80:32666/TCP
-\end{verbatim}
-\end{codebox}
-\vspace{2mm}
-\begin{codebox}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.54\textwidth}
+      \hd{\small GKE deployment}\par\vspace{1mm}
+      \fcolorbox{rule}{white}{\includegraphics[height=5.6cm,trim=260 20 0 90,clip]{figures/gcp.png}}
+    \end{column}
+    \begin{column}{0.42\textwidth}
+      \hd{\small Node VM}\par\vspace{1mm}
+      \fcolorbox{rule}{white}{\includegraphics[width=0.96\linewidth,trim=357 380 345 162,clip]{figures/gke.png}}\par
+      \vspace{1mm}
+\begin{codebox}[before skip=0pt,after skip=1mm]
 \begin{verbatim}
 $ curl http://35.232.173.5/health
 {"status":"ok"}
 \end{verbatim}
 \end{codebox}
-    \end{column}
-    \begin{column}{0.37\textwidth}
-      \begin{itemize}\addtolength{\itemsep}{0.5em}
+      \begin{itemize}\small\setlength{\itemsep}{0.15em}
         \item \textbf{GKE:} one e2-medium node, us-central1-a, live at \texttt{35.232.173.5}
         \item \textbf{Pod limit:} 500m CPU, 512 MiB
         \item \textbf{Local:} \texttt{uv sync} on Python 3.14
