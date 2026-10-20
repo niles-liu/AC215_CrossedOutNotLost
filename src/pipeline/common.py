@@ -137,7 +137,7 @@ def git_commit() -> str | None:
             check=True,
             timeout=10,
         ).stdout
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, subprocess.SubprocessError):  # fmt: skip
         return None
     return f"{head}-dirty" if status.strip() else head or None
 
