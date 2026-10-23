@@ -1,0 +1,19 @@
+<!-- Z0's audit: one dry-bulb cell per task, cropped exactly as the CNN scored it. -->
+<View>
+  <Header value="Is this reading struck through?"/>
+  <Image name="cell" value="$image" zoom="true" zoomControl="true"/>
+  <Choices name="verdict" toName="cell" choice="single" showInline="true" required="true">
+    <Choice value="Struck" hotkey="1"/>
+    <Choice value="Not struck" hotkey="2"/>
+    <Choice value="Can't tell" hotkey="3"/>
+  </Choices>
+  <Header value="Anything crossing it that isn't a strike? (optional)" size="5"/>
+  <Choices name="lookalike" toName="cell" choice="multiple" showInline="true">
+    <Choice value="Printed ruling"/>
+    <Choice value="Cell border"/>
+    <Choice value="Ink from another row"/>
+    <Choice value="Show-through"/>
+    <Choice value="Overwritten digit"/>
+    <Choice value="Archivist mark"/>
+  </Choices>
+</View>

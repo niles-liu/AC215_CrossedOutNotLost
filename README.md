@@ -48,6 +48,7 @@ AC215_CrossedOutNotLost/
   samples/                # One-page pipeline run artifacts
   src/backend/            # FastAPI backend (uploads, metrics, health)
   src/frontend/           # React + Vite frontend (batch, review, export, benchmark tabs)
+  src/labeling/           # Label Studio tasks and labels for hand labelling
   src/pipeline/           # Data pipeline stages, one container per stage
   tests/                  # Test suite
   ROADMAP.md              # Plan for MS2 to MS5

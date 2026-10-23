@@ -44,3 +44,26 @@ services:
     depends_on:
       baseline:
         condition: service_completed_successfully
+
+  # Hand labelling (src/labeling/README.md). Behind a profile, so `docker compose up` still runs
+  # only the pipeline: start it with `docker compose --profile labeling up label-studio`.
+  label-studio:
+    image: heartexlabs/label-studio:1.23.2
+    profiles: [labeling]
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - label-studio:/label-studio/data
+      - ${DATA_DIR:-./data}:/label-studio/files:ro
+    environment:
+      - LOCAL_FILES_SERVING_ENABLED=true
+      - LOCAL_FILES_DOCUMENT_ROOT=/label-studio/files
+      # Read once, on the first start: the account, and an API token for src/labeling. 1.23
+      # turns legacy tokens off for a new organization; the port is bound to this machine only.
+      - LABEL_STUDIO_ENABLE_LEGACY_API_TOKEN=true
+      - LABEL_STUDIO_USERNAME=${LABEL_STUDIO_USERNAME:-}
+      - LABEL_STUDIO_PASSWORD=${LABEL_STUDIO_PASSWORD:-}
+      - LABEL_STUDIO_USER_TOKEN=${LABEL_STUDIO_USER_TOKEN:-}
+
+volumes:
+  label-studio:

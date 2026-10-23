@@ -49,7 +49,7 @@ logged in `experiments/`, and the app is live on GKE.
   - HWG and a Vertex AI fine-tune once G3's split is fixed; W&B; Cloud Run, Cloud Logging and a
     Vertex AI Pipelines workflow.
   - Z0's next iterations: remove printed ruling before scoring, score at nearby scales,
-    hand-label.
+    hand-label (Label Studio, `src/labeling/`: Z0's 36 flags and 100 random unflagged cells).
   - The frontier benchmark: label the logbook set G4 and run it, with the tables in
     `experiments/frontier-benchmark/`. Results 1 (B3) has been public since 10/19 (Zenodo
     10.5281/zenodo.23481018); results 2 (a scorer fix and B4) is held to go out with G4.
@@ -60,14 +60,19 @@ logged in `experiments/`, and the app is live on GKE.
 
 Never train or tune on G0's dev, test or held-back seeds, BRESSAY's test split (G5), G4's pages, or
 bill versions after 2026-06-30. G3's HWG split is fixed before any HWG training. Pages listed in
-`src/pipeline/g4_ineligible.json` never join G4.
+`src/pipeline/g4_ineligible.json` never join G4. G4's pages are chosen and labelled by a person
+(PREREG.md, "G3 and G4"): the Claude models are arms, so no Claude session picks, screens or labels
+them.
+
+## Decided
+
+- **Model code (10/23):** training lives in this repo; the package gets the trained model and any
+  inference change, released to PyPI before the app uses them.
 
 ## Open decisions
 
-- **Where model code lives:** training here and inference upstream in the package, or everything
-  in the package.
-- **Logbook collection** beyond MS2's UoS pages. NARA's Catalog API needs a key from
-  `Catalog_API@nara.gov`.
+- **Which NARA logbooks become G4** (PREREG fixes NARA; UoS's US naval pages are used up). NARA's
+  Catalog API needs a key from `Catalog_API@nara.gov`.
 - **Cell mapping (O5)** beyond UoS's annotated boundaries: hand templates, Label Studio boxes, or
   table detection trained on UoS.
 - **How K′ is measured**, before MS3.

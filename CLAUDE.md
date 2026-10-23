@@ -66,7 +66,10 @@ The frontier benchmark's test data must never reach a model the project trains, 
 - G0's dev, test and held-back seeds (`benchmarks/frontier/config/seeds.toml`; the generator with
   other seeds is fine)
 - BRESSAY's test split, all 199 pages (the benchmark's G5)
-- G4's logbook pages, once chosen
+- G4's logbook pages, once chosen. They are chosen by a person, never by an arm, and labelled
+  with no arm's output in view (`PREREG.md`, "G3 and G4"). Claude Opus 5.5, Sonnet 5.5, Haiku 5.5
+  and Fable 5.1 are arms, so a Claude session never chooses G4's pages, screens them for strikes,
+  or labels them
 - bill versions published after G2's cutoff (2026-06-30): the bill label factory writes to its own
   directory and takes only earlier ones
 
