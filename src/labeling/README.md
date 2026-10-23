@@ -22,8 +22,10 @@ labels back.
    docker compose --profile labeling up -d label-studio
    ```
 
-   It serves on http://localhost:8080, on this machine only. Its database lives in the
-   `label-studio` Docker volume, so labels survive a restart; `docker compose down -v` deletes them.
+   It serves on http://localhost:8080, on this machine only. Later, `docker start
+   ac215-label-studio` and `docker stop ac215-label-studio` work from anywhere. Its database lives
+   in the `ac215-label-studio` Docker volume, so labels survive restarts and are shared by every
+   checkout; `docker volume rm ac215-label-studio` deletes them.
 
 ## Z0's audit
 

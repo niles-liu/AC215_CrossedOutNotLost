@@ -50,6 +50,9 @@ services:
   label-studio:
     image: heartexlabs/label-studio:1.23.2
     profiles: [labeling]
+    # Fixed names, so `docker start ac215-label-studio` works from any checkout and every
+    # checkout shares one database of labels.
+    container_name: ac215-label-studio
     ports:
       - "127.0.0.1:8080:8080"
     volumes:
@@ -67,3 +70,4 @@ services:
 
 volumes:
   label-studio:
+    name: ac215-label-studio
