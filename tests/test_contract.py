@@ -8,7 +8,7 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
-from model import metrics, review
+from model import detect, metrics, review
 from src.backend.app import UPLOAD_CONTENT_TYPES
 
 FRONTEND = Path(__file__).resolve().parents[1] / "src" / "frontend" / "src"
@@ -21,6 +21,8 @@ MODELS: dict[str, type[BaseModel]] = {
     "ReviewItem": review.ReviewItem,
     "AutoCell": review.AutoCell,
     "Decision": review.Decision,
+    "StruckWord": detect.StruckWord,
+    "DetectResult": detect.DetectResult,
 }
 
 

@@ -53,6 +53,18 @@ AC215_CrossedOutNotLost/
   ROADMAP.md              # Plan for MS2 to MS5
 ```
 
+## API
+
+The backend exposes a REST API for strikethrough detection. Interactive docs are available at
+`/docs` when the server is running. See [API.md](API.md) for endpoint details, schemas, and
+curl examples.
+
+## Monitoring
+
+Structured JSON logs are shipped to Cloud Logging automatically on GKE. Two log-based metrics
+(error rate, request latency) and a Cloud Monitoring dashboard are configured. See
+[MONITORING.md](MONITORING.md) for log access, sample queries, and dashboard setup.
+
 ## Frontier Benchmark
 
 The benchmark has its own pinned environment, separate from the project's:

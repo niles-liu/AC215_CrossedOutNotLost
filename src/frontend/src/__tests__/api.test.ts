@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fetchMetrics, uploadFiles } from "../api";
+import { detectFile, fetchMetrics, uploadFiles } from "../api";
 
 const mockFetch = vi.fn();
 
@@ -61,5 +61,28 @@ describe("uploadFiles", () => {
     await expect(uploadFiles([file])).rejects.toThrow(
       "Upload failed: 415 — Unsupported file type: notes.exe",
     );
+  });
+});
+
+describe("detectFile", () => {
+  it("sends a single file POST and returns parsed JSON", async () => {
+    const payload = { filename: "page.png", page_count: 1, words: [] };
+    mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve(payload) });
+
+    const file = new File(["data"], "page.png", { type: "image/png" });
+    const result = await detectFile(file);
+
+    expect(result).toEqual(payload);
+    expect(mockFetch).toHaveBeenCalledWith("/api/detect", {
+      method: "POST",
+      body: expect.any(FormData),
+    });
+  });
+
+  it("throws on non-OK response", async () => {
+    mockFetch.mockResolvedValue({ ok: false, status: 500 });
+
+    const file = new File(["data"], "page.png", { type: "image/png" });
+    await expect(detectFile(file)).rejects.toThrow("Detection failed: 500");
   });
 });
