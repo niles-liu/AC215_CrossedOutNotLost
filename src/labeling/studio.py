@@ -53,6 +53,21 @@ class Studio:
         body = {"project": project, "title": title, "path": path, "use_blob_urls": False}
         self._call("POST", "/api/storages/localfiles", body)
 
+    def add_gcs_storage(
+        self, project: int, bucket: str, prefix: str, title: str, credentials: str
+    ) -> None:
+        body = {
+            "project": project,
+            "title": title,
+            "bucket": bucket,
+            "prefix": prefix,
+            "presign": True,
+            "presign_ttl": 3600,
+            "google_application_credentials": credentials,
+            "use_blob_urls": True,
+        }
+        self._call("POST", "/api/storages/gcs", body)
+
     def import_tasks(self, project: int, tasks: list[dict[str, Any]]) -> int:
         return self._call("POST", f"/api/projects/{project}/import", tasks)["task_count"]
 

@@ -25,8 +25,9 @@ gsutil mb -p "${PROJECT_ID}" -l "${REGION}" -c STANDARD -b on \
   "${ANNOTATION_BUCKET}" \
   2>/dev/null || true
 
-echo "==> Granting Object Viewer on image bucket"
+echo "==> Granting Object Viewer and bucket-level read on image bucket"
 gsutil iam ch "serviceAccount:${SA_EMAIL}:objectViewer" "${IMAGE_BUCKET}"
+gsutil iam ch "serviceAccount:${SA_EMAIL}:legacyBucketReader" "${IMAGE_BUCKET}"
 
 echo "==> Granting Object Admin on annotation bucket"
 gsutil iam ch "serviceAccount:${SA_EMAIL}:objectAdmin" "${ANNOTATION_BUCKET}"

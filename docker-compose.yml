@@ -58,9 +58,11 @@ services:
     volumes:
       - label-studio:/label-studio/data
       - ${DATA_DIR:-./data}:/label-studio/files:ro
+      - ${GOOGLE_APPLICATION_CREDENTIALS:-../secrets/label-studio-sa.json}:/label-studio/sa.json:ro
     environment:
       - LOCAL_FILES_SERVING_ENABLED=true
       - LOCAL_FILES_DOCUMENT_ROOT=/label-studio/files
+      - GOOGLE_APPLICATION_CREDENTIALS=/label-studio/sa.json
       # Read once, on the first start: the account, and an API token for src/labeling. 1.23
       # turns legacy tokens off for a new organization; the port is bound to this machine only.
       - LABEL_STUDIO_ENABLE_LEGACY_API_TOKEN=true

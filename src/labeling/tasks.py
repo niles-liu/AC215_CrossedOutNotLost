@@ -30,10 +30,16 @@ def z0_sample(scores: list[dict[str, Any]], n_random: int, seed: int) -> list[tu
 
 
 def z0_tasks(
-    pairs: list[tuple[str, str]], crops: dict[str, dict[str, Any]], stage: str = "preprocess"
+    pairs: list[tuple[str, str]],
+    crops: dict[str, dict[str, Any]],
+    stage: str = "preprocess",
+    gcs_bucket: str | None = None,
 ) -> list[dict[str, Any]]:
     """One task per cell: the URL of the crop the CNN scored, and the cell's id."""
+    if gcs_bucket:
+        prefix = f"gs://{gcs_bucket}/{stage}/crops"
+    else:
+        prefix = f"{LOCAL_FILES}{stage}/crops"
     return [
-        {"data": {"image": f"{LOCAL_FILES}{stage}/crops/{crops[c]['page']}/{c}.png", "cell": c}}
-        for c, _ in pairs
+        {"data": {"image": f"{prefix}/{crops[c]['page']}/{c}.png", "cell": c}} for c, _ in pairs
     ]

@@ -47,6 +47,15 @@ def test_a_task_carries_only_its_crop_and_id():
     assert t["image"] == f"{LOCAL_FILES}preprocess/crops/{crops[t['cell']]['page']}/{t['cell']}.png"
 
 
+def test_gcs_tasks_use_gs_uri():
+    pairs = z0_sample(scores(1, 5), 2, seed=1)
+    crops = {c: {"page": c.split("-")[0]} for c, _ in pairs}
+    tasks = z0_tasks(pairs, crops, gcs_bucket="my-bucket")
+    t = tasks[0]["data"]
+    assert t["image"].startswith("gs://my-bucket/preprocess/crops/")
+    assert all(set(t["data"]) == {"image", "cell"} for t in tasks)
+
+
 def annotation(cell: str, verdict: str | None, updated: str, cancelled=False, look=()) -> dict:
     result = (
         []

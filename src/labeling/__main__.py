@@ -44,7 +44,7 @@ def cmd_z0_tasks(a: argparse.Namespace) -> None:
     scores = read_jsonl(a.baseline / "scores.jsonl")
     crops = {c["id"]: c for c in read_jsonl(a.preprocess / "crops.jsonl")}
     pairs = z0_sample(scores, a.n_random, a.seed)
-    tasks = z0_tasks(pairs, crops)
+    tasks = z0_tasks(pairs, crops, gcs_bucket=a.gcs_bucket)
     missing = [
         c for c, _ in pairs if not (a.preprocess / "crops" / crops[c]["page"] / f"{c}.png").exists()
     ]
@@ -73,7 +73,11 @@ def cmd_setup(a: argparse.Namespace) -> None:
     if (found := ls.project(a.title)) is not None:
         raise SystemExit(f"project {a.title!r} already exists (id {found['id']}); nothing imported")
     pid = ls.create_project(a.title, a.config.read_text(encoding="utf-8"))
-    ls.add_local_storage(pid, f"{DOCUMENT_ROOT}/{a.storage}", f"{a.storage} (local)")
+    if a.gcs_bucket:
+        creds = Path(a.gcs_credentials).read_text(encoding="utf-8")
+        ls.add_gcs_storage(pid, a.gcs_bucket, a.storage, f"{a.storage} (GCS)", creds)
+    else:
+        ls.add_local_storage(pid, f"{DOCUMENT_ROOT}/{a.storage}", f"{a.storage} (local)")
     n = ls.import_tasks(pid, json.loads(a.tasks.read_text(encoding="utf-8")))
     print(f"project {a.title!r}: {n} tasks -> {ls.url}/projects/{pid}/data")
 
@@ -120,11 +124,18 @@ def main(argv: list[str] | None = None) -> None:
     t.add_argument("--out", type=Path, required=True)
     t.add_argument("--n-random", type=int, default=N_RANDOM)
     t.add_argument("--seed", type=int, default=SEED)
-    s = sub.add_parser("setup", help="create a project, its local storage and its tasks")
+    t.add_argument("--gcs-bucket", help="GCS bucket for image URLs (default: local-files)")
+    s = sub.add_parser("setup", help="create a project, its storage and its tasks")
     s.add_argument("--title", required=True)
     s.add_argument("--config", type=Path, required=True)
     s.add_argument("--tasks", type=Path, required=True)
-    s.add_argument("--storage", required=True, help="folder under the mounted data folder")
+    s.add_argument("--storage", required=True, help="folder under the data root or GCS prefix")
+    s.add_argument("--gcs-bucket", help="GCS bucket for source storage (default: local-files)")
+    s.add_argument(
+        "--gcs-credentials",
+        default="../secrets/label-studio-sa.json",
+        help="path to the SA key JSON (default: ../secrets/label-studio-sa.json)",
+    )
     e = sub.add_parser("export", help="a project's tasks and annotations as JSON")
     e.add_argument("--title", required=True)
     e.add_argument("--out", type=Path, required=True)
