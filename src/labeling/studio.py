@@ -71,5 +71,15 @@ class Studio:
     def import_tasks(self, project: int, tasks: list[dict[str, Any]]) -> int:
         return self._call("POST", f"/api/projects/{project}/import", tasks)["task_count"]
 
+    def tasks(self, project: int) -> list[dict[str, Any]]:
+        resp = self._call("GET", f"/api/projects/{project}/tasks?page_size=10000")
+        return resp.get("tasks", resp) if isinstance(resp, dict) else resp
+
+    def annotate(self, task_id: int, result: list[dict[str, Any]]) -> int:
+        return self._call("POST", f"/api/tasks/{task_id}/annotations", {"result": result})["id"]
+
+    def delete_project(self, project: int) -> None:
+        self._call("DELETE", f"/api/projects/{project}")
+
     def export(self, project: int) -> list[dict[str, Any]]:
         return self._call("GET", f"/api/projects/{project}/export?exportType=JSON")

@@ -56,3 +56,4 @@ ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["integration: requires a running Label Studio instance (localhost:8080)"]
