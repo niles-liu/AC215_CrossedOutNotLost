@@ -1,0 +1,8 @@
+[
+  {
+    "origin": ["http://localhost:8080"],
+    "method": ["GET", "PUT", "POST", "DELETE", "HEAD"],
+    "responseHeader": ["Content-Type", "x-goog-content-length-range"],
+    "maxAgeSeconds": 3600
+  }
+]
