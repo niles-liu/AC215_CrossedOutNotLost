@@ -14,6 +14,7 @@
       <Choice value="Live"/>
       <Choice value="Struck, corrected"/>
       <Choice value="Struck, not corrected"/>
+      <Choice value="Overwritten"/>
       <Choice value="Blank"/>
       <Choice value="Can't read"/>
     </Choices>
@@ -24,12 +25,15 @@
     <Header value="Correction" size="6"/>
     <TextArea name="correction" toName="page" perRegion="true" maxSubmissions="1" editable="true"/>
     <Choices name="strike_type" toName="page" perRegion="true" choice="single">
-      <Choice value="Single line"/>
-      <Choice value="Double line"/>
-      <Choice value="Diagonal"/>
+      <Choice value="Single horizontal line"/>
+      <Choice value="Two or more horizontal lines"/>
+      <Choice value="Single diagonal line"/>
+      <Choice value="Two or more diagonal lines"/>
       <Choice value="Cross (X)"/>
-      <Choice value="Scribble"/>
-      <Choice value="Written over"/>
+      <Choice value="Circled"/>
+      <Choice value="Wavy"/>
+      <Choice value="Zigzag"/>
+      <Choice value="Blacked out"/>
     </Choices>
   </View>
 </View>

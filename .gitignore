@@ -21,6 +21,9 @@ runs/
 data/*
 !data/.gitignore
 !data/*.dvc
+!data/labels/
+data/labels/*
+!data/labels/*.dvc
 _uploads/
 
 .DS_Store

@@ -27,6 +27,11 @@ gsutil mb -p "${PROJECT_ID}" -l "${REGION}" -c STANDARD -b on \
 echo "==> Granting Object Admin on label bucket"
 gsutil iam ch "serviceAccount:${SA_EMAIL}:objectAdmin" "${LABEL_BUCKET}"
 
+# Label Studio reads the bucket itself (storage.buckets.get) when it adds the storage and when it
+# signs each image URL; Object Admin covers only objects.
+echo "==> Granting Legacy Bucket Reader on label bucket"
+gsutil iam ch "serviceAccount:${SA_EMAIL}:legacyBucketReader" "${LABEL_BUCKET}"
+
 echo "==> Applying CORS for localhost:8080 on label bucket"
 gsutil cors set "${CORS_FILE}" "${LABEL_BUCKET}"
 
@@ -40,4 +45,4 @@ else
   echo "    key saved to ${KEY_PATH}"
 fi
 
-echo "==> Done. Upload crops and run setup --gcs-bucket (see src/labeling/README.md)."
+echo "==> Done. Upload the images and run setup --gcs-bucket (see src/labeling/README.md)."

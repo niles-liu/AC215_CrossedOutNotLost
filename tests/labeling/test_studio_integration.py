@@ -58,9 +58,14 @@ def test_project(ls):
 
 
 SAMPLE_TASKS = [
-    {"data": {"image": "gs://bucket/crops/page/cell-a.png", "cell": "cell-a"}},
-    {"data": {"image": "gs://bucket/crops/page/cell-b.png", "cell": "cell-b"}},
-    {"data": {"image": "gs://bucket/crops/page/cell-c.png", "cell": "cell-c"}},
+    {
+        "data": {
+            "image": f"gs://bucket/crops/page/cell-{c}.png",
+            "context": f"gs://bucket/context/page/cell-{c}.jpg",
+            "cell": f"cell-{c}",
+        }
+    }
+    for c in "abc"
 ]
 
 
