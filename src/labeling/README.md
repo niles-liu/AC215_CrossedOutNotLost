@@ -50,28 +50,46 @@ uv run python -m src.labeling z0-summary --labels data/labels/z0
 `z0-summary` writes `labels.jsonl` (one row per labelled cell) and `summary.json`: Z0's precision
 on its flags and the share of struck cells among those it didn't flag, each with a 95% interval.
 `key.json` records which cells are flags, the sample's seed, and the baseline run the tasks came
-from (its commit, data version and the sha256 of `scores.jsonl`). Version `data/labels/` with DVC
-like the rest of `data/`.
+from (its commit, data version and the sha256 of `scores.jsonl`).
+
+Version the labels with DVC so the rest of the team can pull them:
+
+```bash
+dvc add data/labels/z0
+dvc push
+git add data/labels/z0.dvc data/labels/.gitignore
+```
+
+(`data/ingest` also needs its initial `dvc push` — see ROADMAP.md.)
 
 ## G4
 
 The config is a draft for G4's addendum (`PREREG.md`, "G3 and G4"); fix it there before anyone
 labels. G4's pages are chosen and labelled by a person with no arm's output in view: no
 pre-annotations, no model scores, and no Claude session choosing or screening pages, since the
-Claude models are arms.
+Claude models are arms. G4's images go to `gs://ac215-group8-label-studio/g4/crops/`, separate
+from Z0 and from the pipeline bucket, so held-out data never enters the DVC remote.
 
 ## Storage on GCS
 
-Run `src/labeling/setup_gcs.sh` once to create the service account, annotation bucket and CORS
-configuration. It creates:
+Run `src/labeling/setup_gcs.sh` once to create the service account, bucket and CORS configuration.
+It creates:
 
-- **Image source**: `gs://ac215-group8-pipeline-data` (existing DVC remote — crops are there
-  after `dvc push`)
-- **Annotation target**: `gs://ac215-group8-label-studio` (new bucket for Label Studio
-  annotations)
-- **Service account**: `label-studio@ac215-group8.iam.gserviceaccount.com`, with Object Viewer
-  on the image bucket and Object Admin on the annotation bucket
+- **Label bucket**: `gs://ac215-group8-label-studio` — holds both uploaded crop images
+  (path-addressed) and Label Studio annotations. This is separate from the pipeline's DVC remote
+  (`gs://ac215-group8-pipeline-data`), so held-out data never enters the training path.
+- **Service account**: `label-studio@ac215-group8.iam.gserviceaccount.com`, with Object Admin on
+  the label bucket only.
 - **Key**: `../secrets/label-studio-sa.json` (outside the repo)
 
-Add the GCS source and target storage to the project in Label Studio's Settings > Cloud Storage,
-using the service account key. Labelling works locally without any of this.
+Upload the crops to the label bucket at their working-tree paths, then set up the project with
+`--gcs-bucket`:
+
+```bash
+gsutil -m rsync -r data/preprocess/crops gs://ac215-group8-label-studio/preprocess/crops
+uv run python -m src.labeling setup --title "Z0 audit" --config src/labeling/configs/z0-cells.xml \
+    --tasks data/labels/z0/tasks.json --storage preprocess/crops \
+    --gcs-bucket ac215-group8-label-studio --gcs-credentials ../secrets/label-studio-sa.json
+```
+
+Labelling works locally without any of this.

@@ -42,7 +42,9 @@ def _token() -> str:
 @pytest.fixture(scope="module")
 def ls():
     try:
-        return Studio(URL, _token())
+        s = Studio(URL, _token())
+        s.project("__probe__")
+        return s
     except StudioError:
         pytest.skip("Label Studio not reachable at localhost:8080")
 
