@@ -75,6 +75,10 @@ The frontier benchmark's test data must never reach a model the project trains, 
 
 G3's HWG split is fixed, and its crops set aside by document, before the first HWG training run.
 
+Z0's 40 audit pages are a test set too: from 10/27 nothing is trained, tuned or selected on them,
+and their 835 cells, once hand-labelled, score every version of the detector
+(`src/labeling/README.md`).
+
 ## Environment variables
 
 Copy `.env.example` to `.env` (gitignored). Required API keys for frontier benchmarks:
