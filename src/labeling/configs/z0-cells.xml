@@ -1,7 +1,10 @@
-<!-- Z0's audit: one dry-bulb cell per task, cropped exactly as the CNN scored it. -->
+<!-- Z0's audit: one dry-bulb cell per task, cropped exactly as the CNN scored it, and the same
+     cell on the page with the rows above and below it. -->
 <View>
   <Header value="Is this reading struck through?"/>
   <Image name="cell" value="$image" zoom="true" zoomControl="true"/>
+  <Header value="The cell on the page, boxed" size="5"/>
+  <Image name="context" value="$context" zoom="true" zoomControl="true"/>
   <Choices name="verdict" toName="cell" choice="single" showInline="true" required="true">
     <Choice value="Struck" hotkey="1"/>
     <Choice value="Not struck" hotkey="2"/>

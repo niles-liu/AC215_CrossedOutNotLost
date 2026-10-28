@@ -7,7 +7,7 @@ One folder per milestone presentation, each a Beamer deck for the 15-minute TF m
 | [`ms2/`](ms2/) | MS2 MLOps infrastructure | Tue 10/20 |
 | `ms3/` | MS3 Integration and deployment | Thu 11/12 |
 | `ms4/` | MS4 Design and development | Tue 12/1 |
-| `ms5/` | MS5 Final delivery | Thu 12/10 (showcase) |
+| `ms5/` | MS5 Final delivery | Tue 12/15 (showcase Mon 12/14) |
 
 ## Build
 

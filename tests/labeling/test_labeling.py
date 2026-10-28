@@ -1,10 +1,20 @@
 import json
 
 import pytest
+from PIL import Image
 
 from src.labeling.__main__ import main
 from src.labeling.labels import parse_export, summarize, wilson
-from src.labeling.tasks import LOCAL_FILES, z0_sample, z0_tasks
+from src.labeling.studio import StudioError
+from src.labeling.tasks import (
+    CONTEXT_WIDTH_PX,
+    LOCAL_FILES,
+    OUTLINE,
+    context_box,
+    context_image,
+    z0_sample,
+    z0_tasks,
+)
 
 
 def scores(n_flags: int, n_rest: int) -> list[dict]:
@@ -38,22 +48,40 @@ def test_asking_for_more_random_cells_than_exist_is_refused():
         z0_sample(scores(2, 3), n_random=4, seed=1)
 
 
-def test_a_task_carries_only_its_crop_and_id():
+def test_a_task_carries_only_its_images_and_id():
     pairs = z0_sample(scores(1, 5), 2, seed=1)
     crops = {c: {"page": c.split("-")[0]} for c, _ in pairs}
-    tasks = z0_tasks(pairs, crops)
-    assert all(set(t["data"]) == {"image", "cell"} for t in tasks)
+    tasks = z0_tasks(pairs, crops, f"{LOCAL_FILES}labels/z0/images")
+    assert all(set(t["data"]) == {"image", "context", "cell"} for t in tasks)
     t = tasks[0]["data"]
-    assert t["image"] == f"{LOCAL_FILES}preprocess/crops/{crops[t['cell']]['page']}/{t['cell']}.png"
+    page = crops[t["cell"]]["page"]
+    assert t["image"] == f"{LOCAL_FILES}labels/z0/images/crops/{page}/{t['cell']}.png"
+    assert t["context"] == f"{LOCAL_FILES}labels/z0/images/context/{page}/{t['cell']}.jpg"
 
 
 def test_gcs_tasks_use_gs_uri():
     pairs = z0_sample(scores(1, 5), 2, seed=1)
     crops = {c: {"page": c.split("-")[0]} for c, _ in pairs}
-    tasks = z0_tasks(pairs, crops, gcs_bucket="my-bucket")
+    tasks = z0_tasks(pairs, crops, "gs://my-bucket/z0-audit")
     t = tasks[0]["data"]
-    assert t["image"].startswith("gs://my-bucket/preprocess/crops/")
-    assert all(set(t["data"]) == {"image", "cell"} for t in tasks)
+    assert t["image"].startswith("gs://my-bucket/z0-audit/crops/")
+    assert t["context"].startswith("gs://my-bucket/z0-audit/context/")
+
+
+def test_the_context_reaches_over_the_rows_around_the_cell():
+    box = [100, 200, 140, 220]
+    assert context_box(box, [100, 170, 140, 199], [100, 221, 140, 260]) == (60, 170, 180, 260)
+    assert context_box(box, None, None) == (60, 180, 180, 240)
+
+
+def test_the_context_image_veils_all_but_the_cell_and_outlines_it():
+    scan = Image.new("L", (400, 300), 0)
+    out = context_image(scan, [100, 100, 200, 150], (0, 50, 300, 200), scale=1.0)
+    assert out.mode == "RGB" and out.width == CONTEXT_WIDTH_PX and out.height == 300
+    k = CONTEXT_WIDTH_PX / 300
+    assert out.getpixel((10, 10))[0] > 100
+    assert out.getpixel((round(150 * k), round(75 * k))) == (0, 0, 0)
+    assert out.getpixel((round(100 * k) - 2, round(75 * k))) == OUTLINE
 
 
 def annotation(cell: str, verdict: str | None, updated: str, cancelled=False, look=()) -> dict:
@@ -130,35 +158,140 @@ def test_the_wilson_interval_brackets_the_rate():
     assert wilson(0, 10)[0] == 0.0 and wilson(10, 10)[1] == 1.0
 
 
-def test_tasks_and_key_are_written_from_a_run(tmp_path):
-    base, pre, out = tmp_path / "baseline", tmp_path / "preprocess", tmp_path / "labels"
-    base.mkdir()
-    rows = scores(3, 12)
+def a_run(tmp_path, rows: list[dict], crops=True, scans=True) -> list[str]:
+    """A baseline and preprocess run of rows, and the scans, under tmp_path; z0-tasks' inputs."""
+    base, pre, pages = tmp_path / "baseline", tmp_path / "preprocess", tmp_path / "pages"
+    for d in (base, pre, pages):
+        d.mkdir()
     (base / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
     (base / "manifest.json").write_text(json.dumps({"git_commit": "abc", "data_version": "v1"}))
-    (pre / "crops").mkdir(parents=True)
     with open(pre / "crops.jsonl", "w") as f:
         for r in rows:
-            f.write(json.dumps({"id": r["id"], "page": r["page"]}) + "\n")
-            (pre / "crops" / r["page"]).mkdir(exist_ok=True)
-            (pre / "crops" / r["page"] / f"{r['id']}.png").write_bytes(b"png")
-    main(["z0-tasks", "--baseline", str(base), "--preprocess", str(pre), "--out", str(out),
-          "--n-random", "5", "--seed", "3"])  # fmt: skip
+            i = int(r["id"].split("-r")[1])
+            box = [40, 20 + 30 * i, 80, 48 + 30 * i]
+            f.write(json.dumps({"id": r["id"], "page": r["page"], "row": i, "box": box}) + "\n")
+            if crops:
+                (pre / "crops" / r["page"]).mkdir(parents=True, exist_ok=True)
+                (pre / "crops" / r["page"] / f"{r['id']}.png").write_bytes(b"png")
+    for page in {r["page"] for r in rows} if scans else ():
+        Image.new("RGB", (160, 30 * len(rows) + 60), "white").save(pages / f"{page}.jpg")
+    return ["z0-tasks", "--baseline", str(base), "--preprocess", str(pre), "--pages", str(pages),
+            "--data-root", str(tmp_path), "--out", str(tmp_path / "labels" / "z0")]  # fmt: skip
+
+
+def test_tasks_key_and_images_are_written_from_a_run(tmp_path):
+    main(a_run(tmp_path, scores(3, 12)) + ["--n-random", "5", "--seed", "3"])
+    out = tmp_path / "labels" / "z0"
     tasks = json.loads((out / "tasks.json").read_text())
     key = json.loads((out / "key.json").read_text())
     assert len(tasks) == 8 and key["n_unflagged"] == 12 and key["baseline"]["git_commit"] == "abc"
     assert sorted(key["cells"]) == sorted(t["data"]["cell"] for t in tasks)
+    t = tasks[0]["data"]
+    assert t["image"].startswith(f"{LOCAL_FILES}labels/z0/images/crops/")
+    for url in (t["image"], t["context"]):
+        assert (tmp_path / url.removeprefix(LOCAL_FILES)).is_file()
+    assert len(list((out / "images" / "context").rglob("*.jpg"))) == 8
+
+
+def test_all_takes_every_unflagged_cell(tmp_path):
+    main(a_run(tmp_path, scores(3, 12)) + ["--all"])
+    out = tmp_path / "labels" / "z0"
+    key = json.loads((out / "key.json").read_text())
+    assert len(key["cells"]) == 15 and key["n_random"] == key["n_unflagged"] == 12
+    # q-r05's context runs from row 4's top to row 6's bottom: 120 x 88 px, drawn 600 wide.
+    with Image.open(out / "images" / "context" / "q" / "q-r05.jpg") as im:
+        assert im.size == (600, 440)
+
+
+def test_a_rebuild_needs_force_and_clears_the_old_images(tmp_path):
+    args = a_run(tmp_path, scores(1, 3)) + ["--all"]
+    main(args)
+    stale = tmp_path / "labels" / "z0" / "images" / "crops" / "old" / "old-r00.png"
+    stale.parent.mkdir(parents=True)
+    stale.write_bytes(b"png")
+    with pytest.raises(SystemExit, match="already holds a key.json"):
+        main(args)
+    main(args + ["--force"])
+    assert not stale.exists()
+
+
+def test_the_seed_is_drawn_fresh_for_each_build_and_kept_in_the_key(tmp_path):
+    args = a_run(tmp_path, scores(2, 6)) + ["--all"]
+    seeds = []
+    for name in ("a", "b"):
+        args[args.index("--out") + 1] = str(tmp_path / "labels" / name)
+        main(args)
+        seeds.append(json.loads((tmp_path / "labels" / name / "key.json").read_text())["seed"])
+    assert seeds[0] != seeds[1]
+
+
+def test_a_trailing_slash_on_the_prefix_is_dropped(tmp_path):
+    main(
+        a_run(tmp_path, scores(1, 2)) + ["--all", "--gcs-bucket", "b", "--gcs-prefix", "z0-audit/"]
+    )
+    tasks = json.loads((tmp_path / "labels" / "z0" / "tasks.json").read_text())
+    assert tasks[0]["data"]["image"].startswith("gs://b/z0-audit/crops/")
+
+
+def test_a_scan_preprocess_did_not_cut_stops_the_tasks(tmp_path):
+    args = a_run(tmp_path, scores(1, 2)) + ["--all"]
+    (tmp_path / "preprocess" / "manifest.json").write_text(
+        json.dumps({"inputs": {"uos/pages/p.jpg": "0" * 64}})
+    )
+    with pytest.raises(SystemExit, match="aren't the ones preprocess cut"):
+        main(args)
+
+
+def test_the_data_root_defaults_to_data_dir(tmp_path, monkeypatch):
+    args = a_run(tmp_path, scores(1, 2)) + ["--all"]
+    i = args.index("--data-root")
+    del args[i : i + 2]
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    main(args)
+    tasks = json.loads((tmp_path / "labels" / "z0" / "tasks.json").read_text())
+    assert tasks[0]["data"]["image"].startswith(f"{LOCAL_FILES}labels/z0/images/crops/")
+
+
+def test_a_failed_setup_leaves_no_project(tmp_path, monkeypatch):
+    calls = []
+
+    class FakeStudio:
+        url = "http://studio"
+
+        def project(self, title):
+            return None
+
+        def create_project(self, title, config):
+            calls.append("create")
+            return 7
+
+        def add_local_storage(self, project, path, title):
+            raise StudioError("no such folder")
+
+        def delete_project(self, project):
+            calls.append(("delete", project))
+
+    monkeypatch.setattr("src.labeling.__main__.studio", FakeStudio)
+    tasks = tmp_path / "tasks.json"
+    tasks.write_text("[]")
+    with pytest.raises(SystemExit):
+        main(["setup", "--title", "t", "--config", str(tasks), "--tasks", str(tasks),
+              "--storage", "labels/z0/images"])  # fmt: skip
+    assert calls == ["create", ("delete", 7)]
+
+
+def test_local_tasks_outside_the_data_root_are_refused(tmp_path):
+    args = a_run(tmp_path, scores(1, 2)) + ["--n-random", "1"]
+    args[args.index("--data-root") + 1] = str(tmp_path / "elsewhere")
+    with pytest.raises(SystemExit, match="must be under --data-root"):
+        main(args)
 
 
 def test_a_missing_crop_stops_the_tasks(tmp_path):
-    base, pre = tmp_path / "baseline", tmp_path / "preprocess"
-    base.mkdir()
-    pre.mkdir()
-    rows = scores(1, 2)
-    (base / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
-    (pre / "crops.jsonl").write_text(
-        "".join(json.dumps({"id": r["id"], "page": r["page"]}) + "\n" for r in rows)
-    )
     with pytest.raises(SystemExit, match="crops are missing"):
-        main(["z0-tasks", "--baseline", str(base), "--preprocess", str(pre), "--out",
-              str(tmp_path / "o"), "--n-random", "1"])  # fmt: skip
+        main(a_run(tmp_path, scores(1, 2), crops=False) + ["--n-random", "1"])
+
+
+def test_a_missing_scan_stops_the_tasks(tmp_path):
+    with pytest.raises(SystemExit, match="scans are missing"):
+        main(a_run(tmp_path, scores(1, 2), scans=False) + ["--n-random", "1"])
