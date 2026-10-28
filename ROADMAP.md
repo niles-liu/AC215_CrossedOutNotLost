@@ -1,6 +1,6 @@
 # Roadmap
 
-What is still open for MS3 to MS5, as of 2026-10-27. Everyone must be able to explain every part at
+What is still open for MS3 to MS5, as of 2026-10-28. Everyone must be able to explain every part at
 each TF meeting.
 
 ## The project
@@ -26,21 +26,71 @@ old ones. MS2 was submitted at `34d5313`.
 
 ## Open work
 
-- **MS3:**
-  - The review API (detection, batches, decisions, export) in place of the frontend's mocks. PR
-    #5's JSON logs, `API.md` and `MONITORING.md` are on `main`, but `/api/detect` returns a mock,
-    and `/api/metrics` serves placeholder numbers no run produced (`src/backend/sample_metrics.json`):
-    swap in the benchmark's published results, labelled by their own sets (no logbook set until G4).
-  - HWG and a Vertex AI fine-tune once G3's split is fixed, with hard negatives from outside Z0's
-    40 pages; W&B; Cloud Run, Cloud Logging and a Vertex AI Pipelines workflow.
-  - Z0's next iterations: remove printed ruling before scoring, score at nearby scales, and
-    hand-label all 835 of its cells (`src/labeling/README.md`; who labels is open, below).
-  - The frontier benchmark: label the logbook set G4 and run it, with the tables in
+### MS3, due Thu 11/12
+
+Each item has one owner. An item with a backup passes to that person if it is not on track by its
+date, and anyone with too much says so at the next meeting, to hand it to Niles or Wilson.
+
+- **Niles,** the model and the API behind it:
+  - `/api/detect` on the shipped CNN (`pdf-strikethrough-detect` 0.12.1) in place of the mock,
+    with tests, by Wed 11/4. The fine-tuned model replaces it later, through a PyPI release.
+  - The training container's contract, agreed with Wilson by Fri 10/30: CLI arguments, GCS input
+    and output, environment variables and output files. Wilson builds the Vertex AI job on a toy
+    run until the real one lands.
+  - Training code that runs on a laptop: fix G3's HWG split first, then HWG ingest and a fine-tune
+    with printed-ruling hard negatives from outside Z0's 40 pages, logged to W&B, writing the
+    model and its metrics. A real run by Sun 11/8.
+  - The review API's first endpoint and its test by Sun 11/1, as the pattern for Vivian's.
+  - Z1: commit the ruling filter and rerun Z0's cells, logged to W&B. Its settings were picked on
+    those pages, so its score against the audit is optimistic.
+  - G4's lead time: request the NARA Catalog API key now, choose the logbooks and check their
+    strike rate (open decisions, below).
+  - Review Wilson's pipeline PRs for data paths and held-out leaks.
+- **Wilson,** everything that runs on GCP:
+  - First, since Vivian's labelling waits on it: PR #9's checklist (`setup_gcs.sh`, one test of
+    the GCS path, the key to Vivian) and the merge. Then MS2's leftover `uv run dvc push`, until
+    `uv run dvc status -c` reports `data/ingest` in sync.
+  - W&B: the team's project, its key in Secret Manager.
+  - A Vertex AI custom training job: the training image in Artifact Registry, a submit script and
+    one reproducible run logged to W&B, on the toy run by Wed 11/4. New projects start with no GPU
+    quota; request it this week if the CNN needs more than CPU.
+  - A Vertex AI Pipelines workflow, preprocess → train → evaluate, reusing the stage containers
+    and reading from GCS, end to end by Sun 11/8.
+  - Cloud Run serving the API, reachable by the TF, by Wed 11/4: redeploy steps in README, Cloud
+    Logging there and in `MONITORING.md`.
+  - Evidence in `docs/`: the W&B run, and a `curl` against Cloud Run.
+  - Z0's audit: an independent pass over about a tenth of its cells, in his own Label Studio
+    instance, for an agreement number. Backup labeller for the rest.
+  - If there is time, `pytest-cov` in CI, ahead of MS4's 50%.
+- **Vivian,** the labels, the review API and the deck:
+  - Z0's audit: all 835 cells, once PR #9 is merged, exported to Niles by Thu 11/6. Backup:
+    Wilson, not Niles, who has seen the 36 flags and would not label blind.
+  - Its write-up: `z0-summary` and an experiment log in `experiments/`, presented in the deck, by
+    Sun 11/8. Backup: Niles.
+  - The review API's endpoints (batches, decisions, export) in place of `mockBatches.ts`,
+    following Niles's pattern (`model/review.py` already mirrors `types.ts`). A draft PR by Wed
+    11/4; if it is not close, it moves to MS4, since `/api/detect` is the API MS3 asks for. Backup:
+    Niles.
+  - `/api/metrics`: results 1's published numbers in place of `src/backend/sample_metrics.json`,
+    each labelled by its own set (no logbook set until G4). Niles reviews.
+  - `API.md` for every endpoint, its `curl` examples run against Cloud Run, by Sun 11/8. Backup:
+    Niles.
+  - A clean-checkout check on her laptop of README's MS3 sections: the tests, the app with no
+    cloud credentials and the pipeline. Fix the docs, or file what breaks, by Mon 11/9. Backup:
+    Niles.
+  - The MS3 deck (`docs/slides/ms3/`) and README's "changes since MS2" section, which the rubric
+    asks for. Owners send her their figures and numbers by Sun 11/8.
+  - If there is time, the upload flow pointed at the real `/api/detect`, ahead of MS4.
+- **All:** on Mon 11/9 each owner walks the other two through their part; run-through Tue 11/10;
+  `milestone3` at `main`'s final commit on Wed 11/11, and its hash on Canvas by Thu 11/12.
+
+### Later
+
+- **MS4:**
+  - The frontier benchmark's G4: pick the pool, label it and run it, with the tables in
     `experiments/frontier-benchmark/`. Results 1 (B3) has been public since 10/19 (Zenodo
     10.5281/zenodo.23481018); results 2 (a scorer fix and B4) is held to go out with G4.
-  - Left from MS2 (Wilson): `uv run dvc push`, so the GCS remote holds `data/ingest`; `uv run
-    dvc status -c` says whether it is in sync.
-- **MS4:** the review app wired to the API; design doc; coverage ≥50%.
+  - The review app wired to the API; design doc; coverage ≥50%.
 - **MS5:** Pulumi, GKE scaling demo, retraining behind a gate, coverage ≥70%.
 
 ## Held-out data
@@ -72,11 +122,17 @@ session picks, screens or labels them.
   and K″ remain with our flags. No Old Weather transcription has cell positions, so K′ will be
   counted from G4's own labels instead (each cell's live, struck and corrected values), with no Old
   Weather join. That redefines the SOW's K′; what it counts goes in G4's addendum.
+- **G4 moves to MS4 (10/28):** MS3 does only its lead time (the key, the logbooks, the strike
+  rate). PREREG sets no date for it; the "due MS3" in `benchmarks/frontier/README.md` on
+  `frontier-benchmark-b1` predates this.
+- **Z0's audit labellers (10/28):** Vivian labels all 835 cells, and Wilson about a tenth
+  independently, in his own Label Studio instance, for an agreement number. Niles labels none: he
+  has seen the 36 flags.
+- **The review API (10/28):** Vivian's endpoints, after Niles's pattern; if they are not close by
+  11/4, they move to MS4.
 
 ## Open decisions
 
-- **Who labels Z0's audit:** one person, or two independent passes (a Label Studio instance each)
-  for an agreement number. Settle it before the first label.
 - **Which NARA logbooks feed the pool** (PREREG, on `frontier-benchmark-b1`, fixes NARA; UoS's US
   naval pages are used up). First a person checks the strike rate: Z0's 36 flags held at most one
   strike by eye, and its unflagged cells are unchecked, while G4 wants about 100 struck cells in
