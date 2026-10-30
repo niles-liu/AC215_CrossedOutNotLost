@@ -1,0 +1,48 @@
+# Package 0.13 on the test pages (exploratory)
+
+PLAN's "A later package" arm: the package's unreleased `release/0.13.0` branch on the 320 test
+pages, each commit in its own pinned environment and cache, scored by this branch's harness
+unchanged (20b4d6c). It is reported apart and chooses no model. No 0.13 setting was tuned on the
+pages PREREG holds out. Some of the problems were first seen on G0's and G2's dev pages; every
+setting was then picked on fresh G0 seeds, G1-dev, bill versions published before 2026-06-30 and
+BRESSAY's training and validation splits.
+
+Arms are `P-app:0.13.0@<commit>/<arm>`. 2bf0b68 holds the fixes merged by 2026-10-28; a2fbb23
+adds the package's PRs #75 and #76 (thick and double strikes on scans), run 2026-10-30. Both ship
+the same StrikeNet (`fac2c51b`). `P-scan-di` reads Azure AI Document Intelligence (DI) words in
+place of RapidOCR's, with the package's `azure_di()` settings; `P-scan-di-free` uses
+`confidence_free()` ("free" of OCR confidences, not of cost). These are the package's own
+configurations, not PREREG's hosted OCR arms. a2fbb23's DI rows reuse the 2026-10-29 DI reads;
+replayed through 2bf0b68, those reads reproduce its output on all 320 pages.
+
+Misses (struck sub-tokens left unmarked); 0.12.1 is results 2:
+
+| | 0.12.1 | 2bf0b68 | a2fbb23 |
+|---|---|---|---|
+| Born-digital (P-native, G0 and G2) | 11.3% | 0.18% | 0.18% |
+| Images of print (P-scan, G0 and G2) | 22.3% | 13.2% | 12.0% |
+| Handwriting (P-scan, G5) | 98.4% | 96.5% | 96.5% |
+| Images of print, DI, `azure_di()` | | 23.4% | 22.4% |
+| Images of print, DI, `confidence_free()` | | 11.4% | 10.2% |
+| Handwriting, DI, `azure_di()` | | 94.7% | 94.7% |
+
+- **2bf0b68 against 0.12.1:** born-digital G0 goes from 17.7% to 0.27%; images of print, G0 from
+  28.6% to 19.2% and the bills from 11.2% to 2.5%. On handwriting 4.9% of live sub-tokens are
+  marked, against 3.2%. P-scan reads the same OCR words in both. Scan CPU is 1% to 17% higher by
+  set, about $0.12 per 1,000 pages.
+- **a2fbb23 against 2bf0b68:** images of print, 1.14 points fewer misses (95% paired cluster
+  bootstrap interval 0.75 to 1.57), all on G0: 65 struck sub-tokens gained, none lost, no live
+  sub-token newly marked. G0's thick strikes (S4) go from 34.5% to 21.6% missed, double strikes
+  (S2) from 16.7% to 12.7%. G1, the bills and born-digital pages: no page changes. Handwriting:
+  11 more live sub-tokens marked, on 4 of 143 pages. DI: 1.0 and 1.2 points fewer misses on
+  print, no change on handwriting. CPU per page moved by -6% to +4% by set between the two runs.
+- G0's gains overstate what real documents gain: the scan fixes were tuned on fresh seeds of G0's
+  own generator. The bills, real documents rendered as images, are the check that matters.
+- With DI, handwriting misses fall only to 94.7% and leakage doubles (56% against 28%): DI reads
+  struck words the package then doesn't mark.
+
+Tables: `results.csv`, `clusters.csv` and `strata.csv`, with [`../test/`](../test/)'s columns and
+sets (the DI arms had no latency pass). Raw records, git-ignored: the free arms' in
+`runs/p-app-0.13.0/` and, for a2fbb23, `runs/p-app-0.13.0-b4/` (the package's fourth batch of
+fixes, not stage B4); the DI reads and 2bf0b68's `P-scan-di` in `runs/p-app-0.13.0-di/`. The
+replayed DI arms kept only their scores, in these tables.
