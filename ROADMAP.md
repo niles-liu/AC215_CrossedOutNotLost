@@ -1,6 +1,6 @@
 # Roadmap
 
-What is still open for MS3 to MS5, as of 2026-10-28. Everyone must be able to explain every part at
+What is still open for MS3 to MS5, as of 2026-10-29. Everyone must be able to explain every part at
 each TF meeting.
 
 ## The project
@@ -34,23 +34,42 @@ date, and anyone with too much says so at the next meeting, to hand it to Niles 
 - **Niles,** the model and the API behind it:
   - `/api/detect` on the shipped CNN (`pdf-strikethrough-detect` 0.12.1) in place of the mock,
     with tests, by Wed 11/4. The fine-tuned model replaces it later, through a PyPI release.
-  - The training container's contract, agreed with Wilson by Fri 10/30: CLI arguments, GCS input
-    and output, environment variables and output files. Wilson builds the Vertex AI job on a toy
-    run until the real one lands.
   - Training code that runs on a laptop: fix G3's HWG split first, then HWG ingest and a fine-tune
     with printed-ruling hard negatives from outside Z0's 40 pages, logged to W&B, writing the
-    model and its metrics. A real run by Sun 11/8.
+    model and its metrics to Wilson's training contract. A real run by Sun 11/8.
   - The review API's first endpoint and its test by Sun 11/1, as the pattern for Vivian's.
   - Z1: commit the ruling filter and rerun Z0's cells, logged to W&B. Its settings were picked on
     those pages, so its score against the audit is optimistic.
-  - G4's lead time: request the NARA Catalog API key now, choose the logbooks and check their
-    strike rate (open decisions, below).
+  - G4's lead time, on his own time before MS4 starts:
+    - The NARA Catalog API key: approved 10/29, not yet received. With it, try downloading the
+      candidate pages; NARA's image links return 403, and catalog.archives.gov's robots.txt forbids
+      scripts.
+    - The strike-rate check, set up in `benchmarks/frontier/data/g4-candidates/` (git-ignored, on
+      his laptop): 24 volumes drawn at random (12 pre-1941, 12 from 1941–1950, one per ship), 20
+      random weather-table pages each. Work top-down, pre-1941 #1–3 then 1941–1950 #1–3, about an
+      hour; per page, whether the dry-bulb column is legible and how many values are struck; per
+      volume, y/n. Then a session works out how many pages G4-test needs for ~100 struck cells.
+    - `selection.json` there holds the seed, the rules and the counts for G4's addendum. Two biases
+      to state: volumes NARA never OCR'd are out, and so are pages whose headers it garbled.
   - Review Wilson's pipeline PRs for data paths and held-out leaks.
 - **Wilson,** everything that runs on GCP:
-  - First, since Vivian's labelling waits on it: PR #9's checklist (`setup_gcs.sh`, one test of
-    the GCS path, the key to Vivian) and the merge. Then MS2's leftover `uv run dvc push`, until
-    `uv run dvc status -c` reports `data/ingest` in sync.
+  - MS2's leftover `uv run dvc push`, until `uv run dvc status -c` reports `data/ingest` in sync.
   - W&B: the team's project, its key in Secret Manager.
+  - The training container's contract, by Fri 10/30 and his call: CLI arguments, GCS input and
+    output, environment variables and output files. He builds the Vertex AI job on a toy run
+    until Niles's training code lands. Niles's suggestions, to take or leave:
+    - The other stages' shape: `python -m pipeline.train --in <dir> --out <dir>` plus
+      hyperparameter flags, paths only; on Vertex the bucket is mounted at `/gcs/<bucket>/`.
+    - Outputs: `strike_verdict_cnn.onnx` (the package's file name, so `PDF_STRIKETHROUGH_MODEL_DIR`
+      loads it), `metrics.json`, and a `manifest.json` in the stages' format plus the W&B run link.
+    - A smoke mode (`--epochs 1 --limit 64`) for the toy run and CI; until the code exists, a stub
+      that writes the same three files.
+    - Environment: `GIT_COMMIT`, `WANDB_API_KEY` from Secret Manager, `WANDB_PROJECT`; W&B offline
+      without a key, so graders and CI can run it.
+    - Scoring as its own stage, since baseline refuses any model but the shipped one: preprocess →
+      train → score → evaluate.
+    - Held-out guards: training refuses pages in `g4_ineligible.json` (exit 2), and evaluate scores
+      HWG's validation part, never Z0's 40 pages or G3's test split.
   - A Vertex AI custom training job: the training image in Artifact Registry, a submit script and
     one reproducible run logged to W&B, on the toy run by Wed 11/4. New projects start with no GPU
     quota; request it this week if the CNN needs more than CPU.
@@ -63,8 +82,8 @@ date, and anyone with too much says so at the next meeting, to hand it to Niles 
     instance, for an agreement number. Backup labeller for the rest.
   - If there is time, `pytest-cov` in CI, ahead of MS4's 50%.
 - **Vivian,** the labels, the review API and the deck:
-  - Z0's audit: all 835 cells, once PR #9 is merged, exported to Niles by Thu 11/6. Backup:
-    Wilson, not Niles, who has seen the 36 flags and would not label blind.
+  - Z0's audit: all 835 cells, exported to Niles by Thu 11/6. Backup: Wilson, not Niles, who has
+    seen the 36 flags and would not label blind.
   - Its write-up: `z0-summary` and an experiment log in `experiments/`, presented in the deck, by
     Sun 11/8. Backup: Niles.
   - The review API's endpoints (batches, decisions, export) in place of `mockBatches.ts`,
@@ -125,19 +144,14 @@ session picks, screens or labels them.
 - **G4 moves to MS4 (10/28):** MS3 does only its lead time (the key, the logbooks, the strike
   rate). PREREG sets no date for it; the "due MS3" in `benchmarks/frontier/README.md` on
   `frontier-benchmark-b1` predates this.
-- **Z0's audit labellers (10/28):** Vivian labels all 835 cells, and Wilson about a tenth
-  independently, in his own Label Studio instance, for an agreement number. Niles labels none: he
-  has seen the 36 flags.
-- **The review API (10/28):** Vivian's endpoints, after Niles's pattern; if they are not close by
-  11/4, they move to MS4.
+- **Z0's audit labellers and the review API (10/28):** as assigned under MS3, above.
 
 ## Open decisions
 
 - **Which NARA logbooks feed the pool** (PREREG, on `frontier-benchmark-b1`, fixes NARA; UoS's US
-  naval pages are used up). First a person checks the strike rate: Z0's 36 flags held at most one
-  strike by eye, and its unflagged cells are unchecked, while G4 wants about 100 struck cells in
-  about 50 test pages. If strikes are rare, widen the columns or pick logbooks with more
-  corrections. NARA's Catalog API needs a key from `Catalog_API@nara.gov`.
+  naval pages are used up). Niles's strike-rate check decides it. G4 wants about 100 struck cells
+  in about 50 test pages; if strikes are rare, add the wet-bulb column or lower the target, in G4's
+  addendum.
 - **Who picks and labels the pool, and where:** G4's ~60 pages of boxes and values, before
   app-dev's, is on the order of 10 hours. With several labellers splitting the pages, one shared
   Label Studio instance beats laptops; the tenth that is double-labelled for agreement goes through
@@ -150,7 +164,7 @@ session picks, screens or labels them.
 
 - **Printed ruling reads as strikes** (Z0, 10/18), and Z0's mid-band scores move with a sub-1%
   rescale.
-- **Strikes may be too rare** on NARA's dry-bulb column to fill G4's struck cells (Z0's 36 flags:
-  at most one by eye).
+- **Strikes may be too rare** on NARA's dry-bulb column to fill G4's struck cells (Z0's 36 flags
+  held at most one by eye, and its unflagged cells are unchecked until the audit).
 - **No transcription gives cell positions or flags strikes,** so O5 needs table detection.
 - **The app pins the package from PyPI,** so anything it needs ships upstream first.
