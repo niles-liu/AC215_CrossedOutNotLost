@@ -97,7 +97,7 @@ def test_evaluate_writes_the_metrics_and_the_experiment_log(run):
     assert metrics["n_cells"] == len(READINGS)
     assert metrics["per_page"][STEM]["cells"] == len(READINGS)
     log = (run / "evaluate" / "log.md").read_text()
-    assert DATA_VERSION in log and "pdf-strikethrough-detect 0.12.1" in log
+    assert DATA_VERSION in log and "pdf-strikethrough-detect 0.13.0" in log
 
 
 def stage(module, root, src, dst):
