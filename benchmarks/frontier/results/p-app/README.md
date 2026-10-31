@@ -8,23 +8,25 @@ setting was then picked on fresh G0 seeds, G1-dev, bill versions published befor
 BRESSAY's training and validation splits.
 
 Arms are `P-app:0.13.0@<commit>/<arm>`. 2bf0b68 holds the fixes merged by 2026-10-28; a2fbb23
-adds the package's PRs #75 and #76 (thick and double strikes on scans), run 2026-10-30. Both ship
-the same StrikeNet (`fac2c51b`). `P-scan-di` reads Azure AI Document Intelligence (DI) words in
+adds the package's PRs #75 and #76 (thick and double strikes on scans), run 2026-10-30; 63ab851
+adds #80 (model loading only) and #83 (with DI's `azure_di()` settings, a word passed on its OCR
+confidence also gets the scan's strike retries), run 2026-10-31. All three ship the same
+StrikeNet (`fac2c51b`). `P-scan-di` reads Azure AI Document Intelligence (DI) words in
 place of RapidOCR's, with the package's `azure_di()` settings; `P-scan-di-free` uses
 `confidence_free()` ("free" of OCR confidences, not of cost). These are the package's own
-configurations, not PREREG's hosted OCR arms. a2fbb23's DI rows reuse the 2026-10-29 DI reads;
-replayed through 2bf0b68, those reads reproduce its output on all 320 pages.
+configurations, not PREREG's hosted OCR arms. The later commits' DI rows reuse the 2026-10-29 DI
+reads; replayed through 2bf0b68, those reads reproduce its output on all 320 pages.
 
 Misses (struck sub-tokens left unmarked); 0.12.1 is results 2:
 
-| | 0.12.1 | 2bf0b68 | a2fbb23 |
-|---|---|---|---|
-| Born-digital (P-native, G0 and G2) | 11.3% | 0.18% | 0.18% |
-| Images of print (P-scan, G0 and G2) | 22.3% | 13.2% | 12.0% |
-| Handwriting (P-scan, G5) | 98.4% | 96.5% | 96.5% |
-| Images of print, DI, `azure_di()` | | 23.4% | 22.4% |
-| Images of print, DI, `confidence_free()` | | 11.4% | 10.2% |
-| Handwriting, DI, `azure_di()` | | 94.7% | 94.7% |
+| | 0.12.1 | 2bf0b68 | a2fbb23 | 63ab851 |
+|---|---|---|---|---|
+| Born-digital (P-native, G0 and G2) | 11.3% | 0.18% | 0.18% | 0.18% |
+| Images of print (P-scan, G0 and G2) | 22.3% | 13.2% | 12.0% | 12.0% |
+| Handwriting (P-scan, G5) | 98.4% | 96.5% | 96.5% | 96.5% |
+| Images of print, DI, `azure_di()` | | 23.4% | 22.4% | 22.4% |
+| Images of print, DI, `confidence_free()` | | 11.4% | 10.2% | 10.2% |
+| Handwriting, DI, `azure_di()` | | 94.7% | 94.7% | 94.7% |
 
 - **2bf0b68 against 0.12.1:** born-digital G0 goes from 17.7% to 0.27%; images of print, G0 from
   28.6% to 19.2% and the bills from 11.2% to 2.5%. On handwriting 4.9% of live sub-tokens are
@@ -36,6 +38,11 @@ Misses (struck sub-tokens left unmarked); 0.12.1 is results 2:
   (S2) from 16.7% to 12.7%. G1, the bills and born-digital pages: no page changes. Handwriting:
   11 more live sub-tokens marked, on 4 of 143 pages. DI: 1.0 and 1.2 points fewer misses on
   print, no change on handwriting. CPU per page moved by -6% to +4% by set between the two runs.
+- **63ab851 against a2fbb23:** without OCR confidences nothing changes: every page's output is
+  the same on the free arms. With DI and `azure_di()`, one more struck sub-token is found on
+  print (misses 22.38% to 22.36%) and one more live sub-token is marked on handwriting;
+  `confidence_free()` is unchanged. Scan CPU per page moved by +0.4% to +7.4% by set on the same
+  output, run to run.
 - G0's gains overstate what real documents gain: the scan fixes were tuned on fresh seeds of G0's
   own generator. The bills, real documents rendered as images, are the check that matters.
 - With DI, handwriting misses fall only to 94.7% and leakage doubles (56% against 28%): DI reads
@@ -43,6 +50,7 @@ Misses (struck sub-tokens left unmarked); 0.12.1 is results 2:
 
 Tables: `results.csv`, `clusters.csv` and `strata.csv`, with [`../test/`](../test/)'s columns and
 sets (the DI arms had no latency pass). Raw records, git-ignored: the free arms' in
-`runs/p-app-0.13.0/` and, for a2fbb23, `runs/p-app-0.13.0-b4/` (the package's fourth batch of
-fixes, not stage B4); the DI reads and 2bf0b68's `P-scan-di` in `runs/p-app-0.13.0-di/`. The
-replayed DI arms kept only their scores, in these tables.
+`runs/p-app-0.13.0/` and, for a2fbb23 and 63ab851, `runs/p-app-0.13.0-b4/` and `-b5/` (the
+package's fourth and fifth batches of fixes, not stage B4); the DI reads and 2bf0b68's
+`P-scan-di` in `runs/p-app-0.13.0-di/`. The replayed DI arms kept only their scores, in these
+tables.
