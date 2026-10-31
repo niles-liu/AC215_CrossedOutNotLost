@@ -19,7 +19,7 @@ dev = [
     "pytest>=8.0",
     "mypy>=1.11",
     "httpx>=0.27",
-    "pdf-strikethrough-detect==0.12.1",
+    "pdf-strikethrough-detect==0.13.0",
     "dvc[gs]>=3.50",
 ]
 deploy = [

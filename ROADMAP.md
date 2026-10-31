@@ -32,7 +32,7 @@ Each item has one owner. An item with a backup passes to that person if it is no
 date, and anyone with too much says so at the next meeting, to hand it to Niles or Wilson.
 
 - **Niles,** the model and the API behind it:
-  - `/api/detect` on the shipped CNN (`pdf-strikethrough-detect` 0.12.1) in place of the mock,
+  - `/api/detect` on the shipped CNN (`pdf-strikethrough-detect` 0.13.0) in place of the mock,
     with tests, by Wed 11/4. The fine-tuned model replaces it later, through a PyPI release.
   - Training code that runs on a laptop: fix G3's HWG split first, then HWG ingest and a fine-tune
     with printed-ruling hard negatives from outside Z0's 40 pages, logged to W&B, writing the

@@ -11,10 +11,11 @@ its parameters, and the data version carried down from ingest.
 | baseline | preprocess | `scores.jsonl` (`{id, page, p, verdict}`) |
 | evaluate | baseline | `metrics.json`, `hist.png`, `log.md` (the run's experiment log) |
 
-The baseline is **Z0**: the strike CNN of `pdf-strikethrough-detect` 0.12.1 exactly as shipped,
+The baseline is **Z0**: the strike CNN of `pdf-strikethrough-detect` 0.13.0 exactly as shipped,
 scoring each dry-bulb cell of the US naval logbook pages. Nothing is trained or tuned; the one
 adaptation is preprocess rescaling each page so its cells meet the CNN at the 200 dpi scale its
-crop margins assume.
+crop margins assume. 0.13.0 ships the same model as 0.12.1, and Z0's crops and scores on its 40
+pages are byte-identical under both.
 
 ## Run
 
