@@ -1,6 +1,6 @@
 # Roadmap
 
-What is still open for MS3 to MS5, as of 2026-10-29. Everyone must be able to explain every part at
+What is still open for MS3 to MS5, as of 2026-10-31. Everyone must be able to explain every part at
 each TF meeting.
 
 ## The project
@@ -37,13 +37,18 @@ date, and anyone with too much says so at the next meeting, to hand it to Niles 
   - Training code that runs on a laptop: fix G3's HWG split first, then HWG ingest and a fine-tune
     with printed-ruling hard negatives from outside Z0's 40 pages, logged to W&B, writing the
     model and its metrics to Wilson's training contract. A real run by Sun 11/8.
-  - The review API's first endpoint and its test by Sun 11/1, as the pattern for Vivian's.
+  - The review API's pattern for Vivian's endpoints, with tests, by Sun 11/1: `GET /api/batches`,
+    with upload saving each batch to `batches/{id}/batch.json` through `Storage` in place of
+    `INITIAL_BATCHES`, and `PUT /api/batches/{id}/decisions/{item_id}`, one JSON object per
+    decision so two reviewers never overwrite each other. Both answer with `model/review.py`'s
+    models. Review items are test fixtures until upload runs the real detector, and no demo
+    batch comes from Z0's 40 pages (`samples/` holds one), which Vivian is labelling blind.
   - Z1: commit the ruling filter and rerun Z0's cells, logged to W&B. Its settings were picked on
     those pages, so its score against the audit is optimistic.
   - G4's lead time, on his own time before MS4 starts:
-    - The NARA Catalog API key: approved 10/29, not yet received. With it, try downloading the
-      candidate pages; NARA's image links return 403, and catalog.archives.gov's robots.txt forbids
-      scripts.
+    - The first six volumes' 120 pages are downloaded to `pages/` there, through the Catalog API
+      (key in `.env` as `NARA_API_KEY`, 10,000 calls a month; `method/download_pages.py`, which
+      takes the number of volumes per stratum). The other 18 volumes are fetched only if needed.
     - The strike-rate check, set up in `benchmarks/frontier/data/g4-candidates/` (git-ignored, on
       his laptop): 24 volumes drawn at random (12 pre-1941, 12 from 1941–1950, one per ship), 20
       random weather-table pages each. Work top-down, pre-1941 #1–3 then 1941–1950 #1–3, about an
@@ -86,9 +91,8 @@ date, and anyone with too much says so at the next meeting, to hand it to Niles 
     seen the 36 flags and would not label blind.
   - Its write-up: `z0-summary` and an experiment log in `experiments/`, presented in the deck, by
     Sun 11/8. Backup: Niles.
-  - The review API's endpoints (batches, decisions, export) in place of `mockBatches.ts`,
-    following Niles's pattern (`model/review.py` already mirrors `types.ts`). A draft PR by Wed
-    11/4; if it is not close, it moves to MS4, since `/api/detect` is the API MS3 asks for. Backup:
+  - The rest of the review API (a batch's items, reading back its decisions, export) in place of
+    `mockBatches.ts`, following Niles's two routes. A draft PR by Wed 11/4; if it is not close, it moves to MS4, since `/api/detect` is the API MS3 asks for. Backup:
     Niles.
   - `/api/metrics`: results 1's published numbers in place of `src/backend/sample_metrics.json`,
     each labelled by its own set (no logbook set until G4). Niles reviews.
