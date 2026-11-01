@@ -5,23 +5,27 @@ import time
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import FastAPI, HTTPException, Request, UploadFile
+from fastapi import Path as PathParam
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import TypeAdapter
 
 from model.detect import DetectResult, StruckWord
 from model.metrics import BenchmarkResponse
-from model.review import Batch
+from model.review import ID_PATTERN, Batch, Decision, DecisionRequest, ReviewItem
 from src.backend.logging_config import setup_logging
 from src.backend.storage import make_storage
 
 setup_logging()
 logger = logging.getLogger(__name__)
 MAX_UPLOAD_MB = 100
+MAX_JSON_KB = 16
 MAX_FILES = 50
 UPLOAD_CONTENT_TYPES = {
     ".pdf": "application/pdf",
@@ -31,6 +35,10 @@ UPLOAD_CONTENT_TYPES = {
     ".jpeg": "image/jpeg",
     ".png": "image/png",
 }
+BATCH_STORAGE_UNAVAILABLE = "Batch storage is unavailable"
+
+IdParam = Annotated[str, PathParam(pattern=ID_PATTERN)]
+_review_items = TypeAdapter(list[ReviewItem])
 
 
 @asynccontextmanager
@@ -51,6 +59,24 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
+
+
+# Registered before log_requests, so it runs inside it and its refusals are logged too.
+@app.middleware("http")
+async def limit_body_size(request: Request, call_next: Any) -> Any:
+    if request.method == "POST" and request.url.path == "/api/upload":
+        limit, too_large = MAX_UPLOAD_MB * 1024 * 1024, f"Upload is larger than {MAX_UPLOAD_MB} MB"
+    elif request.method == "PUT":
+        limit, too_large = MAX_JSON_KB * 1024, f"Request body is larger than {MAX_JSON_KB} KB"
+    else:
+        return await call_next(request)
+    # A chunked body can run past its Content-Length, so only a plain declared length is trusted.
+    length = request.headers.get("content-length", "")
+    if "transfer-encoding" in request.headers or not length.isdigit():
+        return JSONResponse({"detail": "Content-Length is required"}, status_code=411)
+    if int(length) > limit:
+        return JSONResponse({"detail": too_large}, status_code=413)
+    return await call_next(request)
 
 
 @app.middleware("http")
@@ -92,25 +118,12 @@ async def log_requests(request: Request, call_next: Any) -> Any:
     return response
 
 
-@app.middleware("http")
-async def limit_upload_size(request: Request, call_next: Any) -> Any:
-    if request.method == "POST" and request.url.path == "/api/upload":
-        length = request.headers.get("content-length", "")
-        if not length.isdigit():
-            return JSONResponse({"detail": "Content-Length is required"}, status_code=411)
-        if int(length) > MAX_UPLOAD_MB * 1024 * 1024:
-            return JSONResponse(
-                {"detail": f"Upload is larger than {MAX_UPLOAD_MB} MB"}, status_code=413
-            )
-    return await call_next(request)
-
-
 _cors_origins = os.environ.get("CORS_ORIGINS", "http://localhost:5173").split(",")
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins,
-    allow_methods=["GET", "POST"],
+    allow_methods=["GET", "POST", "PUT"],
     allow_headers=["*"],
 )
 
@@ -185,7 +198,7 @@ def upload(files: list[UploadFile]) -> Batch:
             f"Upload {', '.join(UPLOAD_CONTENT_TYPES)}",
         )
 
-    batch_id = uuid.uuid4().hex[:12]
+    batch_id = uuid.uuid7().hex
     logger.info("Upload started", extra={"batch_id": batch_id, "file_count": len(files)})
     total_pages = 0
     for f, ext in zip(files, exts):
@@ -198,9 +211,7 @@ def upload(files: list[UploadFile]) -> Batch:
         total_pages += 3 if ext == ".pdf" else 1
 
     name = (files[0].filename or "upload") if len(files) == 1 else f"{len(files)} files"
-    logger.info("Upload complete", extra={"batch_id": batch_id, "pages": total_pages})
-
-    return Batch(
+    batch = Batch(
         id=batch_id,
         name=name,
         project="Climate Data Rescue",
@@ -210,6 +221,99 @@ def upload(files: list[UploadFile]) -> Batch:
         autoAccepted=0,
         queued=0,
     )
+    try:
+        store.put_json(_batch_key(batch_id), batch.model_dump(mode="json"))
+    except Exception:
+        logger.exception("Saving batch %s failed", batch_id)
+        raise HTTPException(503, "Upload storage is unavailable")
+    logger.info("Upload complete", extra={"batch_id": batch_id, "pages": total_pages})
+    return batch
+
+
+# A batch is batches/{id}/batch.json and items.json. Its decisions are one object per reviewer
+# per item, so two reviewers never overwrite each other and no write has to read first; they sit
+# outside batches/ so listing batches never pages through them.
+def _batch_key(batch_id: str) -> str:
+    return f"batches/{batch_id}/batch.json"
+
+
+def _items_key(batch_id: str) -> str:
+    return f"batches/{batch_id}/items.json"
+
+
+def _decision_key(batch_id: str, item_id: str, reviewer: str) -> str:
+    return f"decisions/{batch_id}/{item_id}/{reviewer}.json"
+
+
+def _read_json(key: str) -> Any:
+    """The stored object; KeyError if absent, ValueError if corrupt, 503 if storage fails."""
+    try:
+        raw = store.get(key)
+    except KeyError:
+        raise
+    except Exception:
+        logger.exception("Reading %s failed", key)
+        raise HTTPException(503, BATCH_STORAGE_UNAVAILABLE)
+    return json.loads(raw)
+
+
+def _load_batch(batch_id: str) -> Batch:
+    try:
+        return Batch.model_validate(_read_json(_batch_key(batch_id)))
+    except KeyError:
+        raise HTTPException(404, "Batch not found")
+
+
+def _load_items(batch_id: str) -> list[ReviewItem]:
+    try:
+        return _review_items.validate_python(_read_json(_items_key(batch_id)))
+    except KeyError:
+        return []
+
+
+@app.get("/api/batches", summary="List batches, newest first")
+def list_batches() -> list[Batch]:
+    try:
+        keys = store.list_prefix("batches/")
+    except Exception:
+        logger.exception("Listing batches failed")
+        raise HTTPException(503, BATCH_STORAGE_UNAVAILABLE)
+    records = [k for k in keys if k.count("/") == 2 and k.endswith("/batch.json")]
+    batches = []
+    # Upload ids are UUIDv7s, so descending key order is newest first.
+    for key in sorted(records, reverse=True):
+        try:
+            batches.append(Batch.model_validate(_read_json(key)))
+        except KeyError:
+            continue
+        except ValueError:
+            logger.warning("Skipping unreadable batch record %s", key, exc_info=True)
+    return batches
+
+
+@app.put(
+    "/api/batches/{batch_id}/decisions/{item_id}",
+    summary="Record one reviewer's decision on a review item",
+)
+def record_decision(batch_id: IdParam, item_id: IdParam, body: DecisionRequest) -> Decision:
+    batch = _load_batch(batch_id)
+    if batch.status != "ready":
+        raise HTTPException(409, "Batch is not ready for review")
+    if not any(item.id == item_id for item in _load_items(batch_id)):
+        raise HTTPException(404, "Review item not found")
+
+    decision = Decision(**body.model_dump(), at=datetime.now(UTC))
+    key = _decision_key(batch_id, item_id, decision.reviewer)
+    try:
+        store.put_json(key, decision.model_dump(mode="json"))
+    except Exception:
+        logger.exception("Saving decision %s failed", key)
+        raise HTTPException(503, BATCH_STORAGE_UNAVAILABLE)
+    logger.info(
+        "Decision recorded",
+        extra={"batch_id": batch_id, "item_id": item_id, "verdict": decision.verdict},
+    )
+    return decision
 
 
 _static_dir = Path(__file__).parent / "static"

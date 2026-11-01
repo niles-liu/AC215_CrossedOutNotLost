@@ -43,6 +43,7 @@ Application events add context-specific fields:
 |-------|-------------|
 | Upload started | `batch_id`, `file_count` |
 | Upload complete | `batch_id`, `pages` |
+| Decision recorded | `batch_id`, `item_id`, `verdict` |
 | Detection complete | `filename`, `word_count` |
 | GCS upload failure | `severity: ERROR`, exception traceback |
 | Application started | `app_env`, `log_level` |
