@@ -63,7 +63,7 @@ def write_jsonl(path: Path, rows: Iterable[dict[str, Any]]) -> None:
 
 def read_manifest(stage_dir: Path) -> dict[str, Any] | None:
     path = stage_dir / MANIFEST
-    return json.loads(path.read_text()) if path.exists() else None
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
 
 
 def require_upstream(in_dir: Path, stage: str) -> dict[str, Any]:
@@ -166,5 +166,5 @@ def write_manifest(
         **extra,
     }
     out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n")
+    (out_dir / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     return manifest
