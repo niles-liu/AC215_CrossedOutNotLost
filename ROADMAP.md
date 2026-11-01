@@ -11,7 +11,6 @@ item with a backup passes to that person if it is not on track by its date.
     with printed-ruling hard negatives from outside Z0's 40 pages, logged to W&B and writing to
     Wilson's training contract. A real run by Sun 11/8. The fine-tuned model reaches the app
     through a release of `pdf-strikethrough-detect`.
-  - Z1: commit the ruling filter and rerun Z0's cells, logged to W&B.
   - Review Wilson's pipeline PRs for data paths and held-out leaks.
 - **Wilson:**
   - MS2's leftover `uv run dvc push`, until `uv run dvc status -c` reports `data/ingest` in sync.
@@ -31,7 +30,7 @@ item with a backup passes to that person if it is not on track by its date.
     Cloud Logging in `MONITORING.md`. Give it 2 GiB, 2 vCPU, a concurrency of 2 and a 10-minute
     request timeout. Its service account must list, read and overwrite objects in the upload
     bucket. Cloud Run takes at most 32 MiB per HTTP/1 request, below `/api/upload`'s 100 MB cap.
-  - CI's GKE deploy, failing since 11/1: the latest `gcloud` crashes in `gke-gcloud-auth-plugin`
+  - CI's GKE deploy, failing since 10/30: the latest `gcloud` crashes in `gke-gcloud-auth-plugin`
     (pin an earlier one), and the job only sets the image, so `k8s/`'s memory limits never reach
     the cluster (run `kubectl apply -k k8s/` first).
   - Evidence in `docs/`: the W&B run, and a `curl` against Cloud Run.
