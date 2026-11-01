@@ -33,16 +33,16 @@ Application repo (not a publishable Python package). Python 3.14+, managed with 
 
 - Default (`[project.dependencies]`): core runtime — numpy, pillow, scipy, onnxruntime
 - `dev`: ruff (pinned 0.16.10), pytest, mypy — local development only
-- `deploy`: gunicorn, uvicorn, fastapi — production serving, not installed locally
+- `deploy`: gunicorn, uvicorn, fastapi and the detector (`pdf-strikethrough-detect[rapidocr]`) — production serving and the API tests
 - `frontier`: provider SDKs (anthropic, google-genai, openai) — benchmark experiments
 
 Add deps with `uv add <pkg>` (core) or `uv add --group <group> <pkg>`.
 
 ## Project structure
 
-- `src/backend/` — Python FastAPI backend (`app.py`, `sample_metrics.json`)
+- `src/backend/` — Python FastAPI backend (`app.py`; `detection.py`, which `/api/detect` runs in a child process per file; `sample_metrics.json`)
 - `src/frontend/` — TypeScript React frontend (Vite, Chart.js); built output goes to `src/frontend/dist/`
-- `model/` — shared Pydantic data schemas (`metrics.py`; `review.py`, which mirrors `src/frontend/src/types.ts` key for key, pinned by `tests/test_contract.py`)
+- `model/` — shared Pydantic data schemas (`metrics.py`; `review.py` and `detect.py`, which mirror `src/frontend/src/types.ts` key for key, pinned by `tests/test_contract.py`)
 - `src/pipeline/` — the data pipeline, one container per stage (ingest, preprocess, baseline Z0, evaluate), each with its own `pyproject.toml`, `uv.lock` and `Dockerfile`; orchestrated by `docker-compose.yml` at the root; stage contract and run commands in its `README.md`. `g4_ineligible.json` lists logbook pages that may never join the frontier benchmark's G4
 - `experiments/` — one committed log per pipeline run (`YYYY-MM-DD-<name>.md` plus its histogram)
 - `samples/` — one-page pipeline run artifacts (UoS CC-BY 4.0)
@@ -99,7 +99,7 @@ go to `UPLOAD_DIR` (default `_uploads/`), so the app runs with no cloud credenti
 ## Deployment
 
 - Docker multi-stage build: builder installs deps with uv, final image runs as non-root `app` user
-- Serves on port 8000 via gunicorn + uvicorn workers; health endpoint at `/health`
+- Serves on port 8000 via gunicorn with one uvicorn worker; health endpoint at `/health`
 - K8s manifests in `k8s/` target GKE Standard (zonal, 1x e2-medium, LoadBalancer service)
 - Image registry: Artifact Registry at `us-central1-docker.pkg.dev/ac215-group8/climate-data-rescue/`
 - Deploy: `bash deploy.sh` (builds, pushes, creates cluster if needed, applies k8s manifests)

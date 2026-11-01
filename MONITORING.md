@@ -10,7 +10,7 @@ Two custom log-based metrics are defined in the project:
 
 | Metric | Description |
 |--------|-------------|
-| `api-error-rate` | Count of ERROR-severity log entries (5xx responses) |
+| `api-error-rate` | Count of ERROR-severity log entries (server faults) |
 | `api-latency` | Request duration extracted from `jsonPayload.duration_ms` |
 
 A Cloud Monitoring dashboard named **Climate Data Rescue — API** visualises these alongside pod
@@ -23,15 +23,15 @@ Every HTTP request (except `/health`) produces a JSON log line:
 ```json
 {
   "severity": "INFO",
-  "message": "POST /api/detect 200",
+  "message": "GET /api/batches 200",
   "timestamp": "2026-10-18T14:32:01.123456+00:00",
   "logger": "src.backend.app",
   "module": "app",
   "funcName": "log_requests",
-  "lineno": 72,
+  "lineno": 118,
   "request_id": "a1b2c3d4",
-  "method": "POST",
-  "path": "/api/detect",
+  "method": "GET",
+  "path": "/api/batches",
   "status_code": 200,
   "duration_ms": 42.3
 }
@@ -44,7 +44,12 @@ Application events add context-specific fields:
 | Upload started | `batch_id`, `file_count` |
 | Upload complete | `batch_id`, `pages` |
 | Decision recorded | `batch_id`, `item_id`, `verdict` |
-| Detection complete | `filename`, `word_count` |
+| Detection complete | `file_name`, `pages`, `word_count`, `struck`, `warnings` |
+| Detection queue full | `file_name`, `severity: WARNING` |
+| Detection timed out | `file_name`, `bytes`, `severity: WARNING` |
+| Detection failed, in its process | `severity: ERROR`, exception traceback |
+| Detection process died | `exit_code`, `severity: ERROR` |
+| A MuPDF message, such as about a damaged PDF, from the detection process | `logger: pymupdf`, `severity: DEBUG` (shown with `LOG_LEVEL=debug`) |
 | GCS upload failure | `severity: ERROR`, exception traceback |
 | Application started | `app_env`, `log_level` |
 
@@ -83,18 +88,19 @@ resource.labels.cluster_name="climate-data-rescue"
 severity>=ERROR
 ```
 
-**Slow requests (>1 s):**
+**Slow requests (>1 s), detection aside:**
 ```
 resource.type="k8s_container"
 resource.labels.cluster_name="climate-data-rescue"
 jsonPayload.duration_ms>1000
+jsonPayload.path!="/api/detect"
 ```
 
 **Upload failures:**
 ```
 resource.type="k8s_container"
 resource.labels.cluster_name="climate-data-rescue"
-jsonPayload.message="Upload of %s to gs://%s failed"
+jsonPayload.message=~"^Upload of .* failed$"
 ```
 
 **Requests for a specific endpoint:**

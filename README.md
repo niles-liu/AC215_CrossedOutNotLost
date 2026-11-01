@@ -46,7 +46,7 @@ AC215_CrossedOutNotLost/
   milestone-guidelines/   # AC215 course milestone requirements
   model/                  # Shared Pydantic schemas (metrics, review contract)
   samples/                # One-page pipeline run artifacts
-  src/backend/            # FastAPI backend (uploads, metrics, health)
+  src/backend/            # FastAPI backend (detection, uploads, review, metrics, health)
   src/frontend/           # React + Vite frontend (batch, review, export, benchmark tabs)
   src/labeling/           # Label Studio tasks and labels for hand labelling
   src/pipeline/           # Data pipeline stages, one container per stage

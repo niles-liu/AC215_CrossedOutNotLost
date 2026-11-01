@@ -76,6 +76,12 @@ def test_unsupported_type_is_refused_before_anything_is_stored(local_store):
     assert local_store.list_prefix("uploads/") == []
 
 
+def test_an_overlong_file_name_is_refused(local_store):
+    r = client.post("/api/upload", files=_files("log-p1.png", "a" * 256 + ".png"))
+    assert r.status_code == 422
+    assert local_store.list_prefix("uploads/") == []
+
+
 def test_too_many_files_is_refused(local_store):
     r = client.post("/api/upload", files=_files(*[f"p{i}.png" for i in range(51)]))
     assert r.status_code == 413
