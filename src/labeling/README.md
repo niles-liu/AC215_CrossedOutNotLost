@@ -8,7 +8,7 @@ labels back.
 | Project | Config | What gets labelled |
 |---|---|---|
 | Z0 audit | `configs/z0-cells.xml` | All 835 cells Z0 scored, its 36 flags among them: struck or not, and what else crosses it |
-| G4 (draft) | `configs/g4-cells.xml` | The frontier benchmark's logbook pages: a box per dry-bulb cell with its row, values, correction and strike type |
+| G4 (draft, not in use) | `configs/g4-cells.xml` | The frontier benchmark's logbook set: a box per dry-bulb cell with its values and strike type |
 
 ## Set up once
 
@@ -29,12 +29,9 @@ labels back.
 
 ## Z0's audit
 
-Every cell Z0 scored is labelled, not a sample. A trial ruling filter (uncommitted, not yet on
-`main`) drops 19 of Z0's 36 flags and adds 12, none of which the old sample of the flags and
-100 random cells held; and when strikes are rare, 100 random cells can't bound the misses (none
-struck in 100 still allows about 30 among the 799 unflagged). The labels are a **test set**: from
-10/27 nothing is trained, tuned or selected on these 40 pages (`CLAUDE.md`, held-out data). The
-ruling filter's settings were picked on them on 10/24, so its score here will be optimistic.
+Every cell Z0 scored is labelled. The labels are a **test set**: nothing is trained, tuned or
+selected on these 40 pages (`CLAUDE.md`, held-out data). The ruling filter's settings were picked
+on them, so its score here will be optimistic.
 
 The tasks come from Z0's unfiltered run (commit `34d5313`; `src/pipeline` is unchanged since).
 From the repo root, with the pipeline's output and ingest's scans in `data/`:
@@ -68,7 +65,7 @@ and the other cells are shuffled together, and no task shows a score.
 - When the crop is ambiguous, the context decides. A printed line, straight and in line with the
   rules above and below, is ruling; a hand-drawn line is a strike even when it runs across the row.
 
-Who labels is still open (ROADMAP.md). Two independent passes need two Label Studio instances, one
+Two independent passes need two Label Studio instances, one
 on each labeller's machine: an instance shows every project to every account. Export each pass
 into its own folder with a copy of `key.json`, and run `z0-summary` on each. Labellers leave
 `key.json` unopened until the labels are in. Whoever made Z0's visual pass over its flags
@@ -98,18 +95,6 @@ Z0's scans are already versioned with DVC (`data/ingest.dvc`); its labels join t
 pipeline's remote, and nothing trains on either. (`data/ingest` also needs its initial `dvc push`;
 see ROADMAP.md.)
 
-## G4
-
-The config is a draft for G4's addendum (`PREREG.md`, "G3 and G4"); fix it there before anyone
-labels. G4's pages are chosen and labelled by a person with no arm's output in view: no
-pre-annotations, no model scores, and no Claude session choosing or screening pages, since the
-Claude models are arms. G4's images go to `gs://ac215-group8-label-studio/g4/crops/`, separate
-from Z0 and from the pipeline bucket, so G4's held-out data never enters the DVC remote. As in Z0,
-a digit written over another is not a strike: the draft records it as the state "Overwritten". Its
-strike types are HWG's nine (one or more horizontal lines, one or more oblique ones, crossed,
-circled, wavy, zigzag, blackened), which cover the project SOW's O2 types (single, double, wavy,
-zigzag), so G3 and G4 compare type by type.
-
 ## Storage on GCS
 
 Run `src/labeling/setup_gcs.sh` once to create the service account, bucket and CORS configuration.
@@ -117,7 +102,7 @@ It creates:
 
 - **Label bucket**: `gs://ac215-group8-label-studio`, which holds the uploaded images
   (path-addressed). It is separate from the pipeline's DVC remote
-  (`gs://ac215-group8-pipeline-data`), so G4's held-out data never enters the training path.
+  (`gs://ac215-group8-pipeline-data`), so held-out labels never enter the training path.
 - **Service account**: `label-studio@ac215-group8.iam.gserviceaccount.com`, with Object Admin and
   Legacy Bucket Reader on the label bucket only (Label Studio reads the bucket itself when it adds
   the storage and when it signs each image URL).

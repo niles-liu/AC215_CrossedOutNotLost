@@ -1,7 +1,7 @@
 [project]
 name = "ac215-climate-data-rescue"
 version = "0.1.0"
-description = "Deletion-aware transcription for historical climate data rescue."
+description = "Strikethrough-aware document reading."
 readme = "README.md"
 requires-python = ">=3.14"
 license = "MIT"
