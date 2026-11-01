@@ -5,7 +5,8 @@ import json
 import logging
 import os
 import shutil
-from collections.abc import Iterable
+import uuid
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any, BinaryIO, Protocol, runtime_checkable
 
@@ -34,17 +35,26 @@ class LocalStorage:
             raise KeyError(key)
         return path
 
-    def put(self, key: str, data: bytes, content_type: str) -> None:
+    # Written to a hidden temporary file and moved into place, so a reader or a racing writer
+    # never sees a half-written object. On Windows the move fails while another request has the
+    # file open, and that request gets a 503; containers run Linux, so this is local dev only.
+    def _write(self, key: str, write: Callable[[BinaryIO], object]) -> None:
         path = self._path(key)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(data)
+        tmp = path.with_name(f".{uuid.uuid4().hex}.tmp")
+        try:
+            with tmp.open("wb") as out:
+                write(out)
+            tmp.replace(path)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+    def put(self, key: str, data: bytes, content_type: str) -> None:
+        self._write(key, lambda out: out.write(data))
 
     def put_file(self, key: str, file: BinaryIO, content_type: str) -> None:
-        path = self._path(key)
-        path.parent.mkdir(parents=True, exist_ok=True)
         file.seek(0)
-        with path.open("wb") as out:
-            shutil.copyfileobj(file, out)
+        self._write(key, lambda out: shutil.copyfileobj(file, out))
 
     def get(self, key: str) -> bytes:
         try:
@@ -67,7 +77,9 @@ class LocalStorage:
         return sorted(
             p.relative_to(self._root).as_posix()
             for p in candidates
-            if p.is_file() and p.relative_to(self._root).as_posix().startswith(prefix)
+            if p.is_file()
+            and not p.name.startswith(".")
+            and p.relative_to(self._root).as_posix().startswith(prefix)
         )
 
     def put_json(self, key: str, obj: Any) -> None:
@@ -96,10 +108,12 @@ class GcsStorage:
         self._bucket.blob(key).upload_from_file(file, content_type=content_type, rewind=True)
 
     def get(self, key: str) -> bytes:
-        blob = self._bucket.blob(key)
-        if not blob.exists():
+        from google.api_core.exceptions import NotFound
+
+        try:
+            return self._bucket.blob(key).download_as_bytes()
+        except NotFound:
             raise KeyError(key)
-        return blob.download_as_bytes()
 
     def list_prefix(self, prefix: str) -> list[str]:
         return sorted(b.name for b in self._bucket.list_blobs(prefix=prefix))

@@ -22,6 +22,7 @@ MODELS: dict[str, type[BaseModel]] = {
     "AutoCell": review.AutoCell,
     "Decision": review.Decision,
     "StruckWord": detect.StruckWord,
+    "Passage": detect.Passage,
     "DetectResult": detect.DetectResult,
 }
 
@@ -73,6 +74,24 @@ def test_string_unions_match():
             if values is not None:
                 annotation = MODELS[name].model_fields[field].annotation
                 assert values == _py_literals(annotation), f"{name}.{field}"
+
+
+def test_nullable_fields_match():
+    for name, fields in _interfaces().items():
+        for field, (_, ts_type) in fields.items():
+            ts_nullable = "null" in (p.strip() for p in ts_type.split("|"))
+            annotation = MODELS[name].model_fields[field].annotation
+            assert ts_nullable == (type(None) in typing.get_args(annotation)), f"{name}.{field}"
+
+
+def test_lists_of_models_match():
+    for name, fields in _interfaces().items():
+        for field, (_, ts_type) in fields.items():
+            annotation = MODELS[name].model_fields[field].annotation
+            if typing.get_origin(annotation) is list:
+                [item] = typing.get_args(annotation)
+                if isinstance(item, type) and issubclass(item, BaseModel):
+                    assert ts_type == f"{item.__name__}[]", f"{name}.{field}"
 
 
 def test_verdict_values_match():

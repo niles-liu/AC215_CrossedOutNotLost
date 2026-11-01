@@ -2,7 +2,7 @@ import io
 
 import pytest
 
-from src.backend.storage import LocalStorage, make_storage
+from src.backend.storage import GcsStorage, LocalStorage, make_storage
 
 
 def test_put_and_get(tmp_path):
@@ -63,6 +63,49 @@ def test_keys_cannot_escape_the_root(tmp_path):
             s.get(key)
     assert not outside.exists()
     assert s.list_prefix("../") == []
+
+
+def test_a_write_leaves_only_the_object(tmp_path):
+    s = LocalStorage(tmp_path)
+    s.put("a/b.json", b"first", "application/json")
+    s.put_file("a/b.json", io.BytesIO(b"second"), "application/json")
+    assert [p.name for p in (tmp_path / "a").iterdir()] == ["b.json"]
+    assert s.get("a/b.json") == b"second"
+
+
+def test_a_failed_write_leaves_nothing_behind(tmp_path):
+    class Broken(io.BytesIO):
+        def read(self, *args):
+            raise OSError("connection reset")
+
+    s = LocalStorage(tmp_path)
+    with pytest.raises(OSError):
+        s.put_file("a/b.png", Broken(b"scan"), "image/png")
+    assert list((tmp_path / "a").iterdir()) == []
+
+
+def test_list_prefix_skips_writes_in_progress(tmp_path):
+    s = LocalStorage(tmp_path)
+    s.put("a/b.json", b"{}", "application/json")
+    (tmp_path / "a" / ".0123abcd.tmp").write_bytes(b"{")
+    assert s.list_prefix("a/") == ["a/b.json"]
+
+
+def test_gcs_get_of_a_missing_object_raises_key_error():
+    exceptions = pytest.importorskip("google.api_core.exceptions")
+
+    class Blob:
+        def download_as_bytes(self):
+            raise exceptions.NotFound("gone")
+
+    class Bucket:
+        def blob(self, key):
+            return Blob()
+
+    s = GcsStorage("ac215-test-bucket")
+    s.__dict__["_bucket"] = Bucket()
+    with pytest.raises(KeyError):
+        s.get("no/such/key")
 
 
 def test_make_storage_defaults_to_local(monkeypatch):

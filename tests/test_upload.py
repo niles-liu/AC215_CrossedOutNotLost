@@ -1,17 +1,9 @@
-import pytest
 from fastapi.testclient import TestClient
 
 import src.backend.app as backend
-from src.backend.storage import GcsStorage, LocalStorage
+from src.backend.storage import GcsStorage
 
 client = TestClient(backend.app)
-
-
-@pytest.fixture
-def local_store(tmp_path, monkeypatch):
-    s = LocalStorage(tmp_path)
-    monkeypatch.setattr(backend, "store", s)
-    return s
 
 
 def _files(*names: str):
@@ -32,8 +24,12 @@ def test_upload_stores_each_file_and_returns_a_batch(local_store):
 
 
 def test_upload_streams_rather_than_reading_whole_files(local_store, monkeypatch):
+    put = local_store.put
+
     def whole_file(key, data, content_type):
-        raise AssertionError("an upload went to storage as one in-memory bytes object")
+        if key.startswith("uploads/"):
+            raise AssertionError("an upload went to storage as one in-memory bytes object")
+        put(key, data, content_type)
 
     monkeypatch.setattr(local_store, "put", whole_file)
     r = client.post("/api/upload", files=_files("log-p1.png"))
@@ -49,6 +45,16 @@ def test_storage_failure_is_an_error_not_a_batch(local_store, monkeypatch):
     r = client.post("/api/upload", files=_files("log-p1.png"))
     assert r.status_code == 503
     assert r.json()["detail"] == "Upload storage is unavailable"
+
+
+def test_a_batch_whose_record_cannot_be_saved_is_an_error(local_store, monkeypatch):
+    def broken(key, obj):
+        raise RuntimeError("no credentials")
+
+    monkeypatch.setattr(local_store, "put_json", broken)
+    r = client.post("/api/upload", files=_files("log-p1.png"))
+    assert r.status_code == 503
+    assert local_store.list_prefix("batches/") == []
 
 
 def test_missing_gcs_credentials_fail_the_upload_not_the_app(monkeypatch):
@@ -70,6 +76,12 @@ def test_unsupported_type_is_refused_before_anything_is_stored(local_store):
     assert local_store.list_prefix("uploads/") == []
 
 
+def test_an_overlong_file_name_is_refused(local_store):
+    r = client.post("/api/upload", files=_files("log-p1.png", "a" * 256 + ".png"))
+    assert r.status_code == 422
+    assert local_store.list_prefix("uploads/") == []
+
+
 def test_too_many_files_is_refused(local_store):
     r = client.post("/api/upload", files=_files(*[f"p{i}.png" for i in range(51)]))
     assert r.status_code == 413
@@ -88,6 +100,20 @@ def test_upload_without_a_length_is_refused(local_store):
     body = iter([b"--x\r\n", b"\r\n--x--\r\n"])
     r = client.post(
         "/api/upload", content=body, headers={"content-type": "multipart/form-data; boundary=x"}
+    )
+    assert r.status_code == 411
+    assert local_store.list_prefix("uploads/") == []
+
+
+def test_a_chunked_upload_cannot_hide_behind_a_small_length(local_store):
+    r = client.post(
+        "/api/upload",
+        content=b"--x\r\n\r\n--x--\r\n",
+        headers={
+            "content-type": "multipart/form-data; boundary=x",
+            "content-length": "1",
+            "transfer-encoding": "chunked",
+        },
     )
     assert r.status_code == 411
     assert local_store.list_prefix("uploads/") == []

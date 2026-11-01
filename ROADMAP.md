@@ -1,6 +1,6 @@
 # Roadmap
 
-What is still open for MS3 to MS5, as of 2026-10-29. Everyone must be able to explain every part at
+What is still open for MS3 to MS5, as of 2026-11-01. Everyone must be able to explain every part at
 each TF meeting.
 
 ## The project
@@ -32,18 +32,15 @@ Each item has one owner. An item with a backup passes to that person if it is no
 date, and anyone with too much says so at the next meeting, to hand it to Niles or Wilson.
 
 - **Niles,** the model and the API behind it:
-  - `/api/detect` on the shipped CNN (`pdf-strikethrough-detect` 0.13.0) in place of the mock,
-    with tests, by Wed 11/4. The fine-tuned model replaces it later, through a PyPI release.
   - Training code that runs on a laptop: fix G3's HWG split first, then HWG ingest and a fine-tune
     with printed-ruling hard negatives from outside Z0's 40 pages, logged to W&B, writing the
     model and its metrics to Wilson's training contract. A real run by Sun 11/8.
-  - The review API's first endpoint and its test by Sun 11/1, as the pattern for Vivian's.
   - Z1: commit the ruling filter and rerun Z0's cells, logged to W&B. Its settings were picked on
     those pages, so its score against the audit is optimistic.
   - G4's lead time, on his own time before MS4 starts:
-    - The NARA Catalog API key: approved 10/29, not yet received. With it, try downloading the
-      candidate pages; NARA's image links return 403, and catalog.archives.gov's robots.txt forbids
-      scripts.
+    - The first six volumes' 120 pages are downloaded to `pages/` there, through the Catalog API
+      (key in `.env` as `NARA_API_KEY`, 10,000 calls a month; `method/download_pages.py`, which
+      takes the number of volumes per stratum). The other 18 volumes are fetched only if needed.
     - The strike-rate check, set up in `benchmarks/frontier/data/g4-candidates/` (git-ignored, on
       his laptop): 24 volumes drawn at random (12 pre-1941, 12 from 1941–1950, one per ship), 20
       random weather-table pages each. Work top-down, pre-1941 #1–3 then 1941–1950 #1–3, about an
@@ -76,7 +73,14 @@ date, and anyone with too much says so at the next meeting, to hand it to Niles 
   - A Vertex AI Pipelines workflow, preprocess → train → evaluate, reusing the stage containers
     and reading from GCS, end to end by Sun 11/8.
   - Cloud Run serving the API, reachable by the TF, by Wed 11/4: redeploy steps in README, Cloud
-    Logging there and in `MONITORING.md`.
+    Logging there and in `MONITORING.md`. Its service account must list, read and overwrite
+    objects in the upload bucket, not only create them, or the review API answers 503. Give it
+    2 GiB and 2 vCPU: the image runs one worker, a detection of a 40-megapixel page peaked at
+    640 MB on a laptop, and a dense page took about 2 minutes on one laptop core. The worker
+    holds at most 2 detections and answers 503 past that, so a concurrency of 2 makes Cloud Run
+    add an instance instead; a detection can wait behind another of up to 300 s, so the request
+    timeout wants 10 minutes. Cloud Run refuses an HTTP/1 request over 32 MiB, below
+    `/api/upload`'s 100 MB cap.
   - Evidence in `docs/`: the W&B run, and a `curl` against Cloud Run.
   - Z0's audit: an independent pass over about a tenth of its cells, in his own Label Studio
     instance, for an agreement number. Backup labeller for the rest.
@@ -86,10 +90,15 @@ date, and anyone with too much says so at the next meeting, to hand it to Niles 
     seen the 36 flags and would not label blind.
   - Its write-up: `z0-summary` and an experiment log in `experiments/`, presented in the deck, by
     Sun 11/8. Backup: Niles.
-  - The review API's endpoints (batches, decisions, export) in place of `mockBatches.ts`,
-    following Niles's pattern (`model/review.py` already mirrors `types.ts`). A draft PR by Wed
-    11/4; if it is not close, it moves to MS4, since `/api/detect` is the API MS3 asks for. Backup:
-    Niles.
+  - The rest of the review API (a batch's items, reading back its decisions, export) in place of
+    `mockBatches.ts`, following Niles's two routes (layout under "Decided"). A draft PR by Wed
+    11/4; if it is not close, it moves to MS4, since `/api/detect` is the API MS3 asks for.
+    Backup: Niles. Still open in it:
+    - Undo (the app's un-decide) needs `DELETE .../decisions/{item_id}` and a `Storage.delete`.
+    - Read-back has to say whose decision the app shows when two reviewers decided one item.
+    - Export guards against spreadsheet formulas: a value or batch name starting with `=`, `+`,
+      `-` or `@`.
+    - The mock's item ids built from `cloud_%` and `humidity_%` fail the id rule.
   - `/api/metrics`: results 1's published numbers in place of `src/backend/sample_metrics.json`,
     each labelled by its own set (no logbook set until G4). Niles reviews.
   - `API.md` for every endpoint, its `curl` examples run against Cloud Run, by Sun 11/8. Backup:
@@ -145,6 +154,20 @@ session picks, screens or labels them.
   rate). PREREG sets no date for it; the "due MS3" in `benchmarks/frontier/README.md` on
   `frontier-benchmark-b1` predates this.
 - **Z0's audit labellers and the review API (10/28):** as assigned under MS3, above.
+- **Review API storage (10/31):** a batch is `batches/{id}/batch.json` and `items.json`; its
+  decisions are `decisions/{batch}/{item}/{reviewer}.json`, one object per reviewer per item, so
+  two reviewers never overwrite each other. Ids and reviewers are 1–64 letters, digits, `_` or
+  `-`; reviewers are lowercased; the server dates each decision. Upload ids are UUIDv7s, so the
+  list is newest first. Review items are test fixtures until upload runs the detector, and no
+  demo batch comes from Z0's 40 pages (`samples/` holds one).
+- **`/api/detect` (11/1):** the shipped model through `pdf-strikethrough-detect[rapidocr]`
+  0.13.0, in the `deploy` group; the fine-tuned model replaces it through a PyPI release. Each
+  file is detected in its own process, killed past 300 s, since a crafted PDF of a few KB, or a
+  JPEG, can keep MuPDF or libjpeg busy for hours. The image runs one gunicorn worker, which
+  detects one file at a time and holds at most 2. A request is at most 32 MB (Cloud Run's HTTP/1
+  limit) and 5 pages, with at most 60 megapixels to render in all. The response follows the
+  package: each kept candidate with its `final` verdict, StrikeNet's probability as `confidence`
+  (null on a born-digital page), passages with their page and box, pages counted from 1.
 
 ## Open decisions
 
