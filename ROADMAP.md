@@ -81,6 +81,14 @@ date, and anyone with too much says so at the next meeting, to hand it to Niles 
     add an instance instead; a detection can wait behind another of up to 300 s, so the request
     timeout wants 10 minutes. Cloud Run refuses an HTTP/1 request over 32 MiB, below
     `/api/upload`'s 100 MB cap.
+  - CI's GKE deploy, failing as of 11/1, so GKE still serves the image from before #11:
+    - `setup-gcloud` installs the latest `gcloud`, which crashes in `gke-gcloud-auth-plugin`
+      (`'Credentials' object has no attribute 'private_key_id'`); pinning an earlier version is
+      the likely fix.
+    - The job only runs `kubectl set image`, so `k8s/deployment.yaml`'s new memory limits (1Gi
+      request, 2Gi limit, which detection needs) never reach the cluster. Apply the manifests
+      (`kubectl apply -k k8s/`) before the image, or the first real detection is killed at the
+      old 512Mi.
   - Evidence in `docs/`: the W&B run, and a `curl` against Cloud Run.
   - Z0's audit: an independent pass over about a tenth of its cells, in his own Label Studio
     instance, for an agreement number. Backup labeller for the rest.
