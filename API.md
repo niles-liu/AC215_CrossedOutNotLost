@@ -82,13 +82,13 @@ rendered may be more than 100 times as long as it is wide.
 **Example**
 ```bash
 curl -X POST http://localhost:8000/api/detect \
-  -F "file=@logbook_page_042.png"
+  -F "file=@page.png"
 ```
 
 **Response** `200` — `DetectResult`
 ```json
 {
-  "filename": "logbook_page_042.png",
+  "filename": "page.png",
   "page_count": 1,
   "page_sources": ["scanned"],
   "words": [
@@ -138,7 +138,7 @@ curl -X POST http://localhost:8000/api/detect \
 
 ### `POST /api/upload`
 
-Upload one or more logbook page scans to GCS for batch processing.
+Upload one or more page scans, photos or PDFs as a batch for review.
 
 **Request** — `multipart/form-data`
 
@@ -220,19 +220,19 @@ the item, which only test fixtures do until upload runs the detector.
 | Field | Type | Description |
 |-------|------|-------------|
 | `verdict` | `"struck"` \| `"not_struck"` \| `"edited"` | The reviewer's call |
-| `value` | string, ≤ 256 characters | The cell's value after review |
+| `value` | string, ≤ 256 characters | The item's text after review |
 | `reviewer` | string | The reviewer's id |
 
 **Example**
 ```bash
-curl -X PUT http://localhost:8000/api/batches/019a3c1e5b2a7d4c8e6f0a1b2c3d4e5f/decisions/p1-dry_bulb-r12 \
+curl -X PUT http://localhost:8000/api/batches/019a3c1e5b2a7d4c8e6f0a1b2c3d4e5f/decisions/p1-w12 \
   -H "Content-Type: application/json" \
-  -d '{"verdict": "edited", "value": "73", "reviewer": "VL"}'
+  -d '{"verdict": "edited", "value": "Pressure", "reviewer": "VL"}'
 ```
 
 **Response** `200` — the stored `Decision`
 ```json
-{ "verdict": "edited", "value": "73", "reviewer": "vl", "at": "2026-11-01T14:00:02.481605Z" }
+{ "verdict": "edited", "value": "Pressure", "reviewer": "vl", "at": "2026-11-01T14:00:02.481605Z" }
 ```
 
 **Errors**

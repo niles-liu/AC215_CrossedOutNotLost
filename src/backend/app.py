@@ -64,7 +64,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(
     title="Climate Data Rescue",
-    description="Strikethrough detection API for historical ship logbook scans.",
+    description="Strikethrough detection and review API for scanned and photographed documents.",
     version="0.1.0",
     lifespan=lifespan,
 )

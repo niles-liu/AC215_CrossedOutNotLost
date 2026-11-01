@@ -2,7 +2,7 @@
 
 ## Project
 
-AC215 Climate Data Rescue — detecting struck-through entries in historical ship-logbook scans and linking each to its correction (see README.md).
+AC215 project: a strikethrough-aware document reader. A scan or photo goes in; crossed-out words come back highlighted, with the clean text, and uncertain words go to human review (see README.md).
 Application repo (not a publishable Python package). Python 3.14+, managed with uv. MIT licensed.
 
 ## Commands
@@ -50,7 +50,7 @@ Add deps with `uv add <pkg>` (core) or `uv add --group <group> <pkg>`.
 - `k8s/` — Kubernetes manifests (GKE Standard, zonal, LoadBalancer service, Kustomize base)
 - `tests/` — pytest test suite
 - `milestone-guidelines/` — AC215 course requirements (read-only reference)
-- `ROADMAP.md` — the plan for MS2 to MS5: platform (GCP), tracks, open work, decisions, risks
+- `ROADMAP.md` — open work for the current milestone, by owner
 
 ## Conventions
 

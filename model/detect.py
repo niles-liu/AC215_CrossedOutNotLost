@@ -43,7 +43,7 @@ class DetectResult(BaseModel):
     model_config = ConfigDict(
         json_schema_extra={
             "example": {
-                "filename": "logbook_page_042.png",
+                "filename": "page.png",
                 "page_count": 1,
                 "page_sources": ["scanned"],
                 "words": [
