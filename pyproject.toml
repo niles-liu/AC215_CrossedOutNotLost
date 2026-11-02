@@ -54,6 +54,8 @@ quote-style = "double"
 
 [tool.mypy]
 ignore_missing_imports = true
+# Local, untracked: held-out benchmark data and personal scratch.
+exclude = ["^benchmarks/frontier/data/", "^scratch/"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -4,14 +4,12 @@ What is open for MS3, due Thu 11/12 at 10:00 PM ET, as of 2026-11-01. Each item 
 item with a backup passes to that person if it is not on track by its date.
 
 - **Niles:**
-  - The review contract for flagged words, so Vivian can build the review endpoints: what an item
-    is (a word from `/api/detect`), how an upload becomes a batch, the verdicts, and whose
-    decision a read-back shows when two reviewers decided one item.
+  - The upload worker: after `/api/upload` answers, detection runs on each file in the
+    background, saves the batch's items and page images, and fills in its counts. By Sun 11/8.
   - Training code that runs on a laptop: fix G3's HWG split first, then HWG ingest and a fine-tune
     with printed-ruling hard negatives from outside Z0's 40 pages, logged to W&B and writing to
     Wilson's training contract. A real run by Sun 11/8. The fine-tuned model reaches the app
     through a release of `pdf-strikethrough-detect`.
-  - Review Wilson's pipeline PRs for data paths and held-out leaks.
 - **Wilson:**
   - MS2's leftover `uv run dvc push`, until `uv run dvc status -c` reports `data/ingest` in sync.
   - W&B: the team's project, its key in Secret Manager.
@@ -28,8 +26,10 @@ item with a backup passes to that person if it is not on track by its date.
     and reading from GCS, end to end by Sun 11/8.
   - Cloud Run serving the API, reachable by the TF, by Wed 11/4, with redeploy steps in README and
     Cloud Logging in `MONITORING.md`. Give it 2 GiB, 2 vCPU, a concurrency of 2 and a 10-minute
-    request timeout. Its service account must list, read and overwrite objects in the upload
-    bucket. Cloud Run takes at most 32 MiB per HTTP/1 request, below `/api/upload`'s 100 MB cap.
+    request timeout, and keep its CPU allocated after a response (instance-based billing): the
+    upload worker runs after `/api/upload` answers. Its service account must list, read and
+    overwrite objects in the upload bucket. Cloud Run takes at most 32 MiB per HTTP/1 request,
+    below `/api/upload`'s 100 MB cap.
   - CI's GKE deploy, failing since 10/30: the latest `gcloud` crashes in `gke-gcloud-auth-plugin`
     (pin an earlier one), and the job only sets the image, so `k8s/`'s memory limits never reach
     the cluster (run `kubectl apply -k k8s/` first).
@@ -41,9 +41,9 @@ item with a backup passes to that person if it is not on track by its date.
   - Z0's audit: all 835 cells, exported to Niles by Thu 11/6. Backup: Wilson.
   - Its write-up: `z0-summary` and an experiment log in `experiments/`, by Sun 11/8. Backup:
     Niles.
-  - The rest of the review API in place of `mockBatches.ts`, once Niles posts the contract: a
-    batch's items, reading back its decisions, undo (`DELETE` on a decision) and export, guarded
-    against spreadsheet formulas. A draft PR by Wed 11/4; if it is not close, it moves to MS4.
+  - The rest of the review API in place of `mockBatches.ts`, to the review contract at the top of
+    `model/review.py`: a batch's items with their decisions, its page images, undo (`DELETE` on a
+    decision) and export, guarded against spreadsheet formulas. A draft PR by Wed 11/4; if it is not close, it moves to MS4.
     Backup: Niles.
   - `/api/metrics`: results 1's published numbers in place of `src/backend/sample_metrics.json`,
     each labelled by its set. Niles reviews.

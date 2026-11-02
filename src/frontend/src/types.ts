@@ -30,6 +30,7 @@ export interface Batch {
   error?: string | null;
 }
 
+// The review contract in model/review.py replaces ReviewItem, AutoCell and Verdict.
 export interface ReviewItem {
   id: string;
   batchId: string;

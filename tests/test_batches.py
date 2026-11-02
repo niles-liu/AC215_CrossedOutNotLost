@@ -79,9 +79,23 @@ def test_batches_are_listed_newest_first(local_store):
     assert [b["id"] for b in client.get("/api/batches").json()] == ids[::-1]
 
 
-def test_only_batch_records_are_listed(ready_batch):
+def test_only_batch_records_are_listed(ready_batch, caplog):
     _put(reviewer="batch")
     assert [b["id"] for b in client.get("/api/batches").json()] == ["b1"]
+    assert "Skipping unreadable" not in caplog.text
+
+
+def test_an_unhandled_error_keeps_its_headers(ready_batch):
+    ready_batch.put("batches/b1/batch.json", b"{not json", "application/json")
+    r = client.put(
+        f"/api/batches/b1/decisions/{ITEM}",
+        json=_decision(),
+        headers={"Origin": "http://localhost:5173"},
+    )
+    assert r.status_code == 500
+    assert r.json() == {"detail": "Internal Server Error"}
+    assert "x-request-id" in r.headers
+    assert r.headers["access-control-allow-origin"] == "http://localhost:5173"
 
 
 def test_an_unreadable_record_is_skipped_not_fatal(ready_batch):
