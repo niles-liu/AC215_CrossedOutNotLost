@@ -1,14 +1,13 @@
-# Crossed Out, Not Lost: Deletion-Aware Transcription for Historical Climate Data Rescue
+# Crossed Out, Not Lost: Strikethrough-Aware Document Reading
 
 AC215 (Fall 2026) project by Niles Liu, Wilson Zhu and Vivian Liu.
 
-The project finds struck-through entries in historical ship logbooks (NARA scans transcribed by
-Old Weather), starting with the dry-bulb air temperature column. It links each struck value to its
-correction and sends low-confidence decisions to human review instead of committing them. Cell
-values come from the existing Old Weather transcriptions; transcribing them ourselves is out of
-scope. Strike detection builds on
+Upload a scan or phone photo of a document: handwritten notes and drafts first, then printed scans
+and PDFs. The app highlights crossed-out words, returns the clean text with the deletions listed,
+and sends the words it is unsure of to human review. Detection builds on
 [`pdf-strikethrough-detect`](https://pypi.org/project/pdf-strikethrough-detect/), an open-source
-package by Niles Liu, installed from PyPI.
+package by Niles Liu, installed from PyPI. The project fine-tunes its strike model on handwriting
+and ships the result through a package release.
 
 ## Setup
 
@@ -46,17 +45,17 @@ AC215_CrossedOutNotLost/
   milestone-guidelines/   # AC215 course milestone requirements
   model/                  # Shared Pydantic schemas (metrics, review contract)
   samples/                # One-page pipeline run artifacts
-  src/backend/            # FastAPI backend (uploads, metrics, health)
+  src/backend/            # FastAPI backend (detection, uploads, review, metrics, health)
   src/frontend/           # React + Vite frontend (batch, review, export, benchmark tabs)
   src/labeling/           # Label Studio tasks and labels for hand labelling
   src/pipeline/           # Data pipeline stages, one container per stage
   tests/                  # Test suite
-  ROADMAP.md              # Plan for MS2 to MS5
+  ROADMAP.md              # Open work for the current milestone, by owner
 ```
 
 ## API
 
-The backend exposes a REST API for strikethrough detection. Interactive docs are available at
+The backend exposes a REST API for strikethrough detection and review. Interactive docs are available at
 `/docs` when the server is running. See [API.md](API.md) for endpoint details, schemas, and
 curl examples.
 
@@ -81,7 +80,8 @@ uv pip sync --python benchmarks/frontier/.venv benchmarks/frontier/requirements.
 ## Pipeline
 
 The data pipeline runs in four containers (ingest → preprocess → baseline → evaluate), chained by
-`docker compose`. Each stage reads the previous stage's output from `data/` and writes its own.
+`docker compose`. Each stage reads the previous stage's output from `data/` and writes its own. The
+baseline (Z0) scores the shipped model on annotated ship-logbook pages.
 
 ```bash
 GIT_COMMIT=$(git rev-parse HEAD) docker compose up --build
