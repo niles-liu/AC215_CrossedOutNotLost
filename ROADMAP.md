@@ -1,6 +1,6 @@
 # Roadmap
 
-What is open for MS3, due Thu 11/12 at 10:00 PM ET, as of 2026-11-01. Each item has one owner; an
+What is open for MS3, due Thu 11/12 at 10:00 PM ET, as of 2026-11-02. Each item has one owner; an
 item with a backup passes to that person if it is not on track by its date. Notes under an item
 come from a review of the repo on 11/1.
 
@@ -18,6 +18,15 @@ come from a review of the repo on 11/1.
     `python -m pipeline.train --smoke --out <dir>` (one epoch on 64 crops it draws itself, no
     `--in`) by Tue 11/3, for Wilson's toy run; all three containers by Thu 11/5; a real run by
     Sun 11/8.
+  - Package work after the training, not graded (`pdf-strikethrough-detect` 0.15.0 or later):
+    - a public builder for StrikeNet's network and a loader for the shipped weights, so `train`
+      needs nothing private from the package (MS3's will use `cnn._build_torch_net`);
+    - pages a malformed PDF loses with no warning, and a file MuPDF repairs while reading it
+      raising `IndexError` mid-detection (the app answers it with a 422 meanwhile);
+    - long thin pages that take minutes, in RapidOCR and in line finding (the app's narrow-page
+      refusal stays meanwhile);
+    - TIFF frames decoded only when read, warnings as `{code, page, message}`, and the CLI's
+      doubled warnings and its tracebacks on some damaged images.
 - **Wilson:**
   - MS2's leftover `uv run dvc push`, until `uv run dvc status -c` reports `data/ingest` in sync.
   - W&B: the team's project, its key in Secret Manager.
@@ -66,13 +75,14 @@ come from a review of the repo on 11/1.
     `src/backend/sample_metrics.json`, by Sun 11/8. They are in the frontier benchmark's tables on
     the `frontier-benchmark-b1` branch (`git show origin/frontier-benchmark-b1:<path>`; its
     RESULTS.md defines each column): the four flagships at their best prompt from
-    `benchmarks/frontier/results/test/results.csv`, and the package the app runs (`P-native`,
-    `P-scan`) from the newest commit in `benchmarks/frontier/results/p-app/results.csv`, on G2
-    (Senate bills) and G5 (handwriting), each labelled by its set. Niles adds package rows as he
-    improves it, so keep the numbers in one data file that can be swapped without code changes,
-    and reshape `ModelMetrics` and the charts to those columns. Rename the page's "Climate Data
-    Rescue" header to the project's name. Niles reviews.
-    - Note: these tables are results 2, which supersedes the public results 1; use them. The
+    `benchmarks/frontier/results/test/results.csv`, and the package the app runs, 0.14.0, from
+    the `P-app:0.14.0@0667f3f/P-native` and `/P-scan` rows of
+    `benchmarks/frontier/results/p-app/results.csv`, on G2 (Senate bills) and G5 (handwriting),
+    each labelled by its set. Niles adds package rows as he releases it, so keep the numbers in
+    one data file that can be swapped without code changes, and reshape `ModelMetrics` and the
+    charts to those columns. Rename the page's "Climate Data Rescue" header to the project's name.
+    Niles reviews.
+    - Note: the flagships' table is results 2, which supersedes the public results 1; use it. The
       flagships' best settings are the rows of RESULTS.md's "Every system at its best
       setting" table: `opus-5-5:R2:C2`, `gemini-4-argon:R5:C2-tiled`, `gpt-6-astra:R2:C2-tiled`,
       `grok-4-7:R2:C2`. Their seconds per page are `nan` in `results.csv`; take them from that
@@ -87,10 +97,11 @@ come from a review of the repo on 11/1.
 - **All:** on Mon 11/9 each owner walks the other two through their part; run-through Tue 11/10;
   `milestone3` at `main`'s final commit on Wed 11/11, and its hash on Canvas by Thu 11/12.
 
-Moved to MS4, the frontend milestone: the upload worker and the package release with the
-fine-tuned weights (Niles); the whole review API (batch list, items, page images, decisions, undo,
-export) and its frontend, to the contract in `model/review.py` (Vivian); the upload flow pointed
-at the real `/api/detect`; `pytest-cov` toward MS4's 50%.
+Moved to MS4, the frontend milestone: the upload worker, the text as reviewed in the export (each
+file's result saved with package 0.14.0's `page_words`, rebuilt with `render_text`) and the package
+release with the fine-tuned weights (Niles); the whole review API (batch list, items, page images,
+decisions, undo, export) and its frontend, to the contract in `model/review.py` (Vivian); the
+upload flow pointed at the real `/api/detect`; `pytest-cov` toward MS4's 50%.
 
 Cut: Z0's hand-label audit. `src/labeling/` stays as tooling, though its README still reads as if
 the audit were owed.
