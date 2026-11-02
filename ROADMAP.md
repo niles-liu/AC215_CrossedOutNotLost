@@ -6,24 +6,23 @@ item with a backup passes to that person if it is not on track by its date.
 - **Niles:**
   - The upload worker: after `/api/upload` answers, detection runs on each file in the
     background, saves the batch's items and page images, and fills in its counts. By Sun 11/8.
-  - Training code that runs on a laptop: fix G3's HWG split first, then HWG ingest and a fine-tune
-    with printed-ruling hard negatives from outside Z0's 40 pages, logged to W&B and writing to
-    Wilson's training contract. A real run by Sun 11/8. The fine-tuned model reaches the app
-    through a release of `pdf-strikethrough-detect`.
+  - Training code that runs on a laptop, shaped like the class's model-training demo, with
+    StrikeNet as the pretrained base: fix G3's HWG split first, then HWG ingest, a fine-tune with
+    printed-ruling hard negatives from outside Z0's 40 pages, logged to W&B, and a stage scoring
+    it on HWG's validation part (never Z0's 40 pages or G3's test split). Each stage is a
+    container run as `python -m pipeline.<stage> --in <dir> --out <dir>`; train takes
+    hyperparameter flags, writes `strike_verdict_cnn.onnx`, `metrics.json` and a `manifest.json`
+    with the W&B run link, and logs offline without a key. Its `--smoke` mode (one epoch on 64
+    crops it draws itself, so it needs no data) by Tue 11/3, for Wilson's toy run and CI; a real
+    run by Sun 11/8.
 - **Wilson:**
   - MS2's leftover `uv run dvc push`, until `uv run dvc status -c` reports `data/ingest` in sync.
   - W&B: the team's project, its key in Secret Manager.
-  - The training container's contract (due Fri 10/30), his call. Niles's suggestions, to take or
-    leave: `python -m pipeline.train --in <dir> --out <dir>` plus hyperparameter flags; outputs
-    `strike_verdict_cnn.onnx`, `metrics.json` and a `manifest.json` with the W&B run link; a
-    smoke mode (`--epochs 1 --limit 64`) for the toy run and CI; W&B offline without a key;
-    scoring as its own stage; evaluate scores HWG's validation part, never Z0's 40 pages or G3's
-    test split.
   - A Vertex AI custom training job (the image in Artifact Registry, a submit script, one run
-    logged to W&B) on the toy run by Wed 11/4. Request GPU quota now if the CNN needs more than
-    CPU.
-  - A Vertex AI Pipelines workflow, preprocess → train → evaluate, reusing the stage containers
-    and reading from GCS, end to end by Sun 11/8.
+    logged to W&B) on the toy run by Wed 11/4. CPU is enough for the 79k-parameter CNN, so no GPU
+    quota.
+  - A Vertex AI Pipelines workflow, HWG ingest → train → evaluate, reusing Niles's training
+    containers and reading from GCS, end to end by Sun 11/8.
   - Cloud Run serving the API, reachable by the TF, by Wed 11/4, with redeploy steps in README and
     Cloud Logging in `MONITORING.md`. Give it 2 GiB, 2 vCPU, a concurrency of 2 and a 10-minute
     request timeout, and keep its CPU allocated after a response (instance-based billing): the
@@ -43,8 +42,8 @@ item with a backup passes to that person if it is not on track by its date.
     Niles.
   - The rest of the review API in place of `mockBatches.ts`, to the review contract at the top of
     `model/review.py`: a batch's items with their decisions, its page images, undo (`DELETE` on a
-    decision) and export, guarded against spreadsheet formulas. A draft PR by Wed 11/4; if it is not close, it moves to MS4.
-    Backup: Niles.
+    decision) and export, guarded against spreadsheet formulas. A draft PR by Wed 11/4; if it is
+    not close, it moves to MS4. Backup: Niles.
   - `/api/metrics`: results 1's published numbers in place of `src/backend/sample_metrics.json`,
     each labelled by its set. Niles reviews.
   - `API.md` for every endpoint, its `curl` examples run against Cloud Run, by Sun 11/8. Backup:
