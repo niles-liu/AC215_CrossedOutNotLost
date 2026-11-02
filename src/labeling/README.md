@@ -8,7 +8,6 @@ labels back.
 | Project | Config | What gets labelled |
 |---|---|---|
 | Z0 audit | `configs/z0-cells.xml` | All 835 cells Z0 scored, its 36 flags among them: struck or not, and what else crosses it |
-| G4 (draft, not in use) | `configs/g4-cells.xml` | The frontier benchmark's logbook set: a box per dry-bulb cell with its values and strike type |
 
 ## Set up once
 
