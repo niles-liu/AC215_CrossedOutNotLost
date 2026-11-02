@@ -8,7 +8,7 @@ Application repo (not a publishable Python package). Python 3.14+, managed with 
 ## Commands
 
 ### Backend (Python)
-- Install: `uv sync` (core + dev, uv's default) or `uv sync --all-groups` (everything)
+- Install: `uv sync --group deploy` (core, dev and the API's FastAPI, as CI; the tests need it) or `uv sync --all-groups` (everything)
 - Run dev server: `uv run uvicorn src.backend.app:app --reload`
 - Test: `uv run pytest`
 - Lint: `uv run ruff check .`
@@ -39,6 +39,7 @@ Add deps with `uv add <pkg>` (core) or `uv add --group <group> <pkg>`.
 - `src/frontend/` — TypeScript React frontend (Vite, Chart.js); built output goes to `src/frontend/dist/`
 - `model/` — shared Pydantic data schemas (`metrics.py`; `review.py` and `detect.py`, which mirror `src/frontend/src/types.ts` key for key, pinned by `tests/test_contract.py`)
 - `src/pipeline/` — the data pipeline, one container per stage (ingest, preprocess, baseline Z0, evaluate), each with its own `pyproject.toml`, `uv.lock` and `Dockerfile`; orchestrated by `docker-compose.yml` at the root; stage contract and run commands in its `README.md`
+- `src/labeling/` — Label Studio tooling for hand labels; Z0's audit, its one project, was cut, so nothing is owed
 - `experiments/` — one committed log per pipeline run (`YYYY-MM-DD-<name>.md` plus its histogram)
 - `samples/` — one-page pipeline run artifacts (UoS CC-BY 4.0)
 - `benchmarks/frontier/` — frontier model comparison experiments (PLAN.md, PREREG.md); has its own pinned venv (`benchmarks/frontier/.venv`) and `requirements.txt`, separate from the project root
@@ -60,12 +61,9 @@ Add deps with `uv add <pkg>` (core) or `uv add --group <group> <pkg>`.
 ## Held-out data: never train or tune on it
 
 The frontier benchmark's test data must never reach a model the project trains, tunes or selects:
-- G0's dev, test and held-back seeds (`benchmarks/frontier/config/seeds.toml`; the generator with
-  other seeds is fine)
+- G0's dev, test and held-back seeds (`benchmarks/frontier/config/seeds.toml` on the
+  `frontier-benchmark-b1` branch; the generator with other seeds is fine)
 - BRESSAY's test split, all 199 pages (the benchmark's G5)
-- G4's logbook pages, should the benchmark ever pick them: chosen and labelled by a person
-  (`PREREG.md`, "G3 and G4"). The Claude models are arms, so a Claude session never chooses,
-  screens or labels them
 - bill versions published after G2's cutoff (2026-06-30): the bill label factory writes to its own
   directory and takes only earlier ones
 
