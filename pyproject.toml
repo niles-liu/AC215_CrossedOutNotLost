@@ -1,7 +1,7 @@
 [project]
 name = "ac215-climate-data-rescue"
 version = "0.1.0"
-description = "Deletion-aware transcription for historical climate data rescue."
+description = "Strikethrough-aware document reading."
 readme = "README.md"
 requires-python = ">=3.14"
 license = "MIT"
@@ -27,6 +27,7 @@ deploy = [
     "uvicorn>=0.30",
     "fastapi>=0.115",
     "google-cloud-storage>=3.17.1",
+    "pdf-strikethrough-detect[rapidocr]==0.13.0",
     "python-multipart>=0.0.32",
 ]
 frontier = [
@@ -53,6 +54,8 @@ quote-style = "double"
 
 [tool.mypy]
 ignore_missing_imports = true
+# Local, untracked: held-out benchmark data and personal scratch.
+exclude = ["^benchmarks/frontier/data/", "^scratch/"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

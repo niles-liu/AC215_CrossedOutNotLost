@@ -30,6 +30,7 @@ export interface Batch {
   error?: string | null;
 }
 
+// The review contract in model/review.py replaces ReviewItem, AutoCell and Verdict.
 export interface ReviewItem {
   id: string;
   batchId: string;
@@ -61,18 +62,25 @@ export interface Decision {
 export interface StruckWord {
   page: number;
   text: string;
+  chars: string;
   bbox_frac: [number, number, number, number];
   partial: boolean;
   final: boolean;
-  confidence: number;
+  confidence: number | null;
+}
+
+export interface Passage {
+  page: number;
+  text: string;
+  bbox_frac: [number, number, number, number];
 }
 
 export interface DetectResult {
   filename: string;
   page_count: number;
-  page_sources: ("native" | "scanned")[];
+  page_sources: ("native" | "scanned" | "blank")[];
   words: StruckWord[];
-  passages: string[];
+  passages: Passage[];
   markdown: string;
   clean_text: string;
   warnings: string[];

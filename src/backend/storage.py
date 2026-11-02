@@ -5,18 +5,21 @@ import json
 import logging
 import os
 import shutil
-from collections.abc import Iterable
+import uuid
+from collections.abc import Callable, Iterable
 from pathlib import Path
-from typing import Any, BinaryIO, Protocol, runtime_checkable
+from typing import Any, BinaryIO, Protocol
 
 logger = logging.getLogger(__name__)
+# GCS's default chunk is 100 MiB, read into memory whole when the size is unknown.
+GCS_CHUNK_BYTES = 8 << 20
 
 
-@runtime_checkable
 class Storage(Protocol):
     def put(self, key: str, data: bytes, content_type: str) -> None: ...
     def put_file(self, key: str, file: BinaryIO, content_type: str) -> None: ...
     def get(self, key: str) -> bytes: ...
+    def delete(self, key: str) -> None: ...
     def list_prefix(self, prefix: str) -> list[str]: ...
     def put_json(self, key: str, obj: Any) -> None: ...
     def get_json(self, key: str) -> Any: ...
@@ -26,31 +29,41 @@ class LocalStorage:
     def __init__(self, root: Path) -> None:
         self._root = root.resolve()
 
-    # Keys will carry ids from request URLs: one with ".." or an absolute path must not reach
-    # outside the root.
+    # Keys carry ids from request URLs, so ".." or an absolute path must not leave the root.
     def _path(self, key: str) -> Path:
         path = (self._root / key).resolve()
         if not path.is_relative_to(self._root):
             raise KeyError(key)
         return path
 
-    def put(self, key: str, data: bytes, content_type: str) -> None:
+    # Written to a hidden temporary file and moved into place, so no reader sees a half-written
+    # object. On Windows the move fails while another request has the file open: a 503, dev only.
+    def _write(self, key: str, write: Callable[[BinaryIO], object]) -> None:
         path = self._path(key)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(data)
+        tmp = path.with_name(f".{uuid.uuid4().hex}.tmp")
+        try:
+            with tmp.open("wb") as out:
+                write(out)
+            tmp.replace(path)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+    def put(self, key: str, data: bytes, content_type: str) -> None:
+        self._write(key, lambda out: out.write(data))
 
     def put_file(self, key: str, file: BinaryIO, content_type: str) -> None:
-        path = self._path(key)
-        path.parent.mkdir(parents=True, exist_ok=True)
         file.seek(0)
-        with path.open("wb") as out:
-            shutil.copyfileobj(file, out)
+        self._write(key, lambda out: shutil.copyfileobj(file, out))
 
     def get(self, key: str) -> bytes:
         try:
             return self._path(key).read_bytes()
         except FileNotFoundError:
             raise KeyError(key)
+
+    def delete(self, key: str) -> None:
+        self._path(key).unlink(missing_ok=True)
 
     def list_prefix(self, prefix: str) -> list[str]:
         try:
@@ -67,7 +80,9 @@ class LocalStorage:
         return sorted(
             p.relative_to(self._root).as_posix()
             for p in candidates
-            if p.is_file() and p.relative_to(self._root).as_posix().startswith(prefix)
+            if p.is_file()
+            and not p.name.startswith(".")
+            and p.relative_to(self._root).as_posix().startswith(prefix)
         )
 
     def put_json(self, key: str, obj: Any) -> None:
@@ -93,13 +108,19 @@ class GcsStorage:
         self._bucket.blob(key).upload_from_string(data, content_type=content_type)
 
     def put_file(self, key: str, file: BinaryIO, content_type: str) -> None:
-        self._bucket.blob(key).upload_from_file(file, content_type=content_type, rewind=True)
+        blob = self._bucket.blob(key, chunk_size=GCS_CHUNK_BYTES)
+        blob.upload_from_file(file, content_type=content_type, rewind=True)
 
     def get(self, key: str) -> bytes:
-        blob = self._bucket.blob(key)
-        if not blob.exists():
+        from google.api_core.exceptions import NotFound
+
+        try:
+            return self._bucket.blob(key).download_as_bytes()
+        except NotFound:
             raise KeyError(key)
-        return blob.download_as_bytes()
+
+    def delete(self, key: str) -> None:
+        self._bucket.blob(key).delete()
 
     def list_prefix(self, prefix: str) -> list[str]:
         return sorted(b.name for b in self._bucket.list_blobs(prefix=prefix))

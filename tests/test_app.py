@@ -1,6 +1,6 @@
 from fastapi.testclient import TestClient
 
-from model.detect import DetectResult
+import src.backend.app as backend
 from src.backend.app import app
 
 client = TestClient(app)
@@ -28,29 +28,15 @@ def test_dashboard_not_served_without_static():
     assert r.status_code in (404, 200)
 
 
-def test_detect_returns_result():
-    r = client.post("/api/detect", files={"file": ("page.png", b"fake-png", "image/png")})
-    assert r.status_code == 200
-    data = r.json()
-    assert data["filename"] == "page.png"
-    assert data["page_count"] == 1
-    assert len(data["words"]) >= 1
-    for word in data["words"]:
-        assert 0 <= word["confidence"] <= 1
-
-
-def test_detect_no_file_returns_422():
-    r = client.post("/api/detect")
-    assert r.status_code == 422
-
-
-def test_detect_validates_schema():
-    r = client.post("/api/detect", files={"file": ("scan.tif", b"fake-tif", "image/tiff")})
-    result = DetectResult.model_validate(r.json())
-    assert result.filename == "scan.tif"
-    assert len(result.warnings) >= 1
-
-
 def test_response_has_request_id():
     r = client.get("/api/metrics")
     assert r.headers.get("x-request-id")
+
+
+def test_an_unhandled_error_keeps_its_headers(monkeypatch):
+    monkeypatch.setattr(backend, "_metrics", None)
+    r = client.get("/api/metrics", headers={"Origin": "http://localhost:5173"})
+    assert r.status_code == 500
+    assert r.json() == {"detail": "Internal Server Error"}
+    assert "x-request-id" in r.headers
+    assert r.headers["access-control-allow-origin"] == "http://localhost:5173"

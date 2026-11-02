@@ -1,6 +1,9 @@
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
+
+BBox = tuple[float, float, float, float]
+Page = Annotated[int, Field(description="Counts from 1")]
 
 
 class StruckWord(BaseModel):
@@ -8,43 +11,57 @@ class StruckWord(BaseModel):
         json_schema_extra={
             "example": {
                 "page": 1,
-                "text": "72",
-                "bbox_frac": [0.45, 0.32, 0.48, 0.35],
+                "text": "Thermometer",
+                "chars": "Thermometer",
+                "bbox_frac": [0.535, 0.2255, 0.898, 0.451],
                 "partial": False,
                 "final": True,
-                "confidence": 0.94,
+                "confidence": 1.0,
             }
         }
     )
 
-    page: int
+    page: Page
     text: str
-    bbox_frac: tuple[float, float, float, float]
+    chars: str
+    bbox_frac: BBox
     partial: bool
     final: bool
-    confidence: float
+    confidence: float | None = Field(
+        description="StrikeNet's probability on a scanned page; null on a born-digital page, "
+        "where a strike is exact, or for a word too small to score"
+    )
+
+
+class Passage(BaseModel):
+    page: Page
+    text: str
+    bbox_frac: BBox
 
 
 class DetectResult(BaseModel):
     model_config = ConfigDict(
         json_schema_extra={
             "example": {
-                "filename": "logbook_page_042.png",
+                "filename": "page.png",
                 "page_count": 1,
                 "page_sources": ["scanned"],
                 "words": [
                     {
                         "page": 1,
-                        "text": "72",
-                        "bbox_frac": [0.45, 0.32, 0.48, 0.35],
+                        "text": "Thermometer",
+                        "chars": "Thermometer",
+                        "bbox_frac": [0.535, 0.2255, 0.898, 0.451],
                         "partial": False,
                         "final": True,
-                        "confidence": 0.94,
+                        "confidence": 1.0,
                     }
                 ],
-                "passages": ["72 (struck, corrected to 74)"],
-                "markdown": "~~72~~ → 74",
-                "clean_text": "74",
+                "passages": [
+                    {"page": 1, "text": "Thermometer", "bbox_frac": [0.535, 0.2255, 0.898, 0.451]}
+                ],
+                "markdown": "Barometer ~~Thermometer~~\nPressure",
+                "clean_text": "Barometer\nPressure",
                 "warnings": [],
             }
         }
@@ -52,9 +69,9 @@ class DetectResult(BaseModel):
 
     filename: str
     page_count: int
-    page_sources: list[Literal["native", "scanned"]]
+    page_sources: list[Literal["native", "scanned", "blank"]]
     words: list[StruckWord]
-    passages: list[str]
+    passages: list[Passage]
     markdown: str
     clean_text: str
     warnings: list[str]

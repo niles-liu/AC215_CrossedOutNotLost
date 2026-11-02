@@ -1,21 +1,25 @@
+import asyncio
 import json
 import logging
+import multiprocessing
 import os
 import time
 import uuid
 from collections.abc import AsyncIterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 from fastapi import FastAPI, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from model.detect import DetectResult, StruckWord
+from model.detect import DetectResult, Passage, StruckWord
 from model.metrics import BenchmarkResponse
 from model.review import Batch
+from src.backend import detection
 from src.backend.logging_config import setup_logging
 from src.backend.storage import make_storage
 
@@ -23,6 +27,11 @@ setup_logging()
 logger = logging.getLogger(__name__)
 MAX_UPLOAD_MB = 100
 MAX_FILES = 50
+MAX_NAME_CHARS = 255
+# Cloud Run takes at most 32 MiB in an HTTP/1 request.
+MAX_DETECT_MB = 32
+MAX_DETECT_QUEUE = 2
+DETECT_TIMEOUT_S = 300
 UPLOAD_CONTENT_TYPES = {
     ".pdf": "application/pdf",
     ".tif": "image/tiff",
@@ -47,10 +56,31 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(
     title="Climate Data Rescue",
-    description="Strikethrough detection API for historical ship logbook scans.",
+    description="Strikethrough detection and review API for scanned and photographed documents.",
     version="0.1.0",
     lifespan=lifespan,
 )
+
+
+# Registered before log_requests, so it runs inside it and its refusals are logged too.
+@app.middleware("http")
+async def limit_body_size(request: Request, call_next: Any) -> Any:
+    if request.method == "POST" and request.url.path == "/api/upload":
+        limit, too_large = MAX_UPLOAD_MB * 1024 * 1024, f"Upload is larger than {MAX_UPLOAD_MB} MB"
+    elif request.method == "POST" and request.url.path == "/api/detect":
+        limit, too_large = (
+            MAX_DETECT_MB * 1024 * 1024,
+            f"Request body is larger than {MAX_DETECT_MB} MB",
+        )
+    else:
+        return await call_next(request)
+    # A chunked body can run past its Content-Length, so only a plain declared length is trusted.
+    length = request.headers.get("content-length", "")
+    if "transfer-encoding" in request.headers or not length.isdigit():
+        return JSONResponse({"detail": "Content-Length is required"}, status_code=411)
+    if int(length) > limit:
+        return JSONResponse({"detail": too_large}, status_code=413)
+    return await call_next(request)
 
 
 @app.middleware("http")
@@ -63,17 +93,12 @@ async def log_requests(request: Request, call_next: Any) -> Any:
     try:
         response = await call_next(request)
     except Exception:
-        duration_ms = (time.perf_counter() - start) * 1000
         logger.exception(
             "Unhandled error",
-            extra={
-                "request_id": request_id,
-                "method": request.method,
-                "path": request.url.path,
-                "duration_ms": round(duration_ms, 1),
-            },
+            extra={"request_id": request_id, "method": request.method, "path": request.url.path},
         )
-        raise
+        # Answered here, not re-raised, so a 500 keeps its X-Request-ID and CORS headers.
+        response = JSONResponse({"detail": "Internal Server Error"}, status_code=500)
     duration_ms = (time.perf_counter() - start) * 1000
     logger.info(
         "%s %s %s",
@@ -90,19 +115,6 @@ async def log_requests(request: Request, call_next: Any) -> Any:
     )
     response.headers["X-Request-ID"] = request_id
     return response
-
-
-@app.middleware("http")
-async def limit_upload_size(request: Request, call_next: Any) -> Any:
-    if request.method == "POST" and request.url.path == "/api/upload":
-        length = request.headers.get("content-length", "")
-        if not length.isdigit():
-            return JSONResponse({"detail": "Content-Length is required"}, status_code=411)
-        if int(length) > MAX_UPLOAD_MB * 1024 * 1024:
-            return JSONResponse(
-                {"detail": f"Upload is larger than {MAX_UPLOAD_MB} MB"}, status_code=413
-            )
-    return await call_next(request)
 
 
 _cors_origins = os.environ.get("CORS_ORIGINS", "http://localhost:5173").split(",")
@@ -130,44 +142,111 @@ def metrics() -> BenchmarkResponse:
     return _metrics
 
 
-def _mock_detect(filename: str) -> DetectResult:
-    return DetectResult(
-        filename=filename,
-        page_count=1,
-        page_sources=["scanned"],
-        words=[
-            StruckWord(
-                page=1,
-                text="72",
-                bbox_frac=(0.45, 0.32, 0.48, 0.35),
-                partial=False,
-                final=True,
-                confidence=0.94,
-            ),
-            StruckWord(
-                page=1,
-                text="68",
-                bbox_frac=(0.45, 0.40, 0.48, 0.43),
-                partial=False,
-                final=True,
-                confidence=0.87,
-            ),
-        ],
-        passages=["72 (struck, corrected to 74)", "68 (struck, corrected to 67)"],
-        markdown="~~72~~ → 74\n~~68~~ → 67",
-        clean_text="74\n67",
-        warnings=["Mock detection: real model not yet integrated"],
+def _unsupported_type(names: list[str]) -> HTTPException:
+    return HTTPException(
+        415, f"Unsupported file type: {', '.join(names)}. Upload {', '.join(UPLOAD_CONTENT_TYPES)}"
     )
 
 
-@app.post("/api/detect", summary="Detect struck-through words in a page image")
+# One detection at a time per worker, in a child process waited on from one thread, so queued
+# requests hold neither a threadpool thread nor the event loop.
+_detector = ThreadPoolExecutor(max_workers=1, thread_name_prefix="detect")
+_detect_pending = 0
+# On Linux, children fork from a server that imported the package once; OCR and the model still
+# load in each child.
+if multiprocessing.get_start_method() == "forkserver":
+    multiprocessing.set_forkserver_preload(["src.backend.detection", "pdf_strikethrough"])
+
+
+def _check_names(names: list[str]) -> None:
+    """Runs before anything that echoes a name, such as a 415."""
+    if any(len(name) > MAX_NAME_CHARS for name in names):
+        raise HTTPException(422, f"File names are at most {MAX_NAME_CHARS} characters")
+
+
+def _answer_in_child(ext: str, data: bytes) -> tuple[int, Any]:
+    """detection.answer() in a child process, which is killed past the deadline."""
+    receiver, sender = multiprocessing.Pipe(duplex=False)
+    child = multiprocessing.Process(
+        target=detection.run, args=(sender, ext, data, DETECT_TIMEOUT_S), daemon=True
+    )
+    child.start()
+    sender.close()
+    try:
+        if not receiver.poll(DETECT_TIMEOUT_S):
+            return 504, f"Detection ran past {DETECT_TIMEOUT_S} s"
+        return receiver.recv()
+    except EOFError, OSError:
+        pass  # it died before answering, and is logged below once reaped
+    finally:
+        child.kill()
+        child.join()
+        receiver.close()
+    logger.error("Detection process died", extra={"exit_code": child.exitcode})
+    return 500, "Detection failed"
+
+
+def _detect_file(filename: str, ext: str, file: BinaryIO) -> DetectResult:
+    data = file.read()
+    status, res = _answer_in_child(ext, data)
+    if status == 504:
+        logger.warning("Detection timed out", extra={"file_name": filename, "bytes": len(data)})
+    if status != 200:
+        raise HTTPException(status, res)
+    return DetectResult(
+        filename=filename,
+        page_count=res["page_count"],
+        page_sources=res["page_sources"],
+        words=[
+            StruckWord(
+                page=w["page"] + 1,
+                text=w["text"],
+                chars=w["chars"],
+                bbox_frac=w["bbox_frac"],
+                partial=w["partial"],
+                final=w["final"],
+                confidence=w.get("cnn_prob"),
+            )
+            for w in res["words"]
+        ],
+        passages=[
+            Passage(page=p["page"] + 1, text=p["text"], bbox_frac=p["bbox_frac"])
+            for p in res["passages"]
+        ],
+        markdown=res["markdown"],
+        clean_text=res["clean_text"],
+        warnings=res["warnings"],
+    )
+
+
+@app.post("/api/detect", summary="Detect struck-through words in a scan or PDF")
 async def detect(file: UploadFile) -> DetectResult:
-    await file.read()
+    global _detect_pending
     filename = file.filename or "upload"
-    result = _mock_detect(filename)
+    _check_names([filename])
+    ext = Path(filename).suffix.lower()
+    if ext not in UPLOAD_CONTENT_TYPES:
+        raise _unsupported_type([filename])
+    if _detect_pending >= MAX_DETECT_QUEUE:
+        logger.warning("Detection queue full", extra={"file_name": filename})
+        raise HTTPException(
+            503, "Detection is busy; try again shortly", headers={"Retry-After": "30"}
+        )
+    _detect_pending += 1
+    try:
+        loop = asyncio.get_running_loop()
+        result = await loop.run_in_executor(_detector, _detect_file, filename, ext, file.file)
+    finally:
+        _detect_pending -= 1
     logger.info(
         "Detection complete",
-        extra={"file_name": filename, "word_count": len(result.words)},
+        extra={
+            "file_name": filename,
+            "pages": result.page_count,
+            "word_count": len(result.words),
+            "struck": sum(w.final for w in result.words),
+            "warnings": result.warnings,
+        },
     )
     return result
 
@@ -176,30 +255,29 @@ async def detect(file: UploadFile) -> DetectResult:
 def upload(files: list[UploadFile]) -> Batch:
     if len(files) > MAX_FILES:
         raise HTTPException(413, f"At most {MAX_FILES} files per upload")
+    _check_names([f.filename or "" for f in files])
     exts = [Path(f.filename or "").suffix.lower() for f in files]
-    rejected = [f.filename for f, ext in zip(files, exts) if ext not in UPLOAD_CONTENT_TYPES]
+    rejected = [str(f.filename) for f, ext in zip(files, exts) if ext not in UPLOAD_CONTENT_TYPES]
     if rejected:
-        raise HTTPException(
-            415,
-            f"Unsupported file type: {', '.join(map(str, rejected))}. "
-            f"Upload {', '.join(UPLOAD_CONTENT_TYPES)}",
-        )
+        raise _unsupported_type(rejected)
 
-    batch_id = uuid.uuid4().hex[:12]
+    batch_id = uuid.uuid7().hex
     logger.info("Upload started", extra={"batch_id": batch_id, "file_count": len(files)})
     total_pages = 0
+    stored: list[str] = []
     for f, ext in zip(files, exts):
         blob_name = f"uploads/{batch_id}/{uuid.uuid4().hex[:8]}{ext}"
         try:
             store.put_file(blob_name, f.file, UPLOAD_CONTENT_TYPES[ext])
         except Exception:
             logger.exception("Upload of %s failed", f.filename)
+            _discard(stored)
             raise HTTPException(503, "Upload storage is unavailable")
+        stored.append(blob_name)
         total_pages += 3 if ext == ".pdf" else 1
 
     name = (files[0].filename or "upload") if len(files) == 1 else f"{len(files)} files"
     logger.info("Upload complete", extra={"batch_id": batch_id, "pages": total_pages})
-
     return Batch(
         id=batch_id,
         name=name,
@@ -210,6 +288,15 @@ def upload(files: list[UploadFile]) -> Batch:
         autoAccepted=0,
         queued=0,
     )
+
+
+def _discard(keys: list[str]) -> None:
+    """Best effort, so a failed upload leaves no file without a batch."""
+    for key in keys:
+        try:
+            store.delete(key)
+        except Exception:
+            logger.warning("Removing %s failed", key, exc_info=True)
 
 
 _static_dir = Path(__file__).parent / "static"
