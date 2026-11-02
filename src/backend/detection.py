@@ -68,8 +68,8 @@ def detect(ext: str, data: bytes) -> dict[str, Any]:
 def _ocr() -> Any:
     import pdf_strikethrough as st
 
-    # RapidOCR's own log lines are plain text among the JSON ones; its errors still show.
-    return st.rapidocr_backend(params={"Global.log_level": "error"})
+    # The package has RapidOCR log only its errors, so its plain text stays out of the JSON log.
+    return st.rapidocr_backend()
 
 
 def _check_pages(sizes: Iterable[tuple[float, float] | None]) -> None:
@@ -119,19 +119,17 @@ def _detect_image(data: bytes) -> dict[str, Any]:
 
 def _detect_pdf(data: bytes) -> dict[str, Any]:
     import pdf_strikethrough as st
-    import pymupdf
 
     try:
         doc = st.open_pdf(data)
     except st.EncryptedPdfError:
         raise Refused(422, "The PDF is password-protected")
-    except pymupdf.FileDataError:
+    # Not a PDF (an image's bytes, say), or one whose page tree cannot be walked.
+    except st.InvalidPdfError:
         raise Refused(422, NOT_A_PDF)
     # A scanned page is rendered at the detector's working resolution; a born-digital one is not.
     scale = st.lines.RENDER_DPI / 72
     with doc:
-        if not doc.is_pdf:
-            raise Refused(422, NOT_A_PDF)
         try:
             _check_pages(
                 (page.rect.width * scale, page.rect.height * scale)
@@ -140,10 +138,8 @@ def _detect_pdf(data: bytes) -> dict[str, Any]:
                 for page in doc
             )
             return st.detect_pdf(doc, ocr=_ocr())
-        except pymupdf.mupdf.FzErrorFormat, pymupdf.mupdf.FzErrorSyntax:
-            raise Refused(422, NOT_A_PDF)
         except IndexError:
-            # MuPDF can find a broken page tree only partway through and repair it, losing pages.
+            # MuPDF can repair a damaged file while reading it, losing pages.
             if not doc.is_repaired:
                 raise
             raise Refused(422, NOT_A_PDF)
