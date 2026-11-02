@@ -97,7 +97,8 @@ def test_evaluate_writes_the_metrics_and_the_experiment_log(run):
     assert metrics["n_cells"] == len(READINGS)
     assert metrics["per_page"][STEM]["cells"] == len(READINGS)
     log = (run / "evaluate" / "log.md").read_text(encoding="utf-8")
-    assert DATA_VERSION in log and "pdf-strikethrough-detect 0.13.0" in log
+    package = json.loads((run / "baseline" / "manifest.json").read_text())["package"]
+    assert DATA_VERSION in log and f"pdf-strikethrough-detect {package}" in log
 
 
 def stage(module, root, src, dst):

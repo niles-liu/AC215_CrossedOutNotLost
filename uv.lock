@@ -56,7 +56,7 @@ deploy = [
     { name = "fastapi", specifier = ">=0.115" },
     { name = "google-cloud-storage", specifier = ">=3.17.1" },
     { name = "gunicorn", specifier = ">=22.0" },
-    { name = "pdf-strikethrough-detect", extras = ["rapidocr"], specifier = "==0.13.0" },
+    { name = "pdf-strikethrough-detect", extras = ["rapidocr"], specifier = "==0.14.0" },
     { name = "python-multipart", specifier = ">=0.0.32" },
     { name = "uvicorn", specifier = ">=0.30" },
 ]
@@ -64,7 +64,7 @@ dev = [
     { name = "dvc", extras = ["gs"], specifier = ">=3.50" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "mypy", specifier = ">=1.11" },
-    { name = "pdf-strikethrough-detect", specifier = "==0.13.0" },
+    { name = "pdf-strikethrough-detect", specifier = "==0.14.0" },
     { name = "pytest", specifier = ">=8.0" },
     { name = "ruff", specifier = "==0.16.10" },
 ]
@@ -2039,7 +2039,7 @@ wheels = [
 
 [[package]]
 name = "pdf-strikethrough-detect"
-version = "0.13.0"
+version = "0.14.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
@@ -2048,9 +2048,9 @@ dependencies = [
     { name = "pymupdf" },
     { name = "scipy" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/6e/e6/fa4f732f4582e3557c83c2837e0e9e0acde1c8861e2222b5f9a10b3d8b85/pdf_strikethrough_detect-0.13.0.tar.gz", hash = "sha256:96b3dd1443ae73875a9e45c1d01bfebda8507ed52c8ad7eb3b4e16d261699315", size = 598753, upload-time = "2026-10-31T13:27:56.053Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/c0/3a/0e34fdd1062e2b862f67bc1ecb07564e73feddfd12c3f6eb0d422957b1f7/pdf_strikethrough_detect-0.14.0.tar.gz", hash = "sha256:8784de35f1153a0bff491327a7034fdecd73fe8df76ca76118f430b22979c440", size = 599568, upload-time = "2026-11-02T16:23:32.734Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/3f/90/4aedcdf0eef33d88d7cb1eee0e04d501ba17ef4e6e546fadc689e03adf33/pdf_strikethrough_detect-0.13.0-py3-none-any.whl", hash = "sha256:6f462091b56bbd76226ad6300e3fb13fce3278adf4946e5756ec56ab95e77b08", size = 438322, upload-time = "2026-10-31T13:27:54.545Z" },
+    { url = "https://files.pythonhosted.org/packages/0a/9d/28a8bafbce2cd3567c75a5adf8060dd9a56dce6db1114e57587a9690f471/pdf_strikethrough_detect-0.14.0-py3-none-any.whl", hash = "sha256:b5ce50c1c2923241f1a7a4bb3e0e9f901617208f3be6dd3ef7068b9fa564a4e6", size = 445215, upload-time = "2026-11-02T16:23:31.004Z" },
 ]
 
 [package.optional-dependencies]
