@@ -37,6 +37,8 @@ def _interfaces() -> dict[str, dict[str, tuple[bool, str]]]:
 
 
 def _ts_literals(ts_type: str) -> set[str] | None:
+    if ts_type.startswith("(") and ts_type.endswith(")[]"):
+        ts_type = ts_type[1:-3]
     parts = [p.strip() for p in ts_type.split("|")]
     parts = [p for p in parts if p not in ("null", "undefined")]
     if parts and all(re.fullmatch(r'"[^"]*"', p) for p in parts):
@@ -45,6 +47,9 @@ def _ts_literals(ts_type: str) -> set[str] | None:
 
 
 def _py_literals(annotation) -> set[str]:
+    if typing.get_origin(annotation) is list:
+        [item] = typing.get_args(annotation)
+        return _py_literals(item)
     if typing.get_origin(annotation) in (typing.Union, types.UnionType):
         args = [a for a in typing.get_args(annotation) if a is not type(None)]
         return set().union(*(_py_literals(a) for a in args))

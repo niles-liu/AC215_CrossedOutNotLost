@@ -39,8 +39,8 @@ def run(conn: Connection, ext: str, data: bytes, deadline_s: float) -> None:
     setup_logging()
     import pymupdf
 
-    # MuPDF prints its messages as plain text, which a crafted PDF can shape into a fake JSON log,
-    # and can print thousands for one file, so they go to the debug log.
+    # A crafted PDF can shape MuPDF's plain-text messages into fake JSON log lines, thousands of
+    # them, so they go to the debug log.
     pymupdf.set_messages(pylogging=True, pylogging_level=logging.DEBUG)
     # The result carries the detector's warnings, and the parent logs them with the request.
     warnings.simplefilter("ignore")

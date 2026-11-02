@@ -38,13 +38,19 @@ def test_upload_streams_rather_than_reading_whole_files(local_store, monkeypatch
 
 
 def test_storage_failure_is_an_error_not_a_batch(local_store, monkeypatch):
-    def broken(key, file, content_type):
-        raise RuntimeError("no credentials")
+    put_file = local_store.put_file
 
-    monkeypatch.setattr(local_store, "put_file", broken)
-    r = client.post("/api/upload", files=_files("log-p1.png"))
+    def fails_on_the_second(key, file, content_type):
+        if local_store.list_prefix("uploads/"):
+            raise RuntimeError("no credentials")
+        put_file(key, file, content_type)
+
+    monkeypatch.setattr(local_store, "put_file", fails_on_the_second)
+    r = client.post("/api/upload", files=_files("log-p1.png", "log-p2.png"))
     assert r.status_code == 503
     assert r.json()["detail"] == "Upload storage is unavailable"
+    assert local_store.list_prefix("uploads/") == []
+    assert local_store.list_prefix("batches/") == []
 
 
 def test_a_batch_whose_record_cannot_be_saved_is_an_error(local_store, monkeypatch):
@@ -55,6 +61,7 @@ def test_a_batch_whose_record_cannot_be_saved_is_an_error(local_store, monkeypat
     r = client.post("/api/upload", files=_files("log-p1.png"))
     assert r.status_code == 503
     assert local_store.list_prefix("batches/") == []
+    assert local_store.list_prefix("uploads/") == []
 
 
 def test_missing_gcs_credentials_fail_the_upload_not_the_app(monkeypatch):

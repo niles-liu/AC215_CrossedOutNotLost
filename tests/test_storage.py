@@ -17,6 +17,15 @@ def test_get_missing_raises_key_error(tmp_path):
         s.get("no/such/key")
 
 
+def test_delete_removes_a_key_and_ignores_a_missing_one(tmp_path):
+    s = LocalStorage(tmp_path)
+    s.put("a/b.bin", b"hello", "application/octet-stream")
+    s.delete("a/b.bin")
+    s.delete("a/b.bin")
+    with pytest.raises(KeyError):
+        s.get("a/b.bin")
+
+
 def test_put_json_and_get_json(tmp_path):
     s = LocalStorage(tmp_path)
     s.put_json("data.json", {"x": 1})

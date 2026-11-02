@@ -249,7 +249,7 @@ curl -X PUT http://localhost:8000/api/batches/019a3c1e5b2a7d4c8e6f0a1b2c3d4e5f/d
 
 ## Response headers
 
-All responses (except `/health`) include:
+All responses except `/health` and CORS preflights include:
 
 | Header | Description |
 |--------|-------------|

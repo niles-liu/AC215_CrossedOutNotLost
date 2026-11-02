@@ -103,17 +103,12 @@ async def log_requests(request: Request, call_next: Any) -> Any:
     try:
         response = await call_next(request)
     except Exception:
-        duration_ms = (time.perf_counter() - start) * 1000
         logger.exception(
             "Unhandled error",
-            extra={
-                "request_id": request_id,
-                "method": request.method,
-                "path": request.url.path,
-                "duration_ms": round(duration_ms, 1),
-            },
+            extra={"request_id": request_id, "method": request.method, "path": request.url.path},
         )
-        raise
+        # Answered here, not re-raised, so a 500 keeps its X-Request-ID and CORS headers.
+        response = JSONResponse({"detail": "Internal Server Error"}, status_code=500)
     duration_ms = (time.perf_counter() - start) * 1000
     logger.info(
         "%s %s %s",
@@ -163,11 +158,12 @@ def _unsupported_type(names: list[str]) -> HTTPException:
     )
 
 
-# One detection at a time per worker, each in a child process the worker waits on from a thread,
-# so requests waiting their turn hold no threadpool thread and the event loop stays free.
+# One detection at a time per worker, in a child process waited on from one thread, so queued
+# requests hold neither a threadpool thread nor the event loop.
 _detector = ThreadPoolExecutor(max_workers=1, thread_name_prefix="detect")
 _detect_pending = 0
-# On Linux a child forks from a server that has imported the detector once, for every child.
+# On Linux, children fork from a server that imported the package once; OCR and the model still
+# load in each child.
 if multiprocessing.get_start_method() == "forkserver":
     multiprocessing.set_forkserver_preload(["src.backend.detection", "pdf_strikethrough"])
 
@@ -278,13 +274,16 @@ def upload(files: list[UploadFile]) -> Batch:
     batch_id = uuid.uuid7().hex
     logger.info("Upload started", extra={"batch_id": batch_id, "file_count": len(files)})
     total_pages = 0
+    stored: list[str] = []
     for f, ext in zip(files, exts):
         blob_name = f"uploads/{batch_id}/{uuid.uuid4().hex[:8]}{ext}"
         try:
             store.put_file(blob_name, f.file, UPLOAD_CONTENT_TYPES[ext])
         except Exception:
             logger.exception("Upload of %s failed", f.filename)
+            _discard(stored)
             raise HTTPException(503, "Upload storage is unavailable")
+        stored.append(blob_name)
         total_pages += 3 if ext == ".pdf" else 1
 
     name = (files[0].filename or "upload") if len(files) == 1 else f"{len(files)} files"
@@ -302,14 +301,24 @@ def upload(files: list[UploadFile]) -> Batch:
         store.put_json(_batch_key(batch_id), batch.model_dump(mode="json"))
     except Exception:
         logger.exception("Saving batch %s failed", batch_id)
+        _discard(stored)
         raise HTTPException(503, "Upload storage is unavailable")
     logger.info("Upload complete", extra={"batch_id": batch_id, "pages": total_pages})
     return batch
 
 
-# A batch is batches/{id}/batch.json and items.json. Its decisions are one object per reviewer
-# per item, so two reviewers never overwrite each other and no write has to read first; they sit
-# outside batches/ so listing batches never pages through them.
+def _discard(keys: list[str]) -> None:
+    """Best effort, so a failed upload leaves no file without a batch."""
+    for key in keys:
+        try:
+            store.delete(key)
+        except Exception:
+            logger.warning("Removing %s failed", key, exc_info=True)
+
+
+# A batch is batches/{id}/batch.json and items.json. Decisions are one object per reviewer per
+# item, so no write overwrites another or reads first, and live outside batches/ so listing
+# batches skips them.
 def _batch_key(batch_id: str) -> str:
     return f"batches/{batch_id}/batch.json"
 
@@ -348,6 +357,13 @@ def _load_items(batch_id: str) -> list[ReviewItem]:
         return []
 
 
+# Still to come, by the review contract in model/review.py:
+#   GET    /api/batches/{id}/items       each item with decisions: list[Decision]
+#   GET    /api/batches/{id}/pages/{n}   batches/{id}/pages/{n}.png
+#   DELETE /api/batches/{id}/decisions/{item_id}?reviewer=vl
+#   GET    /api/batches/{id}/export?format=csv|json   a row per item: file, page, text, chars, its
+#          final call, value, who decided ("detector" or the reviewer) and when. A CSV cell
+#          starting with =, +, -, @, a tab or a CR gets a leading ', unless it is a plain number.
 @app.get("/api/batches", summary="List batches, newest first")
 def list_batches() -> list[Batch]:
     try:

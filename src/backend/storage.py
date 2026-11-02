@@ -8,16 +8,18 @@ import shutil
 import uuid
 from collections.abc import Callable, Iterable
 from pathlib import Path
-from typing import Any, BinaryIO, Protocol, runtime_checkable
+from typing import Any, BinaryIO, Protocol
 
 logger = logging.getLogger(__name__)
+# GCS's default chunk is 100 MiB, read into memory whole when the size is unknown.
+GCS_CHUNK_BYTES = 8 << 20
 
 
-@runtime_checkable
 class Storage(Protocol):
     def put(self, key: str, data: bytes, content_type: str) -> None: ...
     def put_file(self, key: str, file: BinaryIO, content_type: str) -> None: ...
     def get(self, key: str) -> bytes: ...
+    def delete(self, key: str) -> None: ...
     def list_prefix(self, prefix: str) -> list[str]: ...
     def put_json(self, key: str, obj: Any) -> None: ...
     def get_json(self, key: str) -> Any: ...
@@ -27,17 +29,15 @@ class LocalStorage:
     def __init__(self, root: Path) -> None:
         self._root = root.resolve()
 
-    # Keys will carry ids from request URLs: one with ".." or an absolute path must not reach
-    # outside the root.
+    # Keys carry ids from request URLs, so ".." or an absolute path must not leave the root.
     def _path(self, key: str) -> Path:
         path = (self._root / key).resolve()
         if not path.is_relative_to(self._root):
             raise KeyError(key)
         return path
 
-    # Written to a hidden temporary file and moved into place, so a reader or a racing writer
-    # never sees a half-written object. On Windows the move fails while another request has the
-    # file open, and that request gets a 503; containers run Linux, so this is local dev only.
+    # Written to a hidden temporary file and moved into place, so no reader sees a half-written
+    # object. On Windows the move fails while another request has the file open: a 503, dev only.
     def _write(self, key: str, write: Callable[[BinaryIO], object]) -> None:
         path = self._path(key)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -61,6 +61,9 @@ class LocalStorage:
             return self._path(key).read_bytes()
         except FileNotFoundError:
             raise KeyError(key)
+
+    def delete(self, key: str) -> None:
+        self._path(key).unlink(missing_ok=True)
 
     def list_prefix(self, prefix: str) -> list[str]:
         try:
@@ -105,7 +108,8 @@ class GcsStorage:
         self._bucket.blob(key).upload_from_string(data, content_type=content_type)
 
     def put_file(self, key: str, file: BinaryIO, content_type: str) -> None:
-        self._bucket.blob(key).upload_from_file(file, content_type=content_type, rewind=True)
+        blob = self._bucket.blob(key, chunk_size=GCS_CHUNK_BYTES)
+        blob.upload_from_file(file, content_type=content_type, rewind=True)
 
     def get(self, key: str) -> bytes:
         from google.api_core.exceptions import NotFound
@@ -114,6 +118,9 @@ class GcsStorage:
             return self._bucket.blob(key).download_as_bytes()
         except NotFound:
             raise KeyError(key)
+
+    def delete(self, key: str) -> None:
+        self._bucket.blob(key).delete()
 
     def list_prefix(self, prefix: str) -> list[str]:
         return sorted(b.name for b in self._bucket.list_blobs(prefix=prefix))
