@@ -96,7 +96,7 @@ def test_evaluate_writes_the_metrics_and_the_experiment_log(run):
     metrics = json.loads((run / "evaluate" / "metrics.json").read_text())
     assert metrics["n_cells"] == len(READINGS)
     assert metrics["per_page"][STEM]["cells"] == len(READINGS)
-    log = (run / "evaluate" / "log.md").read_text()
+    log = (run / "evaluate" / "log.md").read_text(encoding="utf-8")
     assert DATA_VERSION in log and "pdf-strikethrough-detect 0.13.0" in log
 
 

@@ -89,7 +89,7 @@ def write_log(path: Path, summary: dict[str, Any], baseline: dict[str, Any]) -> 
         "_Write what the result means and the next iteration here before committing this log._",
         "",
     ]
-    path.write_text("\n".join(lines))
+    path.write_text("\n".join(lines), encoding="utf-8")
 
 
 def run(in_dir: Path, out: Path) -> dict[str, Any]:
@@ -101,7 +101,7 @@ def run(in_dir: Path, out: Path) -> dict[str, Any]:
 
     summary = summarize(ps, p_lo, p_hi)
     metrics = {**summary, "per_page": per_page(scores, p_hi)}
-    (out / "metrics.json").write_text(json.dumps(metrics, indent=2) + "\n")
+    (out / "metrics.json").write_text(json.dumps(metrics, indent=2) + "\n", encoding="utf-8")
     scored = [p for p in ps if p is not None]
     if scored:
         plot(scored, p_lo, p_hi, out / "hist.png")

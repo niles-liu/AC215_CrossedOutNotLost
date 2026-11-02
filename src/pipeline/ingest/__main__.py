@@ -110,7 +110,7 @@ def run(out: Path, zip_path: Path) -> dict[str, Any]:
         "params": {"pages": "Bear-* and Tennessee-* in the TDE dataset"},
         "outputs": {p.relative_to(out).as_posix(): sha256_file(p) for p in all_files},
     }
-    (out / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n")
+    (out / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
     log.info("%d pages, %d cells -> %s", len(pages), len(rows), out / "uos")
     return {"n_pages": len(pages), "n_cells": len(rows)}
