@@ -11,7 +11,7 @@ Arms are `P-app:<version>@<commit>/<arm>`. 2bf0b68 holds the fixes merged by 202
 adds the package's PRs #75 and #76 (thick and double strikes on scans), run 2026-10-30; 63ab851
 adds #80 (model loading only) and #83 (with DI's `azure_di()` settings, a word passed on its OCR
 confidence also gets the scan's strike retries), run 2026-10-31. 0.14.0 at 0667f3f is the PyPI
-release, run 2026-11-02. It detects as 0.13.0 does, which adds #85 to #87 to 63ab851: review
+release, run 2026-11-03. It detects as 0.13.0 does, which adds #85 to #87 to 63ab851: review
 fixes, and with `azure_di()` the confidence veto spares a word on a line that strikes another
 word. All four ship the same StrikeNet (`fac2c51b`). `P-scan-di` reads Azure AI Document
 Intelligence (DI) words in place of RapidOCR's, with the package's `azure_di()` settings;
@@ -49,11 +49,10 @@ Misses (struck sub-tokens left unmarked); 0.12.1 is results 2:
   `azure_di()`, images of print have 6.62 points fewer misses (95% paired cluster bootstrap
   interval 5.60 to 7.71): 378 struck sub-tokens gained on 85 pages, none lost, no live sub-token
   newly marked. The bills go from 12.1% to 2.4% missed, G0 from 28.2% to 23.3%. On handwriting 12
-  more live sub-tokens are marked, on 5 pages; `confidence_free()` is unchanged. The run's CPU
-  and latency read high: scan CPU per page is 19% to 28% above 63ab851's by set, and the latency
-  pass's P-scan 8.33 s against 6.69 s, on a machine busy with other work. Timed in
-  alternation on 8 bill and handwriting pages, 0.14.0's CPU per page is 63ab851's (median page
-  +1.4%, range -4.7% to +6.1%).
+  more live sub-tokens are marked, on 5 pages; `confidence_free()` is unchanged. Scan CPU per
+  page differs from 63ab851's by -4.6% to +5.4% by set, and the latency pass's P-scan takes
+  6.92 s against 6.69 s. A first run on 2026-11-02 overlapped a full antivirus scan: the same
+  output, with scan CPU 19% to 28% above 63ab851's. This run's records replace it.
 - G0's gains overstate what real documents gain: the scan fixes were tuned on fresh seeds of G0's
   own generator. The bills, real documents rendered as images, are the check that matters.
 - With DI, handwriting misses fall only to 94.7% and leakage doubles (56% against 28%): DI reads
