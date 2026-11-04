@@ -1171,7 +1171,7 @@ def test_tune_judges_each_fold_at_its_threshold_and_the_shipped_model_at_085(mon
     fold0 = d.hfold == 0
     p[(written_clean | gobo_clean) & fold0] = 0.2  # called struck in fold 0 alone
     p[written_clean & ~fold0] = 0.05  # above GoBo's clean words, below the threshold
-    d.shipped_h = np.where(real, 0.9, 0.5)  # above every threshold, below 0.85
+    d.shipped_h = np.where(real, 0.8, 0.5)  # above every threshold, below 0.85
     pstruck = np.array([r["label"] == "struck" for r in d.prows])
     pp = np.where(pstruck, 0.95, np.where(d.pfold == 0, 0.2, 0.0))  # live words over fold 0's
     d.shipped_p = np.where(pstruck, 0.9, 0.5)
@@ -1189,7 +1189,7 @@ def test_tune_judges_each_fold_at_its_threshold_and_the_shipped_model_at_085(mon
     new_live = int((live & (d.pfold == 0)).sum())
     assert got["print"]["live"] == {"n": int(live.sum()), "new": new_live, "shipped": 0}
     assert got["print"]["recall"]["shipped"] == int(pstruck.sum())
-    assert got["recall"]["written"]["shipped"] == got["recall"]["written"]["n"]
+    assert got["recall"]["written"]["shipped"] == got["recall"]["gobo"]["shipped"] == 0
     assert got["written_minus_gobo_clean_logit"] > 0
 
 
