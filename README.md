@@ -9,6 +9,19 @@ and sends the words it is unsure of to human review. Detection builds on
 package by Niles Liu, installed from PyPI. The project fine-tunes its strike model on handwriting
 and ships the result through a package release.
 
+## Changes since MS2
+
+- **Direction:** strikethrough-aware document reading, handwritten notes and drafts first, then
+  printed scans and PDFs, in place of ship logbooks alone.
+- **Working API:** `POST /api/detect` runs `pdf-strikethrough-detect` 0.13.0 on an uploaded scan or
+  PDF and returns each word's verdict, the clean text and the deletions. See [API.md](API.md).
+- **Uploads and storage:** hardened, with the review contract for MS4 in `model/review.py`.
+- **Monitoring:** structured JSON logs to Cloud Logging, log-based metrics and a dashboard. See
+  [MONITORING.md](MONITORING.md).
+- **Labelling:** Label Studio for hand labels, with its images in GCS (`src/labeling/`).
+- **TBD by Sun 11/8:** W&B, the Vertex AI training job, the Vertex AI Pipelines workflow and Cloud
+  Run, each with how to reproduce or redeploy it.
+
 ## Setup
 
 Needs [uv](https://docs.astral.sh/uv/). The project runs on Python 3.14, which `uv sync` downloads
@@ -17,7 +30,7 @@ if it is missing.
 ```bash
 git clone https://github.com/niles-liu/AC215_CrossedOutNotLost.git
 cd AC215_CrossedOutNotLost
-uv sync                         # core + dev dependencies
+uv sync --group deploy          # core, dev and API dependencies (the tests need FastAPI)
 uv run ruff check .             # lint
 uv run ruff format --check .    # format
 uv run pytest                   # tests
