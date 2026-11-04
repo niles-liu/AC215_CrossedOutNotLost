@@ -73,7 +73,7 @@ def load(in_dir: Path, print_train: Path) -> Data:
     hrows = [r for r, f in zip(rows, fold) if f >= 0]  # the calibration writers' never load
     prows = data.read_rows(printtrain_file, ("name", "strata", "style", "strike_type"))
     shipped = model.load_shipped(SHIPPED / "strike_verdict_cnn.onnx")
-    meta = json.loads((SHIPPED / "strike_verdict_cnn.meta.json").read_text(encoding="utf-8"))
+    shipped_at = inputs.shipped_thresholds()
     hx, px = data.load(in_dir / "train", hrows), data.load(print_train, prows)
     return Data(
         hx=hx,
@@ -89,7 +89,7 @@ def load(in_dir: Path, print_train: Path) -> Data:
             "printtrain/crops.jsonl": sha256_file(printtrain_file),
             "heldout.json": inputs.HELDOUT_SHA256,
         },
-        shipped_at=(meta["p_lo"], meta["p_hi"]),
+        shipped_at=shipped_at,
     )
 
 
@@ -109,15 +109,20 @@ def _recall_excess(part: dict[str, int]) -> Fraction:
 def _clean_excess(clean: dict[str, dict[str, int]]) -> Fraction:
     """Points short of no more clean words called struck than the shipped model in either source
     and fewer in one (rule v2's clause 1): the least change that would make one source one word
-    fewer and the other no more, in points of each source's clean words (0 if it holds)."""
+    fewer and the other no more, in points of each source's clean words (0 if it holds). A source
+    with no clean words can't be the one with fewer, as rule v2 gives it no verdict."""
     parts = list(clean.values())
     return min(
-        _points(max(0, c["new"] - c["shipped"] + 1), c["n"])
-        + sum(
-            (_points(max(0, o["new"] - o["shipped"]), o["n"]) for o in parts if o is not c),
-            Fraction(0),
-        )
-        for c in parts
+        (
+            _points(max(0, c["new"] - c["shipped"] + 1), c["n"])
+            + sum(
+                (_points(max(0, o["new"] - o["shipped"]), o["n"]) for o in parts if o is not c),
+                Fraction(0),
+            )
+            for c in parts
+            if c["n"]
+        ),
+        default=Fraction(100),  # no clean word at all: the clause can't hold
     )
 
 

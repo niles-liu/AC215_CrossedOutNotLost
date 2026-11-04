@@ -13,6 +13,7 @@ from ..common import StageError, require_upstream, sha256_file
 
 SHIPPED = Path(cnn.__file__).parent
 SHIPPED_SHA256 = "fac2c51baaa75ee782196bdfe7452638cb48c7deddb21163b1ac6a0a72ae4457"
+SHIPPED_THRESHOLDS = (0.15, 0.85)  # 0.14.0's meta's (p_lo, p_hi): the shipped model as it ships
 HWG_KEYS = ("writer", "source", "name")
 HERE = Path(__file__).resolve().parent
 SPLIT = HERE.parent / "hwg" / "split.json"
@@ -21,6 +22,19 @@ HELDOUT = HERE / "heldout.json"
 HELDOUT_SHA256 = "6070b7dfb6f4fe1af01fb51245750dc3e4a1f28afa18aa852bdf59f3d13b1029"
 PRINTED_SEED = 20261104  # the check's, Niles's, never one of G0's
 PRINTTRAIN_SEED = 20261106  # the print train learns from, Niles's
+
+
+def shipped_thresholds() -> tuple[float, float]:
+    """The shipped model's (p_lo, p_hi) as its meta has them, refused unless they are 0.14.0's:
+    the new model's thresholds are matched to them and it is judged against them."""
+    meta = json.loads((SHIPPED / "strike_verdict_cnn.meta.json").read_text(encoding="utf-8"))
+    got = (meta.get("p_lo"), meta.get("p_hi"))
+    if got != SHIPPED_THRESHOLDS:
+        raise StageError(
+            f"the shipped model's meta has p_lo, p_hi {got}, not 0.14.0's {SHIPPED_THRESHOLDS}; "
+            "reinstall the package"
+        )
+    return SHIPPED_THRESHOLDS
 
 
 def section(manifest: dict[str, Any], key: str) -> dict[str, Any]:

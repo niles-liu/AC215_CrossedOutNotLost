@@ -89,6 +89,7 @@ def shipped_07(tmp_path, monkeypatch):
     (shipped / "strike_verdict_cnn.meta.json").write_text(json.dumps(meta), encoding="utf-8")
     for module in (inputs, train, tune):
         monkeypatch.setattr(module, "SHIPPED", shipped)
+    monkeypatch.setattr(inputs, "SHIPPED_THRESHOLDS", (0.15, 0.7))
     return shipped
 
 
@@ -822,11 +823,75 @@ def test_a_crop_too_large_to_open_is_refused(stage, monkeypatch, caplog):
     assert "decompression bomb" in caplog.text
 
 
-def test_calibration_writers_the_shipped_model_catches_nothing_of_are_refused(stage, caplog):
+def test_calibration_writers_the_shipped_model_catches_nothing_of_are_refused(
+    stage, caplog, monkeypatch
+):
+    monkeypatch.setattr(model, "fit", lambda *a, **k: pytest.fail("trained before refusing"))
     # at the stock 0.85 the shipped model calls none of the fake writers' real strikes struck
     code, out = stage(*TINY)
     assert code == 2 and not out.exists()
     assert "the calibration writers can't set p_hi: the shipped model calls none" in caplog.text
+
+
+def test_a_shipped_meta_with_other_thresholds_is_refused(
+    stage, hwg_out, printtrain_out, held, shipped_07, monkeypatch, caplog
+):
+    monkeypatch.setattr(inputs, "SHIPPED_THRESHOLDS", (0.15, 0.85))  # the meta says 0.7
+    assert stage("--steps", "0")[0] == 2
+    assert "the shipped model's meta has p_lo, p_hi (0.15, 0.7), not 0.14.0's" in caplog.text
+    with pytest.raises(train.StageError, match="not 0.14.0's"):
+        tune.load(hwg_out[0], printtrain_out)
+
+
+def test_train_thresholds_use_real_strikes_by_source_and_every_clean_word():
+    rows = (
+        [{"source": "written", "label": "struck", "writer": "w"}] * 3
+        + [{"source": "gobo", "label": "struck", "writer": "g"}] * 2
+        + [{"source": "synthetic", "label": "struck", "writer": "g"}] * 2
+        + [{"source": "written", "label": "clean", "writer": "w"}] * 2
+        + [{"source": "synthetic", "label": "clean", "writer": "g"}] * 3
+    )
+    shipped = np.array([0.9, 0.9, 0.1, 0.9, 0.9, 0.9, 0.9, 0.1, 0.5, 0.1, 0.1, 0.5])
+    new = np.array([0.8, 0.6, 0.7, 0.95, 0.45, 0.05, 0.05, 0.2, 0.25, 0.3, 0.35, 0.4])
+    (p_lo, p_hi), how = train.thresholds(rows, {"new": new, "shipped": shipped}, (0.15, 0.85))
+    # written: 2 caught, t 0.7; GoBo: 2 caught, t 0.45; synthetic strikes never count
+    assert p_hi == 0.45 and how["set_by"] == "gobo"
+    assert how["pooled"] == 0.6 and how["by_writer"] == {"g": 0.45, "w": 0.7}
+    # 3 clean words called clean by the shipped model at 0.15, over both sources: 3rd smallest
+    assert p_lo == 0.3
+
+
+def test_the_reported_rules_take_their_own_thresholds(stage, held, shipped_07, monkeypatch):
+    calls = []
+    real_rule = metrics.rule
+
+    def rule_spy(val_rows, val, printed_rows, prn, p_hi):
+        calls.append(dict(p_hi))
+        return real_rule(val_rows, val, printed_rows, prn, p_hi)
+
+    pooled = {}
+    real_thresholds = train.thresholds
+
+    def thresholds(rows, scores, shipped):
+        (lo, hi), how = real_thresholds(rows, scores, shipped)
+        how["pooled"] = pooled["v"] = round(hi / 2, 3)  # a pooled match unlike p_hi
+        return (lo, hi), how
+
+    monkeypatch.setattr(metrics, "rule", rule_spy)
+    monkeypatch.setattr(train, "thresholds", thresholds)
+    code, out = stage(*TINY)
+    assert code == 0
+    result = json.loads((out / "metrics.json").read_text(encoding="utf-8"))
+    meta = json.loads((out / "strike_verdict_cnn.meta.json").read_text(encoding="utf-8"))
+    conformal = result["thresholds"]["conformal"]  # alpha 0.5: the one real strike's own score
+    assert conformal["new"][1] == meta["p_hi"] and conformal["shipped"][1] != 0.7
+    assert len(calls) == 3
+    for at in (
+        {"shipped": 0.7, "new": meta["p_hi"]},  # judged
+        {"shipped": 0.7, "new": pooled["v"]},  # the pooled match
+        {"shipped": conformal["shipped"][1], "new": conformal["new"][1]},  # both conformal
+    ):
+        assert at in calls
 
 
 def test_too_few_strikes_for_the_conformal_report_leave_it_out(stage, monkeypatch):
@@ -875,8 +940,8 @@ def _no_run(*args, **kwargs):
         (lambda *a, **k: _DeadRun(), "0", "stopped during the run"),  # at finish
     ],
 )
-def test_a_wandb_failure_is_refused(init, steps, reason, stage, monkeypatch, caplog):
-    monkeypatch.setattr(train, "init_run", init)
+def test_a_wandb_failure_is_refused(init, steps, reason, stage, shipped_07, monkeypatch, caplog):
+    monkeypatch.setattr(train, "init_run", init)  # shipped_07: so a fit gets as far as its log
     code, out = stage("--steps", steps, "--batch", "8", "--print-per-batch", "2")
     assert code == 2 and not out.exists()
     assert reason in caplog.text
@@ -1268,11 +1333,14 @@ def test_tune_judges_each_fold_at_its_threshold_and_the_shipped_model_at_its_p_h
     # GoBo's strikes at 0.8: above every threshold but under 0.85, so the shipped model catches
     # none of them as it ships, and GoBo sets no bound
     d.shipped_h = np.where(written, 0.9, np.where(gobo, 0.8, 0.5))
+    synthetic = struck & (source == "synthetic")
+    d.shipped_h[synthetic], p[synthetic] = 0.9, 0.01  # caught, but never a source
     edge = 0.84951  # called at 0.85, as the package compares round(p, 3)
     d.shipped_h[np.flatnonzero(written)[0]] = edge
     pstruck = np.array([r["label"] == "struck" for r in d.prows])
     pp = np.where(pstruck, 0.95, np.where(d.pfold == 0, 0.2, 0.0))  # live words over fold 0's
     pp[np.flatnonzero(~pstruck & (d.pfold == 0))[0]] = 0.09951  # called at fold 0's 0.1
+    pp[np.flatnonzero(~pstruck & (d.pfold == 2))[0]] = 0.5  # under fold 2's 0.7, over fold 0's
     d.shipped_p = np.where(pstruck, 0.9, 0.5)
     d.shipped_p[np.flatnonzero(~pstruck)[0]] = edge
     got = tune.judge(d, p, pp)
@@ -1420,6 +1488,13 @@ def test_the_gap_is_each_guards_excess_in_points():
     r["print"]["recall"] = {"n": 200, "new": 198, "shipped": 200}  # 1 point lost, 0.5 allowed
     r["print"]["decoys"] = {"n": 100, "new": 3, "shipped": 0}  # 3 points added, 1 allowed
     assert tune.gap(r) == 7 + 1 + Fraction(1, 2) + 2
+
+
+def test_a_source_with_no_clean_words_is_never_the_one_with_fewer():
+    none = {"n": 0, "new": 0, "shipped": 0}
+    assert tune._clean_excess({"written": none, "gobo": {"n": 10, "new": 5, "shipped": 5}}) == 10
+    assert tune._clean_excess({"written": none, "gobo": {"n": 10, "new": 4, "shipped": 5}}) == 0
+    assert tune._clean_excess({"written": none, "gobo": none}) > 0
 
 
 def test_tunes_clean_guard_is_rule_v2s_clause_1():

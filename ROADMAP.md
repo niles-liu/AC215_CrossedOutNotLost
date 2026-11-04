@@ -91,10 +91,11 @@ model on 11/3, and from the training decisions of 11/4.
         mean of two shares of clean words called struck at t, written's and GoBo's, pooled over
         the folds. A config is eligible when, at t, against the shipped model at 0.85 on the
         same crops (both calling on p rounded to 3 decimals): real-strike recall in each source
-        falls by at most
-        max(2, ceil(3% of n)) strikes; no more clean words are called struck in either source,
-        and fewer in one (clause 1 below); print recall falls by at most 0.5 points; live print
-        called struck rises by at most 0.5 points, and live decoys (N2, N3) by at most 1. The
+        falls by at most max(2, ceil(3% of n)) strikes; no more clean words are called struck in
+        either source, and fewer in one (clause 1 below); print recall falls by at most 0.5
+        points; live print called struck rises by at most 0.5 points, and live decoys (N2, N3) by
+        at most 1. Since t matches the shipped model's recall in each source, the recall guard
+        holds by construction: a check, not evidence that recall carries to new writers. The
         configs, each changing the incumbent:
         0. the base: 16 print crops a batch, hwg's other 48 drawn uniformly, 1,300 steps;
         1. synthetic strikes re-inked as dark as their word: HWG drew them near black over grey
@@ -117,11 +118,12 @@ model on 11/3, and from the training decisions of 11/4.
         would make one source one word fewer and the other no more). Exact ties go to the earlier
         config, and objectives and shortfalls are compared exactly, from counts.
         - Amended 11/4, after the first search (at `d49d1fb`: every config ineligible, the base
-          chosen, so no verdict run) and before any calibration writer, val or printed crop was
-          scored; Niles approved both. The clean-words guard, since without it an eligible config
-          could still fail clause 1. Moving toward eligibility, since an ineligible incumbent
-          could not move at all, so stages 3 to 6 only varied the base, never the config closest
-          to eligible (24 real crops a batch).
+          chosen, so no verdict run), before any recipe-2 model was scored on val or printed and
+          before any calibration writer's crop was scored by any model (recipe 1's run, at
+          `891480c`, had scored val and printed with both models); Niles approved both. The
+          clean-words guard, since without it an eligible config could still fail clause 1. Moving
+          toward eligibility, since an ineligible incumbent could not move at all, so stages 3 to 6
+          only varied the base, never the config closest to eligible (24 real crops a batch).
       - The verdict run is one run of the chosen recipe on this Mac (Niles, 11/4), on all 29 fit
         writers and all of `printtrain`. If the chosen recipe is not eligible there is no verdict
         run, and val and printed stay unscored. No run follows once the calibration writers, val
@@ -141,13 +143,14 @@ model on 11/3, and from the training decisions of 11/4.
         each source's t, which set `p_hi`, the threshold matched over both sources pooled, each
         writer's own, and the package's conformal thresholds (alpha 0.05) for both models.
         Recall is reported per source and writer, on the calibration writers and on val.
-        - Amended 11/4, before any calibration writer, val or printed crop was scored: the
-          package's conformal floor put `p_hi` at 0.01 to 0.34 on unseen writers' strikes, so every
-          config failed print in the first search. Niles left the rule to subagent review: one
-          reviewer argued for matching in each source, one for pooling, and a third broke the tie
-          for each source, since rule v2 judges recall per source and the calibration set's mix of
-          sources (192 written to 40 GoBo strikes) is chance. Out-of-fold scores of the first
-          search's 24-real-crops config were in view while the rule was chosen, and on them it
+        - Amended 11/4, before any recipe-2 model was scored on val or printed and before any
+          calibration writer's crop was scored by any model (recipe 1's run had scored val and
+          printed): the package's conformal floor put `p_hi` at 0.01 to 0.34 on unseen writers'
+          strikes, so every config failed print in the first search. Niles left the rule to subagent
+          review: one reviewer argued for matching in each source, one for pooling, and a third
+          broke the tie for each source, since rule v2 judges recall per source and the calibration
+          set's mix of sources (192 written to 40 GoBo strikes) is chance. Out-of-fold scores of the
+          first search's 24-real-crops config were in view while the rule was chosen, and on them it
           makes that config ineligible (the pooled rule would have made it eligible). Rounding to 3
           decimals reaches every call, both models', in `train` and `tune`. The search reruns from
           scratch on this rule and its result stands, even if nothing is eligible.
@@ -155,7 +158,8 @@ model on 11/3, and from the training decisions of 11/4.
           draws from the fit writers, a model that beats the shipped one at a single threshold
           over all 29 passed only 27 to 37% of the time under either matching rule. A verdict that
           it does not beat is weak evidence.
-      - What counts as beating the shipped model for recipe 2, fixed before the held-out draw: the
+      - What counts as beating the shipped model for recipe 2, fixed before the held-out draw (the
+        rounding to 3 decimals and the reported list below were added by the 11/4 amendment): the
         new model at its meta's `p_hi` against the shipped model at 0.85, as it ships (calling on
         p rounded to 3 decimals), on the same crops, in the verdict run:
         1. handwriting, by source: no more real clean words called struck in either source

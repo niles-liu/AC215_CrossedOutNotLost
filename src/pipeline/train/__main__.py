@@ -3,11 +3,12 @@
 Reads <in>/train/ and <in>/val/ (the hwg stage's output), <printed>/ (the printed check) and
 <print-train>/ (printtrain's print, which it learns from). Fits on hwg's training writers less the
 eight heldout.json holds out, and on printtrain, by the recipe; sets the new model's thresholds on
-the held-out writers as the package's training script does. Writes <out>/strike_verdict_cnn.onnx
-and its .meta.json, which the package loads from PDF_STRIKETHROUGH_MODEL_DIR; <out>/metrics.json,
-both models on hwg's validation writers and on printed, with ROADMAP.md's rules for beating the
-shipped model; and <out>/manifest.json. With --steps 0 nothing is trained and the shipped model is
-scored alone. The run is logged to W&B, offline without a key, into <out>/wandb/ for `wandb sync`.
+the held-out writers, matched to the shipped model's recall in each source. Writes
+<out>/strike_verdict_cnn.onnx and its .meta.json, which the package loads from
+PDF_STRIKETHROUGH_MODEL_DIR; <out>/metrics.json, both models on hwg's validation writers and on
+printed, with ROADMAP.md's rules for beating the shipped model; and <out>/manifest.json. With
+--steps 0 nothing is trained and the shipped model is scored alone. The run is logged to W&B,
+offline without a key, into <out>/wandb/ for `wandb sync`.
 """
 
 import argparse
@@ -230,7 +231,15 @@ def run(args: argparse.Namespace, out: Path) -> dict[str, Any]:
         val["shipped"], _ = score(SHIPPED, x["val"])
         prn["shipped"], _ = score(SHIPPED, x["printed"])
         models = {"shipped": {k: meta[k] for k in ("version", "sha256")}}
-        shipped = (shipped_meta["p_lo"], shipped_meta["p_hi"])
+        shipped = inputs.shipped_thresholds()
+        real, _ = _sources(rows["calibration"])
+        if recipe.steps and not any(
+            (metrics.as_called(cal["shipped"][m]) >= shipped[1]).any() for m in real.values()
+        ):  # refused before the fit, not after it
+            raise StageError(
+                "the calibration writers can't set p_hi: the shipped model calls none of their "
+                "real strikes struck, so there is no recall to match"
+            )
         conformal = {"shipped": conformal_of(rows["calibration"], cal["shipped"])}
         matched: dict[str, Any] | None = None
         losses: list[float] = []
