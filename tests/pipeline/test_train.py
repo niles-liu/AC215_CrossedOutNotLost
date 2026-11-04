@@ -423,7 +423,7 @@ def test_a_crop_too_large_to_open_is_refused(stage, monkeypatch, caplog):
 class _Run:
     """A W&B run that keeps nothing, with what the stage reads of a real one."""
 
-    def __init__(self, mode="online", dir="."):
+    def __init__(self, mode: str = "online", dir: str | Path = ".") -> None:
         offline = Path(dir) / "wandb" / "offline-run-x"
         self.settings = types.SimpleNamespace(mode=mode, sync_dir=str(offline))
         self.url = "https://wandb.ai/e/p/runs/x" if mode == "online" else None
