@@ -101,7 +101,10 @@ def stage_output(out_dir: Path, stage: str) -> Iterator[Path]:
     out_dir must be empty or this stage's own earlier output: a mistyped --out is refused rather
     than emptied."""
     if out_dir.exists():
-        previous = read_manifest(out_dir) if out_dir.is_dir() else None
+        try:
+            previous = read_manifest(out_dir) if out_dir.is_dir() else None
+        except StageError:  # unreadable, so not known to be this stage's: refused below
+            previous = None
         if not out_dir.is_dir() or (
             any(out_dir.iterdir()) and (previous or {}).get("stage") != stage
         ):

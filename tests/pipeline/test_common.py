@@ -43,6 +43,7 @@ def test_an_empty_folder_is_accepted(tmp_path):
     [
         lambda d: write_stage(d, "ingest", ["uos.txt"]),
         lambda d: (d / "notes.txt").write_text("keep"),
+        lambda d: (d / "manifest.json").write_text("{cut short"),
     ],
 )
 def test_a_folder_some_other_stage_or_person_wrote_is_refused_and_left_alone(tmp_path, contents):
