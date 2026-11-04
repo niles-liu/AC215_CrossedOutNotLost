@@ -1,0 +1,95 @@
+{
+  "commit": "791db16e704dc3a1f8ca71946902eaaa91a5f135",
+  "rule_sha256": "1da1e3c53014e12a308f927f117d90ea2968ac68db2abfe13b548aea54cc5f71",
+  "split_sha256": "2a008ef37090301c7a1492999ee1a41e600c0f0500a4031882b8fca0aa176346",
+  "rule": {
+    "seed": 20261105,
+    "folds": 3,
+    "gobo": {
+      "calibration": 6,
+      "strata": 6
+    },
+    "written": {
+      "calibration": 2
+    }
+  },
+  "gobo_real_strikes": {
+    "gobo-0": 1,
+    "gobo-2": 3,
+    "gobo-4": 0,
+    "gobo-5": 2,
+    "gobo-6": 20,
+    "gobo-8": 0,
+    "gobo-9": 9,
+    "gobo-10": 4,
+    "gobo-11": 7,
+    "gobo-12": 4,
+    "gobo-13": 2,
+    "gobo-14": 11,
+    "gobo-15": 31,
+    "gobo-16": 1,
+    "gobo-17": 0,
+    "gobo-18": 9,
+    "gobo-19": 9,
+    "gobo-20": 15,
+    "gobo-24": 0,
+    "gobo-26": 3,
+    "gobo-29": 3,
+    "gobo-32": 5,
+    "gobo-34": 22,
+    "gobo-35": 6,
+    "gobo-36": 2,
+    "gobo-38": 10,
+    "gobo-39": 7,
+    "gobo-40": 0
+  },
+  "writers": {
+    "calibration": [
+      "gobo-6",
+      "gobo-10",
+      "gobo-16",
+      "gobo-24",
+      "gobo-32",
+      "gobo-38",
+      "written-10",
+      "written-16"
+    ],
+    "folds": [
+      [
+        "gobo-4",
+        "gobo-5",
+        "gobo-9",
+        "gobo-12",
+        "gobo-13",
+        "gobo-14",
+        "gobo-20",
+        "gobo-26",
+        "written-03",
+        "written-07",
+        "written-12"
+      ],
+      [
+        "gobo-0",
+        "gobo-2",
+        "gobo-15",
+        "gobo-17",
+        "gobo-18",
+        "gobo-29",
+        "gobo-35",
+        "written-00",
+        "written-01"
+      ],
+      [
+        "gobo-8",
+        "gobo-11",
+        "gobo-19",
+        "gobo-34",
+        "gobo-36",
+        "gobo-39",
+        "gobo-40",
+        "written-05",
+        "written-14"
+      ]
+    ]
+  }
+}
