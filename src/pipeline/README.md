@@ -47,3 +47,21 @@ metrics and the log.
 A stage writes into a fresh folder that replaces `--out` only when it succeeds, so a rerun leaves
 no stale file and a crash leaves the last good output. It refuses an `--out` holding anything but
 its own earlier output, and an `--in` that another stage wrote; a refusal exits 2 with the reason.
+
+## Training data: hwg
+
+`hwg` stands apart from the chain above. It turns HWG (Zenodo 10.5281/zenodo.21560739, CC-BY 4.0),
+handwritten words with and without strikes, into StrikeNet training data, split by writer. Its
+split is also the frontier benchmark's G3 split, so it is drawn once and committed:
+
+1. Set `seed` in `src/pipeline/hwg/split_rule.toml`, and commit it.
+2. `uv run python -m src.pipeline.hwg.draw --zip /path/to/Struck-Through4ZENODO_2-0.zip.zip`
+   writes `src/pipeline/hwg/split.json`. Commit it before any training run on HWG.
+3. `uv run python -m src.pipeline.hwg --out data/hwg [--zip /path/to/the.zip]` writes `train/`
+   and `val/` in the package's training layout (`crops.jsonl` beside `crops/`), `rows.jsonl`
+   (every gt.csv row, its writer and part, and why it was dropped if it was) and `manifest.json`.
+   The test writers get no crops. In a container: `python -m pipeline.hwg --out /data/hwg`,
+   which downloads the zip.
+
+Each crop is greyed as the package greys a page, its paper at 245 and above set to white, and
+padded with white of 0.45 × its height above and below, to match the package's crops.
