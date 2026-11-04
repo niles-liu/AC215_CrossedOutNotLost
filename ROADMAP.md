@@ -141,6 +141,18 @@ model on 11/3, and from the training decisions of 11/4.
         or printed are scored, except the same run again after a crash before `metrics.json` is
         written. Wilson's Vertex run reproduces it for MS3; its numbers are reported but decide
         nothing.
+        - Ran once on 11/4, from `a087b6b`, in 3 minutes: it does not beat the shipped model. Clause
+          2 fails for written: 345 of its 384 strikes caught at `p_hi` 0.654, where the rule asks
+          350 (the shipped model's 362 less 12). Written's strikes on the calibration writers set
+          `p_hi` (GoBo's would have set 0.676), and its two writers would each have set 0.329 and
+          0.87 alone. Every other clause holds: clean words called struck fell from 26 to 4 of
+          written's 48 and from 2,417 to 1,261 of synthetic's 5,544; GoBo's strikes caught rose from
+          23 to 27 of 33; print recall rose from 1,841 to 1,882 of 2,040; live print called struck
+          went from 0 to 1 of 8,291, decoys 0 to 0 of 1,024. AUC rose from 0.854 to 0.969 on written
+          and from 0.718 to 0.897 on synthetic. (On p rounded to 3 decimals the shipped model calls
+          26 written clean words and 1,841 print strikes where recipe 1's run counted 25 and 1,840
+          on p.) Nothing follows it, and by the note below a verdict that it does not beat is weak
+          evidence.
       - The new model's thresholds match the shipped model's recall in each source, set on the
         calibration writers' real strikes only (synthetic ones would set them otherwise), scored
         through the exported ONNX by the package's loader, on p rounded to 3 decimals as the
