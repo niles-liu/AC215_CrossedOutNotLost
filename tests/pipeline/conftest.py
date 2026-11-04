@@ -43,3 +43,15 @@ def printed_out(tmp_path_factory, tiny_g0):
         mp.setattr(printed, "load_generator", lambda: tiny_g0)
         assert printed.main(["--out", str(out)]) == 0
     return out
+
+
+@pytest.fixture(scope="session")
+def printtrain_out(tmp_path_factory, tiny_g0):
+    from src.pipeline.printed import __main__ as printed
+    from src.pipeline.printtrain import __main__ as printtrain
+
+    out = tmp_path_factory.mktemp("printtrain") / "out"
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(printed, "load_generator", lambda: tiny_g0)
+        assert printtrain.main(["--out", str(out)]) == 0
+    return out

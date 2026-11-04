@@ -1,0 +1,322 @@
+"""Choose train's recipe by cross-validation over hwg's fit writers and printtrain's pages.
+
+ROADMAP.md's recipe-2 protocol, config by config. It reads hwg's train/ part and printtrain only:
+never hwg's val/, the printed check or the held-out calibration writers' crops. Each config trains
+three times, on two folds' writers and pages, and is scored on the third; on each fold its threshold
+is the package's conformal threshold at alpha 0.05 on that fold's real strikes. Writes
+<out>/configs/<name>.json as each config ends, which a rerun with the same code picks up, and
+<out>/tune.json: every config, each decision and the recipe chosen. Run it from a clean checkout.
+
+    uv run --project src/pipeline/train python -m src.pipeline.train.tune --in data/hwg \\
+        --print-train data/printtrain --out data/tune
+"""
+
+import argparse
+import dataclasses
+import hashlib
+import json
+import logging
+import math
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+from pdf_strikethrough import calibration
+
+from ..common import MANIFEST, StageError, git_commit, read_manifest, sha256_file
+from . import data, inputs, metrics, model
+from .inputs import HWG_KEYS, SHIPPED, SHIPPED_SHA256
+from .recipe import Recipe, shortfall
+
+log = logging.getLogger("pipeline.train.tune")
+
+FOLDS = 3
+# What a config's result depends on, besides its recipe and inputs: a change here runs it again
+CODE = ("data.py", "inputs.py", "metrics.py", "model.py", "recipe.py", "tune.py", "../common.py")
+BASE = Recipe(steps=1300, real=None, printed=16, augment=False, reink=False)
+MARGIN = 2.0  # points the objective must fall by for a variant to replace an eligible incumbent
+
+
+@dataclass
+class Data:
+    hx: np.ndarray  # hwg's fit crops, packed
+    hrows: list[dict[str, Any]]
+    hfold: np.ndarray
+    px: np.ndarray  # printtrain's crops, packed
+    prows: list[dict[str, Any]]
+    pfold: np.ndarray
+    shipped_h: np.ndarray  # the shipped model's p on each
+    shipped_p: np.ndarray
+    inputs: dict[str, str]  # what they are, by sha256
+
+
+def load(in_dir: Path, print_train: Path) -> Data:
+    hwg, files = inputs.hwg(in_dir, parts=("train",))
+    held = inputs.heldout()
+    _, printtrain_file = inputs.g0_build(print_train, "printtrain", inputs.PRINTTRAIN_SEED)
+    rows = data.read_rows(files["train"], HWG_KEYS)
+    inputs.check_writers({"train": rows}, json.loads(inputs.SPLIT.read_text(encoding="utf-8")))
+    fold = inputs.fold_of(held, rows)
+    hrows = [r for r, f in zip(rows, fold) if f >= 0]  # the calibration writers' never load
+    prows = data.read_rows(printtrain_file, ("strata", "style", "strike_type"))
+    shipped = model.load_shipped(SHIPPED / "strike_verdict_cnn.onnx")
+    hx, px = data.load(in_dir / "train", hrows), data.load(print_train, prows)
+    return Data(
+        hx=hx,
+        hrows=hrows,
+        hfold=np.array([f for f in fold if f >= 0]),
+        px=px,
+        prows=prows,
+        pfold=np.array(inputs.page_folds(prows, FOLDS)),
+        shipped_h=model.scores(shipped, hx),
+        shipped_p=model.scores(shipped, px),
+        inputs={
+            "hwg/train/crops.jsonl": sha256_file(files["train"]),
+            "printtrain/crops.jsonl": sha256_file(printtrain_file),
+            "heldout.json": inputs.HELDOUT_SHA256,
+        },
+    )
+
+
+def _slack(n: int) -> int:
+    return max(2, math.ceil(0.03 * n))
+
+
+def judge(d: Data, p: np.ndarray, pp: np.ndarray) -> dict[str, Any]:
+    """A config's out-of-fold scores against the shipped model's at 0.85: the objective, per fold
+    too, the guards, and diagnostics."""
+    source = np.array([r["source"] for r in d.hrows])
+    struck = np.array([r["label"] == "struck" for r in d.hrows])
+    real = struck & (source != "synthetic")
+    need = math.ceil(1 / metrics.ALPHA) - 1
+    if short := [f for f in range(FOLDS) if (real & (d.hfold == f)).sum() < need]:
+        raise StageError(f"folds {short} hold under {need} real strikes, too few for a threshold")
+    t = np.array(
+        [
+            calibration.conformal_threshold(p[real & (d.hfold == f)], alpha=metrics.ALPHA)
+            for f in range(FOLDS)
+        ]
+    )
+    called, shipped = p >= t[d.hfold], d.shipped_h >= 0.85
+    written_clean, gobo_clean = (source == "written") & ~struck, (source == "synthetic") & ~struck
+
+    def share(mask: np.ndarray) -> float:
+        return float(called[mask].mean()) if mask.any() else 0.0
+
+    def objective(mask: np.ndarray) -> float:
+        return 100 * (share(mask & written_clean) + share(mask & gobo_clean)) / 2
+
+    every = np.ones(len(p), bool)
+    recall = {}
+    for s in ("written", "gobo"):
+        m = struck & (source == s)
+        n, new, old = int(m.sum()), int(called[m].sum()), int(shipped[m].sum())
+        recall[s] = {"n": n, "new": new, "shipped": old, "holds": new >= old - _slack(n)}
+    pstruck = np.array([r["label"] == "struck" for r in d.prows])
+    decoy = np.array([any(s in metrics.DECOYS for s in r["strata"]) for r in d.prows])
+    pcalled, pshipped = pp >= t[d.pfold], d.shipped_p >= 0.85
+
+    def change(mask: np.ndarray) -> dict[str, int]:
+        return {
+            "n": int(mask.sum()),
+            "new": int(pcalled[mask].sum()),
+            "shipped": int(pshipped[mask].sum()),
+        }
+
+    pr, live, dec = change(pstruck), change(~pstruck), change(~pstruck & decoy)
+    guards = {
+        "real_recall_by_source": all(r["holds"] for r in recall.values()),
+        "print_recall": 100 * (pr["shipped"] - pr["new"]) <= 0.5 * pr["n"],
+        "print_live": 100 * (live["new"] - live["shipped"]) <= 0.5 * live["n"],
+        "print_decoys": 100 * (dec["new"] - dec["shipped"]) <= 1 * dec["n"],
+    }
+    logit = np.log(np.clip(p, 1e-7, 1 - 1e-7) / np.clip(1 - p, 1e-7, 1))
+    return {
+        "objective": round(objective(every), 3),
+        "objective_by_fold": [round(objective(d.hfold == f), 3) for f in range(FOLDS)],
+        "thresholds": [round(float(v), 6) for v in t],
+        "clean_called_struck": {
+            "written": int(called[written_clean].sum()),
+            "written_n": int(written_clean.sum()),
+            "gobo": int(called[gobo_clean].sum()),
+            "gobo_n": int(gobo_clean.sum()),
+        },
+        "recall": recall,
+        "print": {"recall": pr, "live": live, "decoys": dec},
+        "guards": guards,
+        "eligible": all(guards.values()),
+        # stage 5's diagnostic: do clean written words score above clean GoBo ones?
+        "written_minus_gobo_clean_logit": round(
+            float(logit[written_clean].mean() - logit[gobo_clean].mean()), 4
+        ),
+        "auc": {
+            "written": metrics.auc(p[struck & (source == "written")], p[written_clean]),
+            "gobo": metrics.auc(p[struck & (source == "gobo")], p[gobo_clean]),
+            "synthetic": metrics.auc(p[struck & (source == "synthetic")], p[gobo_clean]),
+        },
+    }
+
+
+def cross_validate(d: Data, recipe: Recipe) -> dict[str, Any]:
+    if problem := shortfall(recipe, d.hrows, d.prows):
+        raise StageError(f"the recipe can't be fed: {problem}")
+    p, pp = np.empty(len(d.hrows)), np.empty(len(d.prows))
+    losses = []
+    for f in range(FOLDS):
+        fit_h, fit_p = np.flatnonzero(d.hfold != f), np.flatnonzero(d.pfold != f)
+        net = model.load_shipped(SHIPPED / "strike_verdict_cnn.onnx")
+        losses.append(
+            model.fit(
+                net,
+                (d.hx[fit_h], [d.hrows[i] for i in fit_h]),
+                (d.px[fit_p], [d.prows[i] for i in fit_p]),
+                recipe,
+            )
+        )
+        p[d.hfold == f] = model.scores(net, d.hx[d.hfold == f])
+        pp[d.pfold == f] = model.scores(net, d.px[d.pfold == f])
+    return {**judge(d, p, pp), "loss_by_tenth": losses}
+
+
+def replaces(variant: dict[str, Any], incumbent: dict[str, Any]) -> bool:
+    """ROADMAP's adoption rule, for an eligible variant against an eligible incumbent."""
+    lower = sum(v < i for v, i in zip(variant["objective_by_fold"], incumbent["objective_by_fold"]))
+    return variant["objective"] <= incumbent["objective"] - MARGIN and lower >= 2
+
+
+def choose(incumbent: dict[str, Any], variants: list[dict[str, Any]]) -> dict[str, Any]:
+    """The incumbent after a stage: an eligible incumbent gives way only to a variant that replaces
+    it, an ineligible one to any eligible variant; the lowest objective among them, the earliest on
+    a tie."""
+    eligible = [v for v in variants if v["eligible"]]
+    if incumbent["eligible"]:
+        eligible = [v for v in eligible if replaces(v, incumbent)]
+    return min(eligible, key=lambda v: v["objective"]) if eligible else incumbent
+
+
+def search(
+    evaluate: Callable[[str, Recipe], dict[str, Any]],
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """ROADMAP's search: the base, then each stage's variants of the incumbent; the chosen config
+    and each stage's decision."""
+    inc = evaluate("0-base", BASE)
+    decisions = [{"stage": 0, "incumbent": inc["name"]}]
+
+    def stage(n: int, variants: list[tuple[str, Recipe]]) -> None:
+        nonlocal inc
+        tried = [evaluate(name, r) for name, r in variants]
+        before, inc = inc["name"], choose(inc, tried)
+        decisions.append(
+            {
+                "stage": n,
+                "tried": [v["name"] for v in tried],
+                "kept": before,
+                "incumbent": inc["name"],
+            }
+        )
+
+    r = lambda: Recipe(**inc["recipe"])  # noqa: E731
+    stage(1, [("1-reink", dataclasses.replace(r(), reink=True))])
+    stage(
+        2,
+        [
+            (
+                f"2-real{n}-augment",
+                dataclasses.replace(r(), real=n, written_clean=0.25, augment=True),
+            )
+            for n in (5, 12, 24)
+        ]
+        + [("2-real12", dataclasses.replace(r(), real=12, written_clean=0.25, augment=False))],
+    )
+    n_print = 8 if inc["eligible"] else 24
+    stage(3, [(f"3-print{n_print}", dataclasses.replace(r(), printed=n_print))])
+    stage(4, [("4-steps2600", dataclasses.replace(r(), steps=2600))])
+    if r().real is not None:
+        share = 0.5 if inc["written_minus_gobo_clean_logit"] > 0 else None
+        name = "5-written-clean-" + ("half" if share else "natural")
+        stage(5, [(name, dataclasses.replace(r(), written_clean=share))])
+    if not inc["eligible"]:
+        stage(6, [("6-print32", dataclasses.replace(r(), printed=32))])
+    return inc, decisions
+
+
+def code_sha256() -> str:
+    h = hashlib.sha256()
+    for name in CODE:
+        h.update((Path(__file__).parent / name).read_bytes())
+    return h.hexdigest()
+
+
+def run(args: argparse.Namespace) -> dict[str, Any]:
+    commit = git_commit()
+    if commit is None or commit.endswith("-dirty"):
+        raise StageError("tune from a clean checkout, so its record names the code that ran")
+    out: Path = args.out_dir
+    if (previous := read_manifest(out)) is not None and previous.get("stage") != "tune":
+        raise StageError(f"{out} holds a {previous.get('stage')} output; not writing into it")
+    d = load(args.in_dir, args.print_train)
+    (out / "configs").mkdir(parents=True, exist_ok=True)
+    key = {"code": code_sha256(), "inputs": d.inputs}
+    results: dict[str, dict[str, Any]] = {}
+
+    def evaluate(name: str, recipe: Recipe) -> dict[str, Any]:
+        path = out / "configs" / f"{name}.json"
+        if path.exists():
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            if saved.get("key") == key and saved.get("recipe") == recipe.params():
+                log.info("%s: as before, %.2f", name, saved["objective"])
+                results[name] = saved
+                return saved
+        got = {"name": name, "recipe": recipe.params(), "key": key, **cross_validate(d, recipe)}
+        path.write_text(json.dumps(got, indent=1) + "\n", encoding="utf-8")
+        log.info("%s: objective %.2f, eligible %s", name, got["objective"], got["eligible"])
+        results[name] = got
+        return got
+
+    chosen, decisions = search(evaluate)
+    record = {
+        "stage": "tune",
+        "git_commit": commit,
+        "inputs": d.inputs,
+        "folds": {"hwg_writers": FOLDS, "printtrain_pages": "(page // 3) % 3"},
+        "configs": results,
+        "decisions": decisions,
+        "chosen": {
+            "name": chosen["name"],
+            "recipe": chosen["recipe"],
+            "eligible": chosen["eligible"],
+        },
+    }
+    tmp = out / "tune.json.tmp"
+    tmp.write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8")
+    tmp.replace(out / "tune.json")
+    (out / MANIFEST).write_text(
+        json.dumps({"stage": "tune", "git_commit": commit, "inputs": d.inputs}, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    log.info("chosen: %s (eligible %s)", chosen["name"], chosen["eligible"])
+    return record
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__ or "")
+    parser.add_argument("--in", dest="in_dir", type=Path, required=True, help="hwg's output")
+    parser.add_argument("--print-train", type=Path, required=True, help="printtrain's output")
+    parser.add_argument("--out", dest="out_dir", type=Path, required=True, help="where to write")
+    args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(name)s: %(message)s")
+    try:
+        if sha256_file(SHIPPED / "strike_verdict_cnn.onnx") != SHIPPED_SHA256:
+            raise StageError("the shipped model is not 0.14.0's; reinstall the package")
+        run(args)
+    except StageError as e:
+        log.error("%s", e)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

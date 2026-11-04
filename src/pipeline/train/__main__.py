@@ -1,11 +1,13 @@
-"""StrikeNet fine-tuned from the shipped weights on hwg's training writers, and both models scored.
+"""StrikeNet fine-tuned from the shipped weights, its thresholds set on held-out writers, both scored.
 
-Reads  <in>/train/ and <in>/val/ (the hwg stage's output) and <printed>/ (the printed stage's).
-Writes <out>/strike_verdict_cnn.onnx and its .meta.json, which the package loads from
-PDF_STRIKETHROUGH_MODEL_DIR; <out>/metrics.json, both models on hwg's validation writers and on
-printed, with the rule for beating the shipped model; and <out>/manifest.json. With --epochs 0
-nothing is trained and the shipped model is scored alone. The run is logged to W&B, offline
-without a key, into <out>/wandb/ for `wandb sync`.
+Reads <in>/train/ and <in>/val/ (the hwg stage's output), <printed>/ (the printed check) and
+<print-train>/ (printtrain's print, which it learns from). Fits on hwg's training writers less the
+eight heldout.json holds out, and on printtrain, by the recipe; sets the new model's thresholds on
+the held-out writers as the package's training script does. Writes <out>/strike_verdict_cnn.onnx
+and its .meta.json, which the package loads from PDF_STRIKETHROUGH_MODEL_DIR; <out>/metrics.json,
+both models on hwg's validation writers and on printed, with ROADMAP.md's rules for beating the
+shipped model; and <out>/manifest.json. With --steps 0 nothing is trained and the shipped model is
+scored alone. The run is logged to W&B, offline without a key, into <out>/wandb/ for `wandb sync`.
 """
 
 import argparse
@@ -25,17 +27,14 @@ import numpy as np
 import pdf_strikethrough as st
 from pdf_strikethrough import cnn
 
-from ..common import MANIFEST, StageError, git_commit, require_upstream, sha256_file, stage_output
+from ..common import MANIFEST, StageError, git_commit, pixels_digest, sha256_file, stage_output
 from ..tracking import init_run
-from . import data, metrics
+from . import data, inputs, metrics
+from .inputs import HWG_KEYS, SHIPPED
+from .recipe import Recipe, seeds, shortfall
 
 log = logging.getLogger("pipeline.train")
 
-SPLIT = Path(__file__).resolve().parents[1] / "hwg" / "split.json"
-SPLIT_SHA256 = "2a008ef37090301c7a1492999ee1a41e600c0f0500a4031882b8fca0aa176346"  # also G3's
-SHIPPED = Path(cnn.__file__).parent
-SHIPPED_SHA256 = "fac2c51baaa75ee782196bdfe7452638cb48c7deddb21163b1ac6a0a72ae4457"
-PRINTED_SEED = 20261104  # the one seed printed builds from (Niles's), never one of G0's
 CHUNK = 4096  # crops scored at a time
 
 
@@ -55,54 +54,58 @@ def _above_zero(text: str) -> float:
     return float(text)
 
 
+def _real(text: str) -> int | None:
+    return None if text == "uniform" else _at_least(1)(text)
+
+
+def _share(text: str) -> float | None:
+    if text == "natural":
+        return None
+    if not 0 < float(text) < 1:
+        raise argparse.ArgumentTypeError("must be between 0 and 1, or natural")
+    return float(text)
+
+
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__ or "")
     parser.add_argument("--in", dest="in_dir", type=Path, required=True, help="hwg's output")
-    parser.add_argument("--printed", type=Path, required=True, help="printed's output")
+    parser.add_argument("--printed", type=Path, required=True, help="the printed check's output")
+    parser.add_argument("--print-train", type=Path, required=True, help="printtrain's output")
     parser.add_argument("--out", dest="out_dir", type=Path, required=True, help="this stage's")
-    parser.add_argument("--epochs", type=_at_least(0), default=3, help="0: the shipped model alone")
-    parser.add_argument("--lr", type=_above_zero, default=1e-4, help="Adam's learning rate")
-    parser.add_argument("--batch", type=_at_least(1), default=64)
+    default = Recipe()
+    parser.add_argument(
+        "--steps", type=_at_least(0), default=default.steps, help="0: the shipped model alone"
+    )
+    parser.add_argument("--lr", type=_above_zero, default=default.lr, help="Adam's, at step 0")
+    parser.add_argument("--batch", type=_at_least(2), default=default.batch)
     seed = _at_least(0, below=2**32)  # numpy refuses a negative seed, torch one from 2**64
-    parser.add_argument("--seed", type=seed, default=0, help="seeds the order and --limit")
+    parser.add_argument("--seed", type=seed, default=default.seed, help="seeds every draw")
+    parser.add_argument(
+        "--real", type=_real, default=default.real, help="real crops a batch, or uniform"
+    )
+    parser.add_argument(
+        "--written-clean", type=_share, default=default.written_clean, help="of the real draws"
+    )
+    parser.add_argument("--print-per-batch", type=_at_least(0), default=default.printed)
+    parser.add_argument("--augment", action=argparse.BooleanOptionalAction, default=default.augment)
+    parser.add_argument("--reink", action=argparse.BooleanOptionalAction, default=default.reink)
     parser.add_argument("--limit", type=_at_least(1), help="at most this many crops of each input")
-    return parser.parse_args(argv)
-
-
-def section(manifest: dict[str, Any], key: str) -> dict[str, Any]:
-    """manifest[key] if it is an object; else nothing, which the checks that read it refuse."""
-    value = manifest.get(key)
-    return value if isinstance(value, dict) else {}
-
-
-def checked(stage_dir: Path, name: str, manifest: dict[str, Any]) -> Path:
-    """stage_dir/name, refused unless it is the file the stage's manifest records: with each row's
-    pixel hash, that pins every crop and label to what the stage wrote."""
-    path = stage_dir / name
-    if not path.is_file():
-        raise StageError(f"no {path}; run the stage that writes it")
-    if sha256_file(path) != section(manifest, "outputs").get(name):
-        raise StageError(
-            f"{path} is not the one its manifest records; rerun the stage that wrote it"
+    args = parser.parse_args(argv)
+    try:
+        args.recipe = Recipe(
+            steps=args.steps,
+            lr=args.lr,
+            batch=args.batch,
+            seed=args.seed,
+            real=args.real,
+            written_clean=args.written_clean,
+            printed=args.print_per_batch,
+            augment=args.augment,
+            reink=args.reink,
         )
-    return path
-
-
-def check_writers(rows: dict[str, list[dict[str, Any]]], split: dict[str, Any]) -> None:
-    """Every crop's writer is in split.json, in the part its folder names: G3's test writers never
-    reach training or the comparison."""
-    part_of = {w: p for p, ws in split["writers"].items() for w in ws}
-    for part, part_rows in rows.items():
-        for row in part_rows:
-            got = part_of.get(row["writer"])
-            if got != part:
-                kind = (
-                    "a G3 test writer" if got == "test" else f"in split.json's {got or 'no'} part"
-                )
-                raise StageError(
-                    f"hwg's {part}/ holds {row['name']} by {row['writer']}, {kind}; rebuild hwg "
-                    "from the committed split.json"
-                )
+    except ValueError as e:
+        parser.error(str(e))
+    return args
 
 
 def score(model_dir: Path, x: np.ndarray) -> tuple[np.ndarray, dict[str, Any]]:
@@ -114,11 +117,22 @@ def score(model_dir: Path, x: np.ndarray) -> tuple[np.ndarray, dict[str, Any]]:
         p = [cnn.score_crops(data.unpack(x[i : i + CHUNK])) for i in range(0, len(x), CHUNK)]
     finally:
         cnn.set_model_dir(None)
-    return np.concatenate(p), meta
+    return np.concatenate(p) if p else np.zeros(0), meta
+
+
+def calibrate(rows: list[dict[str, Any]], p: np.ndarray) -> tuple[float, float]:
+    """A model's thresholds from the calibration writers' scores: real strikes and clean words."""
+    real = np.array([r["source"] != "synthetic" and r["label"] == "struck" for r in rows], bool)
+    clean = np.array([r["label"] == "clean" for r in rows], bool)
+    try:
+        return metrics.calibrate(p[real], p[clean])
+    except ValueError as e:
+        raise StageError(f"the calibration writers can't set the thresholds: {e}") from None
 
 
 def run(args: argparse.Namespace, out: Path) -> dict[str, Any]:
-    needs = ("wandb", "torch", "onnx") if args.epochs else ("wandb",)
+    recipe: Recipe = args.recipe
+    needs = ("wandb", "torch", "onnx") if recipe.steps else ("wandb",)
     # No origin is a namespace package: a folder called wandb/ in the working directory, say.
     if missing := [
         m for m in needs if getattr(importlib.util.find_spec(m), "origin", None) is None
@@ -128,39 +142,53 @@ def run(args: argparse.Namespace, out: Path) -> dict[str, Any]:
             "uv run --project src/pipeline/train python -m src.pipeline.train ..."
         )
     shipped_onnx = SHIPPED / "strike_verdict_cnn.onnx"
-    if sha256_file(shipped_onnx) != SHIPPED_SHA256:
+    if sha256_file(shipped_onnx) != inputs.SHIPPED_SHA256:
         raise StageError(
             f"{shipped_onnx} is not the model pdf-strikethrough-detect 0.14.0 ships; reinstall it"
         )
     commit = git_commit()  # before any file lands in an --out inside the checkout, marking it dirty
-    if sha256_file(SPLIT) != SPLIT_SHA256:
-        raise StageError(f"{SPLIT} is not the split drawn with seed 8, which never changes")
-    hwg = require_upstream(args.in_dir, "hwg")
-    printed = require_upstream(args.printed, "printed")
-    if section(hwg, "params").get("split_sha256") != SPLIT_SHA256:
-        raise StageError(f"{args.in_dir} was not split by {SPLIT}; rebuild hwg")
-    if section(printed, "params").get("seed") != PRINTED_SEED:
-        raise StageError(f"{args.printed} was not built from seed {PRINTED_SEED}; rebuild printed")
-    inputs = {
-        "train": checked(args.in_dir, "train/crops.jsonl", hwg),
-        "val": checked(args.in_dir, "val/crops.jsonl", hwg),
-        "printed": checked(args.printed, "crops.jsonl", printed),
-    }
-    rows = {k: data.read_rows(inputs[k], ("writer", "source", "name")) for k in ("train", "val")}
-    check_writers(rows, json.loads(SPLIT.read_text(encoding="utf-8")))
-    rows["printed"] = data.read_rows(inputs["printed"], ("strata",))
+    hwg, hwg_files = inputs.hwg(args.in_dir)
+    held = inputs.heldout()
+    printed, printed_file = inputs.g0_build(args.printed, "printed", inputs.PRINTED_SEED)
+    printtrain, printtrain_file = inputs.g0_build(
+        args.print_train, "printtrain", inputs.PRINTTRAIN_SEED
+    )
+    rows = {k: data.read_rows(f, HWG_KEYS) for k, f in hwg_files.items()}
+    inputs.check_writers(rows, json.loads(inputs.SPLIT.read_text(encoding="utf-8")))
+    rows["printed"] = data.read_rows(printed_file, ("strata",))
+    rows["printtrain"] = data.read_rows(printtrain_file, ("strata", "style", "strike_type"))
+    check = {r["pixels_sha256"] for r in rows["printed"]}
+    if printtrain.get("excluded_pixels_sha256") != pixels_digest(check):
+        raise StageError(
+            f"{args.print_train} did not leave out this printed check's crops; rebuild printtrain"
+        )
+    # The held-out writers' crops never reach the fit; refused before --limit draws
+    train_rows = rows.pop("train")
+    fold = inputs.fold_of(held, train_rows)
+    rows["fit"] = [r for r, f in zip(train_rows, fold) if f >= 0]
+    rows["calibration"] = [r for r, f in zip(train_rows, fold) if f < 0]
     if args.limit:
-        for k, rs in rows.items():
-            if len(rs) > args.limit:
+        draws = seeds(recipe.seed)["limit"].spawn(len(rows))
+        for (k, rs), s in zip(sorted(rows.items()), draws):
+            # The calibration writers' crops stay whole: their few real strikes set the thresholds
+            if len(rs) > args.limit and k != "calibration":
                 # A generator each, so one input's draw never shifts another's
-                keep = np.random.default_rng(args.seed).choice(len(rs), args.limit, replace=False)
+                keep = np.random.default_rng(s).choice(len(rs), args.limit, replace=False)
                 rows[k] = [rs[i] for i in np.sort(keep)]
-    x = {k: data.load(path.parent, rows[k]) for k, path in inputs.items()}
-    log.info("%s crops", ", ".join(f"{len(rs)} {k}" for k, rs in rows.items()))
+    folders = {
+        "fit": args.in_dir / "train",
+        "calibration": args.in_dir / "train",
+        "val": args.in_dir / "val",
+        "printed": args.printed,
+        "printtrain": args.print_train,
+    }
+    if recipe.steps and (problem := shortfall(recipe, rows["fit"], rows["printtrain"])):
+        raise StageError(f"{problem}; a smaller recipe, or a larger --limit")
+    x = {k: data.load(folders[k], rows[k]) for k in folders}
+    log.info("%s crops", ", ".join(f"{len(rows[k])} {k}" for k in folders))
 
     shipped_meta = json.loads((SHIPPED / "strike_verdict_cnn.meta.json").read_text("utf-8"))
-    p_lo, p_hi = shipped_meta["p_lo"], shipped_meta["p_hi"]
-    params = {k: getattr(args, k) for k in ("epochs", "lr", "batch", "seed", "limit")}
+    params = {**recipe.params(), "limit": args.limit}
     import wandb
 
     try:
@@ -170,13 +198,16 @@ def run(args: argparse.Namespace, out: Path) -> dict[str, Any]:
             f"W&B would not start the run ({e}); check WANDB_API_KEY, or unset it to log offline"
         ) from None
     try:
-        val, prn = {}, {}
-        val["shipped"], meta = score(SHIPPED, x["val"])
+        cal, val, prn = {}, {}, {}
+        cal["shipped"], meta = score(SHIPPED, x["calibration"])
+        val["shipped"], _ = score(SHIPPED, x["val"])
         prn["shipped"], _ = score(SHIPPED, x["printed"])
         models = {"shipped": {k: meta[k] for k in ("version", "sha256")}}
+        shipped_cal = calibrate(rows["calibration"], cal["shipped"])
         losses: list[float] = []
         torch_used = None
-        if args.epochs:
+        p_new: tuple[float, float] | None = None
+        if recipe.steps:
             from . import model
 
             # On Linux the trained weights depend on torch's thread count, so it is recorded
@@ -185,32 +216,69 @@ def run(args: argparse.Namespace, out: Path) -> dict[str, Any]:
                 "threads": model.torch.get_num_threads(),
             }
             net = model.load_shipped(shipped_onnx)
-            losses = model.fine_tune(
+            losses = model.fit(
                 net,
-                x["train"],
-                data.labels(rows["train"]),
-                epochs=args.epochs,
-                lr=args.lr,
-                batch=args.batch,
-                seed=args.seed,
-                log=lambda step, epoch, loss: wb.log({"loss": loss, "epoch": epoch}, step=step),
+                (x["fit"], rows["fit"]),
+                (x["printtrain"], rows["printtrain"]),
+                recipe,
+                log=lambda step, lr, loss: wb.log({"loss": loss, "lr": lr}, step=step),
             )
-            log.info("mean loss by epoch: %s", ", ".join(f"{v:.4f}" for v in losses))
-            model.export(net, out, {**shipped_meta, "version": f"{shipped_meta['version']}+hwg"})
+            log.info("mean loss by tenth of the steps: %s", ", ".join(f"{v:.4f}" for v in losses))
+            version = f"{shipped_meta['version']}+hwg-r2"
+            model.export(net, out, {**shipped_meta, "version": version})
+            # Thresholds from the exported file as the package scores it, then into its meta
+            cal["new"], _ = score(out, x["calibration"])
+            p_new = calibrate(rows["calibration"], cal["new"])
+            training = {
+                "recipe": recipe.params(),
+                "inputs": {
+                    "hwg/train/crops.jsonl": sha256_file(hwg_files["train"]),
+                    "printtrain/crops.jsonl": sha256_file(printtrain_file),
+                    "heldout.json": inputs.HELDOUT_SHA256,
+                },
+                "calibration": {
+                    "alpha": metrics.ALPHA,
+                    "writers": held["calibration"],
+                    "crops": len(rows["calibration"]),
+                },
+                "package_version": st.__version__,
+                "torch_version": torch_used["version"],
+            }
+            new_meta = {
+                **shipped_meta,
+                "version": version,
+                "p_lo": p_new[0],
+                "p_hi": p_new[1],
+                "training": training,
+            }
+            (out / "strike_verdict_cnn.meta.json").write_text(
+                json.dumps(new_meta, indent=1) + "\n", encoding="utf-8"
+            )
             val["new"], meta = score(out, x["val"])
             prn["new"], _ = score(out, x["printed"])
             models["new"] = {k: meta[k] for k in ("version", "sha256")}
+        shipped = (shipped_meta["p_lo"], shipped_meta["p_hi"])
+        judged = {"shipped": shipped, **({"new": p_new} if p_new else {})}
+        calibrated = {"shipped": shipped_cal, **({"new": p_new} if p_new else {})}
         result = {
             "params": params,
-            "p_lo": p_lo,
-            "p_hi": p_hi,
+            "thresholds": {"judged": judged, "shipped_calibrated": shipped_cal},
             "models": models,
-            "hwg_val": metrics.hwg_val(rows["val"], val, p_lo, p_hi),
-            "printed": metrics.printed(rows["printed"], prn, p_lo, p_hi),
-            "rule": metrics.rule(rows["val"], val, rows["printed"], prn, p_hi),
+            "calibration": metrics.hwg_part(rows["calibration"], cal, judged),
+            "hwg_val": metrics.hwg_part(rows["val"], val, judged),
+            "printed": metrics.printed(rows["printed"], prn, judged),
+            "rule": metrics.rule(
+                rows["val"], val, rows["printed"], prn, {m: t[1] for m, t in judged.items()}
+            ),
+            "reported": {
+                "rule_shipped_calibrated": metrics.rule(
+                    rows["val"], val, rows["printed"], prn, {m: t[1] for m, t in calibrated.items()}
+                ),
+                "rule_recipe_1": metrics.rule_recipe_1(rows["val"], val, rows["printed"], prn),
+            },
         }
         (out / "metrics.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
-        wb.summary.update({"rule": result["rule"], "epoch_losses": losses})
+        wb.summary.update({"rule": result["rule"], "loss_by_tenth": losses})
         if wb.settings.mode in ("offline", "dryrun"):
             link = Path(wb.settings.sync_dir).resolve().relative_to(out.resolve()).as_posix()
         else:
@@ -233,14 +301,17 @@ def run(args: argparse.Namespace, out: Path) -> dict[str, Any]:
         "data_version": hwg.get("data_version"),
         "inputs": {
             "hwg/manifest.json": sha256_file(args.in_dir / MANIFEST),
-            "hwg/train/crops.jsonl": sha256_file(inputs["train"]),
-            "hwg/val/crops.jsonl": sha256_file(inputs["val"]),
+            "hwg/train/crops.jsonl": sha256_file(hwg_files["train"]),
+            "hwg/val/crops.jsonl": sha256_file(hwg_files["val"]),
             "printed/manifest.json": sha256_file(args.printed / MANIFEST),
-            "printed/crops.jsonl": sha256_file(inputs["printed"]),
+            "printed/crops.jsonl": sha256_file(printed_file),
+            "printtrain/manifest.json": sha256_file(args.print_train / MANIFEST),
+            "printtrain/crops.jsonl": sha256_file(printtrain_file),
+            "heldout.json": inputs.HELDOUT_SHA256,
         },
         "upstream": {
             name: {k: m.get(k) for k in ("created", "git_commit", "data_version", "params")}
-            for name, m in (("hwg", hwg), ("printed", printed))
+            for name, m in (("hwg", hwg), ("printed", printed), ("printtrain", printtrain))
         },
         "params": params,
         "crops": {k: len(rs) for k, rs in rows.items()},
@@ -248,7 +319,7 @@ def run(args: argparse.Namespace, out: Path) -> dict[str, Any]:
         "package": st.__version__,
         "torch": torch_used,
         "platform": platform.platform(),
-        "epoch_losses": losses,
+        "loss_by_tenth": losses,
         "outputs": {p.name: sha256_file(p) for p in sorted(out.iterdir()) if p.is_file()},
     }
     (out / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")

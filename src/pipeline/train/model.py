@@ -14,7 +14,8 @@ from onnx import numpy_helper
 from pdf_strikethrough import cnn
 
 from ..common import StageError
-from .data import unpack
+from .data import labels, unpack
+from .recipe import Recipe, augment, hwg_draws, lr_at, param_groups, print_draws, reink, seeds
 
 # The shipped ONNX folds each BatchNorm into the conv before it, under these initializer names.
 FOLDED = {
@@ -50,45 +51,88 @@ def load_shipped(onnx_path: Path) -> torch.nn.Module:
     return net.eval()
 
 
-def fine_tune(
+def twins(rows: list[dict[str, Any]]) -> np.ndarray:
+    """For each synthetic strike, the row of its clean twin (the same file under clean/), else -1.
+    HWG drew each synthetic strike over a copy of a clean word, pixel for pixel."""
+    clean = {
+        (r["writer"], r["name"].rsplit("/", 1)[-1]): i
+        for i, r in enumerate(rows)
+        if r["source"] == "synthetic" and r["label"] == "clean"
+    }
+    return np.array(
+        [
+            clean.get((r["writer"], r["name"].rsplit("/", 1)[-1]), -1)
+            if r["source"] == "synthetic" and r["label"] == "struck"
+            else -1
+            for r in rows
+        ],
+        dtype=np.int64,
+    )
+
+
+def fit(
     net: torch.nn.Module,
-    x: np.ndarray,
-    y: np.ndarray,
+    hwg: tuple[np.ndarray, list[dict[str, Any]]],
+    printed: tuple[np.ndarray, list[dict[str, Any]]] | None,
+    recipe: Recipe,
     *,
-    epochs: int,
-    lr: float,
-    batch: int,
-    seed: int,
-    log: Callable[[int, float, float], None],
+    log: Callable[[int, float, float], None] = lambda step, lr, loss: None,
 ) -> list[float]:
-    """Adam on every weight but BatchNorm's, with plain BCE, on packed crops x and labels y; each
-    epoch's mean loss. The net stays in eval mode, so BatchNorm stays the identity the shipped
+    """Adam with plain BCE on every weight but BatchNorm's, for the recipe's steps over batches it
+    draws from hwg's packed fit crops and printtrain's, each with its rows; the mean loss of each
+    tenth of the steps. The net stays in eval mode, so BatchNorm stays the identity the shipped
     weights were folded with (train mode moves the logits by up to 19 at the first step); it has
     no dropout, so eval mode changes nothing else."""
-    order_rng = torch.Generator().manual_seed(seed)
-    for m in net.modules():
-        if isinstance(m, torch.nn.BatchNorm2d):
-            m.requires_grad_(False)
-    opt = torch.optim.Adam([p for p in net.parameters() if p.requires_grad], lr=lr)
-    loss_fn = torch.nn.BCEWithLogitsLoss()
-    targets = torch.from_numpy(y)
+    hx, hrows = hwg
+    px, prows = printed if printed is not None else (np.empty((0, *hx.shape[1:]), np.uint8), [])
+    if recipe.printed and not prows:
+        raise StageError("the recipe draws print crops, but there are none")
+    hy, py = labels(hrows), labels(prows)
+    source = np.array([r["source"] for r in hrows])
+    twin = twins(hrows) if recipe.reink else None
+    rng = {name: np.random.default_rng(s) for name, s in seeds(recipe.seed).items()}
+    draw_hwg = hwg_draws(recipe, source, hy, rng["hwg"])
+    draw_print = print_draws(recipe, prows, rng["print"])
+    gen = torch.Generator().manual_seed(int(rng["augment"].integers(2**62)))
+    opt = torch.optim.Adam(param_groups(net), lr=recipe.lr)
+    bce = torch.nn.BCEWithLogitsLoss()
     net.eval()
-    losses, step = [], 0
-    for epoch in range(epochs):
-        order = torch.randperm(len(x), generator=order_rng)
-        total = 0.0
-        for start in range(0, len(x), batch):
-            idx = order[start : start + batch]
-            crops = torch.from_numpy(unpack(x[idx.numpy()]))[:, None]
-            loss = loss_fn(net(crops), targets[idx])
-            opt.zero_grad()
-            loss.backward()
-            opt.step()
-            step += 1
-            total += loss.item() * len(idx)
-            log(step, epoch + (start + len(idx)) / len(x), loss.item())
-        losses.append(total / len(x))
+    window, losses = max(1, recipe.steps // 10), []
+    total = 0.0
+    for step in range(recipe.steps):
+        ih, ip = draw_hwg(), draw_print()
+        hc = unpack(hx[ih])
+        if twin is not None and (has := twin[ih] >= 0).any():
+            hc[has] = reink(hc[has], unpack(hx[twin[ih][has]]), rng["reink"])
+        crops = torch.from_numpy(np.concatenate([hc, unpack(px[ip])]))[:, None]
+        if recipe.augment:
+            crops = augment(crops, gen)
+        target = torch.from_numpy(np.concatenate([hy[ih], py[ip]]))
+        loss = bce(net(crops), target)
+        lr = lr_at(recipe, step)
+        for group in opt.param_groups:
+            group["lr"] = lr
+        opt.zero_grad()
+        loss.backward()
+        opt.step()
+        total += loss.item()
+        log(step + 1, lr, loss.item())
+        if (step + 1) % window == 0 or step + 1 == recipe.steps:
+            losses.append(total / ((step % window) + 1))
+            total = 0.0
     return losses
+
+
+def scores(net: torch.nn.Module, x: np.ndarray, chunk: int = 4096) -> np.ndarray:
+    """The net's p for each packed crop, in eval mode."""
+    net.eval()
+    with torch.no_grad():
+        return np.concatenate(
+            [
+                torch.sigmoid(net(torch.from_numpy(unpack(x[i : i + chunk]))[:, None])).numpy()
+                for i in range(0, len(x), chunk)
+            ]
+        )
 
 
 def export(net: torch.nn.Module, out_dir: Path, meta: dict[str, Any]) -> Path:

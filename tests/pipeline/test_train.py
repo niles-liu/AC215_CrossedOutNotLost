@@ -20,15 +20,17 @@ import onnx  # noqa: E402
 import onnxruntime as ort  # noqa: E402
 import torch  # noqa: E402
 import wandb  # noqa: E402
-from pdf_strikethrough import cnn, std_crop  # noqa: E402
+from pdf_strikethrough import calibration, cnn, std_crop  # noqa: E402
 
-from src.pipeline.common import read_jsonl, sha256_file, write_jsonl  # noqa: E402
+from src.pipeline.common import pixels_digest, read_jsonl, sha256_file, write_jsonl  # noqa: E402
 from src.pipeline.printed import __main__ as printed_stage  # noqa: E402
 from src.pipeline.train import __main__ as train  # noqa: E402
-from src.pipeline.train import data, metrics, model  # noqa: E402
+from src.pipeline.train import data, inputs, metrics, model, tune  # noqa: E402
+from src.pipeline.train import recipe as R  # noqa: E402
 
-SHIPPED_ONNX = train.SHIPPED / "strike_verdict_cnn.onnx"
-SHIPPED_META = json.loads((train.SHIPPED / "strike_verdict_cnn.meta.json").read_text("utf-8"))
+SHIPPED_ONNX = inputs.SHIPPED / "strike_verdict_cnn.onnx"
+SHIPPED_META = json.loads((inputs.SHIPPED / "strike_verdict_cnn.meta.json").read_text("utf-8"))
+TINY = ("--steps", "3", "--batch", "8", "--print-per-batch", "2")
 
 
 @pytest.fixture(autouse=True)
@@ -40,15 +42,31 @@ def offline(monkeypatch):
 
 
 @pytest.fixture
-def stage(hwg_out, printed_out, monkeypatch, tmp_path):
-    """The stage on hwg's fake output and the tiny printed build: (exit code, --out)."""
-    in_dir, split = hwg_out
-    monkeypatch.setattr(train, "SPLIT", split)
-    monkeypatch.setattr(train, "SPLIT_SHA256", sha256_file(split))
+def held(hwg_out, monkeypatch, tmp_path):
+    """The fake split and a held-out draw for it: written-00 and gobo-3 calibrate, gobo-2 fits.
+    Their few strikes calibrate only at alpha 0.5."""
+    _, split = hwg_out
+    monkeypatch.setattr(inputs, "SPLIT", split)
+    monkeypatch.setattr(inputs, "SPLIT_SHA256", sha256_file(split))
+    writers = {"calibration": ["gobo-3", "written-00"], "folds": [["gobo-2"], [], []]}
+    path = tmp_path / "heldout.json"
+    path.write_text(json.dumps({"split_sha256": sha256_file(split), "writers": writers}))
+    monkeypatch.setattr(inputs, "HELDOUT", path)
+    monkeypatch.setattr(inputs, "HELDOUT_SHA256", sha256_file(path))
+    monkeypatch.setattr(metrics, "ALPHA", 0.5)
+    return writers
 
-    def go(*flags, in_dir=in_dir, printed=printed_out):
+
+@pytest.fixture
+def stage(hwg_out, printed_out, printtrain_out, held, tmp_path):
+    """The stage on hwg's fake output and the tiny G0 builds: (exit code, --out)."""
+
+    def go(*flags, in_dir=hwg_out[0], printed=printed_out, print_train=printtrain_out):
         out = tmp_path / "train"
-        argv = ["--in", str(in_dir), "--printed", str(printed), "--out", str(out), *flags]
+        argv = [
+            *("--in", str(in_dir), "--printed", str(printed)),
+            *("--print-train", str(print_train), "--out", str(out), *flags),
+        ]
         return train.main(argv), out
 
     return go
@@ -109,6 +127,7 @@ def test_the_shipped_weights_export_as_the_shipped_file_scores(tmp_path):
     x = np.random.default_rng(3).random((64, 1, 32, 160), dtype=np.float32)
     sess = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
     assert np.abs(sess.run(None, {"crops": x})[0] - shipped_scores(x)).max() < 1e-5
+    assert model.scores(model.load_shipped(SHIPPED_ONNX), data.pack(x[:, 0])).shape == (64,)
 
 
 def test_an_export_with_large_logits_is_kept(tmp_path):
@@ -136,17 +155,73 @@ def test_an_export_that_keeps_batchnorm_or_drifts_is_refused(tmp_path, monkeypat
         model.export(net, tmp_path, SHIPPED_META)
 
 
+# A fit's worth of crops: synthetic twins (struck = clean + a black line), real ones, and print
+def _hwg(n=12):
+    rng = np.random.default_rng(4)
+    rows, crops = [], []
+    for i in range(n):
+        clean = np.zeros((32, 160), np.float32)
+        clean[8:24, 20:140] = rng.random((16, 120)) * 0.6
+        struck = clean.copy()
+        struck[15:17, 10:150] = 1.0
+        for label, crop in (("clean", clean), ("struck", struck)):
+            rows.append(
+                {
+                    "source": "synthetic",
+                    "label": label,
+                    "writer": "gobo-1",
+                    "name": f"s/{label}/w/{i}.png",
+                }
+            )
+            crops.append(crop)
+    for i in range(n):
+        label = "clean" if i % 4 == 0 else "struck"
+        rows.append({"source": "written", "label": label, "writer": "written-00", "name": f"w{i}"})
+        crops.append(rng.random((32, 160)).astype(np.float32) * 0.5)
+    rows.append({"source": "gobo", "label": "struck", "writer": "gobo-1", "name": "g0"})
+    crops.append(rng.random((32, 160)).astype(np.float32) * 0.5)
+    return data.pack(np.stack(crops)), rows  # std_crop's layout: ink 1, paper 0
+
+
+def _print(n=40):
+    rng = np.random.default_rng(5)
+    rows = []
+    for i in range(n):
+        if i % 5 == 0:
+            g = R.STRUCK_GROUPS[i % len(R.STRUCK_GROUPS)]
+            style, stype = (g, "E1") if g[0] == "S" else ("", g)
+            strata = [s for s in (stype, style) if s]
+            rows.append({"label": "struck", "style": style, "strike_type": stype, "strata": strata})
+        else:
+            strata = [["N2"], ["N2", "N2b"], ["N3"], []][i % 4]
+            rows.append({"label": "clean", "style": "", "strike_type": "", "strata": strata})
+        rows[-1]["name"] = f"p{i // 4:03d}-w{i:03d}"
+        rows[-1]["pixels_sha256"] = f"{i:064x}"
+    return data.pack(rng.random((n, 32, 160)).astype(np.float32)), rows
+
+
 def test_batchnorm_stays_the_identity_while_the_rest_trains():
     net = model.load_shipped(SHIPPED_ONNX)
     before = {k: v.clone() for k, v in net.state_dict().items()}
-    x = data.pack(np.random.default_rng(4).random((8, 32, 160), dtype=np.float32))
-    y = np.array([1, 0] * 4, dtype=np.float32)
-    model.fine_tune(net, x, y, epochs=1, lr=1e-2, batch=8, seed=0, log=lambda *a: None)
+    recipe = R.Recipe(steps=2, lr=1e-2, batch=8, printed=2, real=2, augment=True, reink=True)
+    model.fit(net, _hwg(), _print(), recipe)
     after = net.state_dict()
     batchnorm = [k for k in before if k.split(".")[1] in ("1", "5", "9")]
     assert len(batchnorm) == 15
     assert all(torch.equal(before[k], after[k]) for k in batchnorm)
     assert all(not torch.equal(before[k], after[k]) for k in before if k not in batchnorm)
+
+
+def test_the_same_recipe_fits_the_same_weights():
+    def fitted(**knobs):
+        net = model.load_shipped(SHIPPED_ONNX)
+        model.fit(net, _hwg(), _print(), R.Recipe(steps=3, batch=8, printed=2, **knobs))
+        return net.state_dict()
+
+    a, b = fitted(real=2, augment=True), fitted(real=2, augment=True)
+    assert all(torch.equal(a[k], b[k]) for k in a)
+    c = fitted(real=2, augment=True, seed=1)
+    assert not all(torch.equal(a[k], c[k]) for k in a)
 
 
 def test_packed_crops_unpack_to_std_crops_bit_for_bit():
@@ -157,13 +232,135 @@ def test_packed_crops_unpack_to_std_crops_bit_for_bit():
         assert np.array_equal(data.unpack(data.pack(std)), std)
 
 
-def test_epochs_0_scores_the_shipped_model_alone(stage, hwg_out, printed_out):
-    code, out = stage("--epochs", "0")
+# The recipe's parts
+
+
+def test_a_stream_gives_each_crop_once_a_pass():
+    s = R.Stream(np.arange(10), np.random.default_rng(0))
+    a, b = s.take(10), s.take(10)
+    assert sorted(a) == sorted(b) == list(range(10)) and not np.array_equal(a, b)
+    assert len(s.take(25)) == 25 and len(s.take(0)) == 0
+    with pytest.raises(ValueError):
+        s.take(-1)
+
+
+def test_a_mix_keeps_its_shares_to_within_a_crop():
+    rng = np.random.default_rng(0)
+    parts = [(R.Stream(np.arange(0, 3), rng), 1.0), (R.Stream(np.arange(100, 400), rng), 11.0)]
+    mix = R.Mix(parts)
+    got = np.concatenate([mix.take(k) for k in (7, 1, 64, 3) * 25])
+    assert abs((got < 100).sum() - len(got) / 12) <= 1
+
+
+def test_the_hwg_draws_take_real_crops_and_written_clean_at_their_counts():
+    source = np.array(["synthetic"] * 100 + ["written"] * 20 + ["gobo"] * 5)
+    y = np.array([1, 0] * 50 + [1] * 18 + [0] * 2 + [1] * 5, dtype=np.float32)
+    recipe = R.Recipe(real=12, printed=16, written_clean=0.25)
+    draw = R.hwg_draws(recipe, source, y, np.random.default_rng(0))
+    got = [draw() for _ in range(100)]
+    assert {len(g) for g in got} == {48}
+    flat = np.concatenate(got)
+    real = source[flat] != "synthetic"
+    assert real.sum() == 1200
+    assert ((source[flat] == "written") & (y[flat] == 0)).sum() == 300
+    uniform = R.hwg_draws(R.Recipe(printed=16), source, y, np.random.default_rng(0))
+    assert sorted(np.concatenate([uniform() for _ in range(125)])) == sorted(list(range(125)) * 48)
+
+
+def test_the_print_draws_stratify_within_each_class():
+    _, rows = _print(200)
+    draw = R.print_draws(R.Recipe(printed=16), rows, np.random.default_rng(0))
+    got = np.concatenate([draw() for _ in range(200)])
+    struck = np.array([rows[i]["label"] == "struck" for i in got])
+    assert abs(struck.mean() - 0.2) < 0.01  # the build's own balance
+    groups = [rows[i]["style"] or rows[i]["strike_type"] for i in got[struck]]
+    counts = [groups.count(g) for g in R.STRUCK_GROUPS]
+    assert max(counts) - min(counts) <= 1
+    decoy = [any(s in R.DECOYS for s in rows[i]["strata"]) for i in got[~struck]]
+    assert abs(sum(decoy) - len(decoy) / 2) <= 1
+
+
+def test_the_learning_rate_falls_along_a_cosine_to_0():
+    recipe = R.Recipe(steps=100, lr=1e-4)
+    assert R.lr_at(recipe, 0) == 1e-4
+    assert R.lr_at(recipe, 50) == pytest.approx(5e-5)
+    assert R.lr_at(recipe, 100) == pytest.approx(0)
+
+
+def test_augmentation_keeps_a_thin_strike_and_an_underlines_gap():
+    x = torch.zeros(256, 1, 32, 160)
+    x[:, :, 15, 10:150] = 1.0  # a strike one pixel thick
+    got = R.augment(x, torch.Generator().manual_seed(0))
+    assert got.amax(dim=(1, 2, 3)).min() > 0.3
+    u = torch.zeros(256, 1, 32, 160)
+    u[:, :, 10:20, 20:140] = 0.8  # letters, one empty row, an underline
+    u[:, :, 21, 20:140] = 0.8
+    rows = R.augment(u, torch.Generator().manual_seed(1)).mean(dim=3)[:, 0]  # (256, 32)
+    for r in rows:
+        line = max(i for i in range(32) if r[i] > 0.5 * r.max())  # the underline, lowest
+        assert r[line - 1] < min(r[line], r[line - 2])  # its gap stays lighter than either side
+    a = R.augment(u[:4], torch.Generator().manual_seed(2))
+    assert torch.equal(a, R.augment(u[:4], torch.Generator().manual_seed(2)))
+
+
+def test_reinking_lays_a_strike_at_its_words_ink():
+    hx, rows = _hwg(6)
+    x = data.unpack(hx)
+    twin = model.twins(rows)
+    struck = [
+        i for i, r in enumerate(rows) if r["source"] == "synthetic" and r["label"] == "struck"
+    ]
+    assert all(rows[twin[i]]["label"] == "clean" for i in struck)
+    assert twin[[i for i, r in enumerate(rows) if r["source"] == "written"]].max() == -1
+    s, c = x[struck], x[twin[struck]]
+    got = R.reink(s, c, np.random.default_rng(0))
+    assert (got >= c - 1e-6).all()  # ink only added, as the strike was
+    off = s <= c + 0.02
+    assert np.array_equal(got[off], c[off])  # nothing off the stroke changes
+    line = got[:, 15:17, 10:20]  # the strike where it crosses paper alone
+    assert line.max() <= 0.6 * 1.25 + 1e-6 and line.mean() < 0.75
+
+
+def test_turning_one_knob_never_shifts_another_streams_draws():
+    hx, rows = _hwg()
+    source, y = np.array([r["source"] for r in rows]), data.labels(rows)
+    draws = []
+    for reink in (False, True):
+        rng = {k: np.random.default_rng(v) for k, v in R.seeds(0).items()}
+        if reink:
+            rng["reink"].random(1000)  # reinking draws from its own stream
+        draw = R.hwg_draws(R.Recipe(real=4, printed=2), source, y, rng["hwg"])
+        draws.append(np.concatenate([draw() for _ in range(10)]))
+    assert np.array_equal(*draws)
+
+
+def test_a_recipe_the_crops_cant_feed_is_named():
+    _, rows = _hwg()
+    synthetic = [r for r in rows if r["source"] == "synthetic"]
+    _, prows = _print()
+    assert R.shortfall(R.Recipe(), rows, prows) is None
+    assert "no print crop" in R.shortfall(R.Recipe(), rows, [])
+    assert "no synthetic" in R.shortfall(R.Recipe(), [r for r in rows if r not in synthetic], prows)
+    assert "real draws need" in R.shortfall(R.Recipe(real=4), synthetic, prows)
+    assert R.shortfall(R.Recipe(real=4, written_clean=None), rows, prows) is None
+    with pytest.raises(ValueError):
+        R.Recipe(real=48, printed=16)  # leaves no synthetic crop
+
+
+# The stage
+
+
+def test_steps_0_scores_the_shipped_model_alone(stage, hwg_out, printed_out, printtrain_out):
+    code, out = stage("--steps", "0")
     assert code == 0
     assert sorted(p.name for p in out.iterdir()) == ["manifest.json", "metrics.json"]
     result = json.loads((out / "metrics.json").read_text(encoding="utf-8"))
-    assert result["models"] == {"shipped": {"version": "v3-corpus", "sha256": train.SHIPPED_SHA256}}
+    assert result["models"] == {
+        "shipped": {"version": "v3-corpus", "sha256": inputs.SHIPPED_SHA256}
+    }
     assert result["rule"]["beats"] is None
+    assert result["reported"]["rule_recipe_1"]["beats"] is None
+    assert result["thresholds"]["judged"] == {"shipped": [0.15, 0.85]}
 
     val = read_jsonl(hwg_out[0] / "val" / "crops.jsonl")
     crops = [np.asarray(Image.open(hwg_out[0] / "val" / r["crop"])) for r in val]
@@ -179,49 +376,120 @@ def test_epochs_0_scores_the_shipped_model_alone(stage, hwg_out, printed_out):
     }
 
     manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["git_commit"] == "abc123" and manifest["params"]["epochs"] == 0
+    assert manifest["git_commit"] == "abc123" and manifest["params"]["steps"] == 0
     assert manifest["inputs"]["hwg/val/crops.jsonl"] == sha256_file(hwg_out[0] / "val/crops.jsonl")
     assert manifest["inputs"]["printed/crops.jsonl"] == sha256_file(printed_out / "crops.jsonl")
+    assert manifest["inputs"]["printtrain/crops.jsonl"] == sha256_file(
+        printtrain_out / "crops.jsonl"
+    )
+    assert manifest["inputs"]["heldout.json"] == inputs.HELDOUT_SHA256
     assert manifest["crops"]["val"] == len(val)
 
 
-def test_a_limit_run_on_hwgs_fake_zip(stage):
-    code, out = stage("--epochs", "2", "--limit", "6", "--batch", "4", "--seed", "3")
+def test_a_fitted_model_carries_its_calibrated_thresholds(stage, held):
+    code, out = stage(*TINY, "--seed", "3")
     assert code == 0
     manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["crops"] == {"train": 6, "val": 6, "printed": 6}
-    assert len(manifest["epoch_losses"]) == 2
-    assert manifest["torch"]["threads"] == torch.get_num_threads() and manifest["platform"]
-    assert set(manifest["outputs"]) == {
-        "metrics.json",
-        "strike_verdict_cnn.meta.json",
-        "strike_verdict_cnn.onnx",
-    }
     result = json.loads((out / "metrics.json").read_text(encoding="utf-8"))
+    meta = json.loads((out / "strike_verdict_cnn.meta.json").read_text(encoding="utf-8"))
+    assert meta["version"] == "v3-corpus+hwg-r2"
+    assert meta["training"]["calibration"]["writers"] == held["calibration"]
+    assert manifest["torch"]["threads"] == torch.get_num_threads() and manifest["platform"]
+    assert len(manifest["loss_by_tenth"]) == 3
     new = result["models"]["new"]
-    assert new["sha256"] == manifest["outputs"]["strike_verdict_cnn.onnx"] != train.SHIPPED_SHA256
-    assert new["version"] == "v3-corpus+hwg"
-    assert result["params"]["limit"] == 6  # a quick run's verdict says it is one
-
+    assert new["sha256"] == manifest["outputs"]["strike_verdict_cnn.onnx"] != inputs.SHIPPED_SHA256
+    assert result["thresholds"]["judged"]["new"] == [meta["p_lo"], meta["p_hi"]]
+    assert result["thresholds"]["judged"]["shipped"] == [0.15, 0.85]
+    assert result["rule"]["handwriting_recall"]["written"]["new"] is not None
     # The same flags give the same model.
-    assert stage("--epochs", "2", "--limit", "6", "--batch", "4", "--seed", "3")[0] == 0
+    assert stage(*TINY, "--seed", "3")[0] == 0
     rerun = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
     assert rerun["outputs"] == manifest["outputs"]
 
 
+def test_the_thresholds_are_the_packages_formulas_on_the_calibration_writers(
+    stage, hwg_out, held, monkeypatch
+):
+    seen = {}
+    real_calibrate = train.calibrate
+
+    def spy(rows, p):
+        seen.setdefault("calls", []).append((rows, p))
+        return real_calibrate(rows, p)
+
+    monkeypatch.setattr(train, "calibrate", spy)
+    code, out = stage(*TINY)
+    assert code == 0
+    (rows, shipped_p), (rows_new, new_p) = seen["calls"]
+    assert {r["writer"] for r in rows} == set(held["calibration"]) and rows == rows_new
+    real = np.array([r["source"] != "synthetic" and r["label"] == "struck" for r in rows])
+    clean = np.array([r["label"] == "clean" for r in rows])
+    p_hi = calibration.conformal_threshold(new_p[real], alpha=0.5)
+    p_lo = min(float(np.quantile(new_p[clean], 0.5)), p_hi)
+    meta = json.loads((out / "strike_verdict_cnn.meta.json").read_text(encoding="utf-8"))
+    assert (meta["p_lo"], meta["p_hi"]) == (p_lo, p_hi)  # unrounded
+    cnn.set_model_dir(str(out))
+    assert np.allclose(cnn.score_crops(data.unpack(data.load(hwg_out[0] / "train", rows))), new_p)
+
+
+def test_the_held_out_writers_never_reach_the_fit(stage, held, monkeypatch):
+    fitted = {}
+    real_fit = model.fit
+
+    def spy(net, hwg, printed, recipe, **kw):
+        fitted["writers"] = {r["writer"] for r in hwg[1]}
+        return real_fit(net, hwg, printed, recipe, **kw)
+
+    monkeypatch.setattr(model, "fit", spy)
+    assert stage(*TINY)[0] == 0
+    assert fitted["writers"] == {"gobo-2"}
+    assert not fitted["writers"] & set(held["calibration"])
+
+
+def test_a_writer_the_draw_never_saw_is_refused(stage, held, monkeypatch, caplog):
+    path = inputs.HELDOUT
+    other = json.loads(path.read_text())
+    other["writers"]["folds"] = [[], [], []]  # gobo-2 nowhere
+    path.write_text(json.dumps(other))
+    monkeypatch.setattr(inputs, "HELDOUT_SHA256", sha256_file(path))
+    code, out = stage("--steps", "0")
+    assert code == 2 and not out.exists()
+    assert "the held-out draw never saw: ['gobo-2']" in caplog.text
+
+
+def test_another_held_out_draw_is_refused(stage, monkeypatch, caplog):
+    monkeypatch.setattr(inputs, "HELDOUT_SHA256", "0" * 64)
+    assert stage("--steps", "0")[0] == 2
+    assert "is not the draw made with seed 20261105" in caplog.text
+
+
+def test_a_limit_run_on_hwgs_fake_zip(stage):
+    code, out = stage(*TINY, "--limit", "6")
+    assert code == 0
+    manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+    assert all(n <= 6 for n in manifest["crops"].values())
+    result = json.loads((out / "metrics.json").read_text(encoding="utf-8"))
+    assert result["params"]["limit"] == 6  # a quick run's verdict says it is one
+
+
 def test_limit_draws_each_input_on_its_own(stage, hwg_copy):
     def compared():
-        code, out = stage("--epochs", "0", "--limit", "6", in_dir=hwg_copy)
+        code, out = stage("--steps", "0", "--limit", "3", in_dir=hwg_copy)
         assert code == 0
         result = json.loads((out / "metrics.json").read_text(encoding="utf-8"))
         return result["hwg_val"], result["printed"]
 
     before = compared()
     rows = read_jsonl(hwg_copy / "train" / "crops.jsonl")
-    assert len(rows) > 6 and len(read_jsonl(hwg_copy / "val" / "crops.jsonl")) > 6
-    write_jsonl(hwg_copy / "train" / "crops.jsonl", rows[:3])  # train now needs no draw
-    _rerecord(hwg_copy)
+    write_jsonl(hwg_copy / "train" / "crops.jsonl", [r for r in rows if r["writer"] != "gobo-2"])
+    _rerecord(hwg_copy)  # the fit lost its crops; val and printed draw as before
     assert compared() == before
+
+
+def test_a_recipe_the_inputs_cant_feed_is_refused(stage, caplog):
+    code, out = stage(*TINY, "--real", "2")  # the fit holds no written clean word
+    assert code == 2 and not out.exists()
+    assert "the real draws need written's clean crops" in caplog.text
 
 
 def _rerecord(stage_dir):
@@ -242,11 +510,11 @@ def test_a_crop_by_a_g3_test_writer_is_refused(part, stage, hwg_out, hwg_copy, c
     rows = read_jsonl(hwg_copy / part / "crops.jsonl")
     rows[-1]["writer"] = split["writers"]["test"][0]
     write_jsonl(hwg_copy / part / "crops.jsonl", rows)
-    assert stage("--epochs", "0", in_dir=hwg_copy)[0] == 2  # edited after hwg wrote it
+    assert stage("--steps", "0", in_dir=hwg_copy)[0] == 2  # edited after hwg wrote it
     assert "not the one its manifest records" in caplog.text
     _rerecord(hwg_copy)  # as an hwg that wrote the crop would
     # --limit draws from the rows checked, never instead of them
-    code, out = stage("--epochs", "0", "--limit", "1", in_dir=hwg_copy)
+    code, out = stage("--steps", "0", "--limit", "1", in_dir=hwg_copy)
     assert code == 2 and not out.exists()
     assert "G3 test writer" in caplog.text
 
@@ -319,7 +587,7 @@ def _set_manifest(d, **fields):
 def test_a_bad_hwg_output_is_refused(corrupt, reason, stage, hwg_out, hwg_copy, caplog):
     corrupt(hwg_copy, json.loads(hwg_out[1].read_text(encoding="utf-8"))["writers"])
     _rerecord(hwg_copy)  # as if hwg had written it so
-    code, out = stage("--epochs", "0", in_dir=hwg_copy)
+    code, out = stage("--steps", "0", in_dir=hwg_copy)
     assert code == 2 and not out.exists()
     assert re.search(reason, caplog.text)
 
@@ -327,44 +595,57 @@ def test_a_bad_hwg_output_is_refused(corrupt, reason, stage, hwg_out, hwg_copy, 
 def test_a_bad_printed_output_or_another_split_is_refused(
     stage, hwg_out, printed_out, tmp_path, monkeypatch, caplog
 ):
-    assert stage("--epochs", "0", printed=hwg_out[0])[0] == 2
+    assert stage("--steps", "0", printed=hwg_out[0])[0] == 2
     assert "not a printed output" in caplog.text
     bad = tmp_path / "printed"
     shutil.copytree(printed_out, bad)
     _edit(bad / "crops.jsonl", lambda r: r.pop("strata"))
     _rerecord(bad)
-    assert stage("--epochs", "0", printed=bad)[0] == 2
+    assert stage("--steps", "0", printed=bad)[0] == 2
     assert "no strata" in caplog.text
     shutil.rmtree(bad)
     shutil.copytree(printed_out, bad)
     _edit(bad / "crops.jsonl", lambda r: r.update(strata="E1"))  # would count strata E and 1
     _rerecord(bad)
-    assert stage("--epochs", "0", printed=bad)[0] == 2
+    assert stage("--steps", "0", printed=bad)[0] == 2
     assert "strata of the wrong type" in caplog.text
 
     # A build from any seed but Niles's, G0's above all, is never compared on
-    assert train.PRINTED_SEED == printed_stage.SEED
+    assert inputs.PRINTED_SEED == printed_stage.SEED
     other_seed = tmp_path / "other-seed"
     shutil.copytree(printed_out, other_seed)
-    manifest = json.loads((other_seed / "manifest.json").read_text(encoding="utf-8"))
-    manifest["params"]["seed"] = 20261008
-    (other_seed / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-    assert stage("--epochs", "0", printed=other_seed)[0] == 2
+    _set_manifest(other_seed, params={"seed": 20261008})
+    assert stage("--steps", "0", printed=other_seed)[0] == 2
     assert "was not built from seed 20261104" in caplog.text
 
     other = tmp_path / "split.json"
     other.write_text(hwg_out[1].read_text(encoding="utf-8") + "\n", encoding="utf-8")
-    monkeypatch.setattr(train, "SPLIT", other)
-    assert stage("--epochs", "0")[0] == 2
+    monkeypatch.setattr(inputs, "SPLIT", other)
+    assert stage("--steps", "0")[0] == 2
     assert "is not the split drawn with seed 8" in caplog.text  # split.json was redrawn
-    monkeypatch.setattr(train, "SPLIT_SHA256", sha256_file(other))
-    assert stage("--epochs", "0")[0] == 2
+    monkeypatch.setattr(inputs, "SPLIT_SHA256", sha256_file(other))
+    assert stage("--steps", "0")[0] == 2
     assert "was not split by" in caplog.text  # hwg's output is from another split
 
 
+def test_a_bad_printtrain_output_is_refused(stage, printed_out, printtrain_out, tmp_path, caplog):
+    assert stage("--steps", "0", print_train=printed_out)[0] == 2
+    assert "not a printtrain output" in caplog.text
+    other = tmp_path / "printtrain"
+    shutil.copytree(printtrain_out, other)
+    _set_manifest(other, params={"seed": 20261104})  # the check's own seed
+    assert stage("--steps", "0", print_train=other)[0] == 2
+    assert "was not built from seed 20261106" in caplog.text
+    shutil.rmtree(other)
+    shutil.copytree(printtrain_out, other)
+    _set_manifest(other, excluded_pixels_sha256=pixels_digest(["0" * 64]))
+    assert stage("--steps", "0", print_train=other)[0] == 2
+    assert "did not leave out this printed check's crops" in caplog.text
+
+
 def test_another_shipped_model_is_refused(stage, monkeypatch, caplog):
-    monkeypatch.setattr(train, "SHIPPED_SHA256", "0" * 64)
-    assert stage("--epochs", "0")[0] == 2
+    monkeypatch.setattr(inputs, "SHIPPED_SHA256", "0" * 64)
+    assert stage("--steps", "0")[0] == 2
     assert "not the model pdf-strikethrough-detect 0.14.0 ships" in caplog.text
 
 
@@ -373,7 +654,7 @@ def test_training_without_torch_is_refused(stage, monkeypatch, caplog):
     monkeypatch.setattr(
         importlib.util, "find_spec", lambda name: None if name == "torch" else find_spec(name)
     )
-    assert stage("--epochs", "1")[0] == 2
+    assert stage(*TINY)[0] == 2
     assert "no torch here" in caplog.text
 
 
@@ -384,7 +665,7 @@ def test_a_wandb_folder_is_not_wandb(stage, monkeypatch, caplog):
     monkeypatch.setattr(
         importlib.util, "find_spec", lambda name: namespace if name == "wandb" else find_spec(name)
     )
-    assert stage("--epochs", "0")[0] == 2
+    assert stage("--steps", "0")[0] == 2
     assert "no wandb here" in caplog.text
 
 
@@ -392,7 +673,7 @@ def test_a_mistyped_wandb_mode_is_refused(stage, monkeypatch, caplog):
     monkeypatch.setenv("WANDB_MODE", "ofline")
     wandb.teardown()  # W&B reads WANDB_* once a process, at its first run
     try:
-        assert stage("--epochs", "0")[0] == 2
+        assert stage("--steps", "0")[0] == 2
     finally:
         wandb.teardown()
     assert "W&B would not start the run" in caplog.text
@@ -409,15 +690,22 @@ def test_a_mistyped_wandb_mode_is_refused(stage, monkeypatch, caplog):
 )
 def test_the_manifest_links_the_wandb_run(mode, link, stage, monkeypatch):
     monkeypatch.setattr(train, "init_run", lambda stage, config, dir: _Run(mode, dir))
-    code, out = stage("--epochs", "0")
+    code, out = stage("--steps", "0")
     assert code == 0
     assert json.loads((out / "manifest.json").read_text(encoding="utf-8"))["wandb"] == link
 
 
 def test_a_crop_too_large_to_open_is_refused(stage, monkeypatch, caplog):
     monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 100)  # every crop is past twice this
-    assert stage("--epochs", "0")[0] == 2
+    assert stage("--steps", "0")[0] == 2
     assert "decompression bomb" in caplog.text
+
+
+def test_too_few_calibration_strikes_are_refused(stage, monkeypatch, caplog):
+    monkeypatch.setattr(metrics, "ALPHA", 0.05)  # needs 19 real strikes; the fake holds 1
+    code, out = stage("--steps", "0")
+    assert code == 2 and not out.exists()
+    assert "the calibration writers can't set the thresholds" in caplog.text
 
 
 class _Run:
@@ -450,16 +738,16 @@ def _no_run(*args, **kwargs):
 
 
 @pytest.mark.parametrize(
-    "init, epochs, reason",
+    "init, steps, reason",
     [
         (_no_run, "0", "would not start"),
-        (lambda *a, **k: _DeadRun(), "1", "stopped during the run"),  # in the loss log
+        (lambda *a, **k: _DeadRun(), "3", "stopped during the run"),  # in the loss log
         (lambda *a, **k: _DeadRun(), "0", "stopped during the run"),  # at finish
     ],
 )
-def test_a_wandb_failure_is_refused(init, epochs, reason, stage, monkeypatch, caplog):
+def test_a_wandb_failure_is_refused(init, steps, reason, stage, monkeypatch, caplog):
     monkeypatch.setattr(train, "init_run", init)
-    code, out = stage("--epochs", epochs)
+    code, out = stage("--steps", steps, "--batch", "8", "--print-per-batch", "2")
     assert code == 2 and not out.exists()
     assert reason in caplog.text
 
@@ -467,13 +755,17 @@ def test_a_wandb_failure_is_refused(init, epochs, reason, stage, monkeypatch, ca
 @pytest.mark.parametrize(
     "flags",
     [
-        ["--epochs", "-1"],
+        ["--steps", "-1"],
         ["--lr", "0"],
         ["--lr", "inf"],
-        ["--batch", "0"],
+        ["--batch", "1"],
         ["--limit", "0"],
         ["--seed", "-1"],
         ["--seed", str(2**32)],
+        ["--real", "0"],
+        ["--real", "48"],  # with 16 print crops, no synthetic crop is left in a batch of 64
+        ["--written-clean", "1"],
+        ["--print-per-batch", "64"],
     ],
 )
 def test_bad_flags_exit_2(flags, stage):
@@ -482,65 +774,132 @@ def test_bad_flags_exit_2(flags, stage):
     assert e.value.code == 2
 
 
-def _rows(source, label, n):
-    return [{"source": source, "label": label, "writer": f"{source}-0", "strata": []}] * n
+# metrics.json
 
 
-def test_the_rule_counts_exactly_at_its_bounds():
-    val_rows = [
-        *_rows("written", "struck", 4),
-        *_rows("gobo", "struck", 2),
-        *_rows("written", "clean", 200),
-        *_rows("synthetic", "clean", 200),
-    ]
-    printed_rows = [*_rows("printed", "struck", 100), *_rows("printed", "clean", 100)]
+def _rows(source, label, n, strata=()):
+    return [{"source": source, "label": label, "writer": f"{source}-0", "strata": list(strata)}] * n
 
-    def scores(called):
-        """p 1 for the first k of each run of n rows, 0 for the rest."""
-        return np.array([p for n, k in called for p in [1.0] * k + [0.0] * (n - k)])
 
+def _scores(called):
+    """p 1 for the first k of each run of n rows, 0 for the rest."""
+    return np.array([p for n, k in called for p in [1.0] * k + [0.0] * (n - k)])
+
+
+VAL_ROWS = [
+    *_rows("written", "struck", 100),
+    *_rows("gobo", "struck", 33),
+    *_rows("written", "clean", 48),
+    *_rows("synthetic", "clean", 200),
+]
+PRINTED_ROWS = [
+    *_rows("printed", "struck", 100),
+    *_rows("printed", "clean", 100),
+    *_rows("printed", "clean", 50, ["N2"]),
+]
+AT = {"shipped": 0.85, "new": 0.5}
+
+
+def test_recipe_2s_rule_counts_exactly_at_its_bounds():
     val = {
-        "shipped": scores([(4, 2), (2, 1), (200, 0), (200, 0)]),
-        "new": scores([(4, 3), (2, 2), (200, 1), (200, 1)]),
+        "shipped": _scores([(100, 90), (33, 23), (48, 25), (200, 80)]),
+        # 3 written strikes (3% of 100) and 2 GoBo ones fewer; fewer clean words in both sources
+        "new": _scores([(100, 87), (33, 21), (48, 24), (200, 79)]),
     }
-    prn = {"shipped": scores([(100, 50), (100, 0)]), "new": scores([(100, 49), (100, 1)])}
-    rule = metrics.rule(val_rows, val, printed_rows, prn, 0.85)
+    # print: 1 point less recall, 1 more live word in 100+50, 1 more decoy in 50 (2 points)
+    prn = {
+        "shipped": _scores([(100, 50), (100, 0), (50, 0)]),
+        "new": _scores([(100, 49), (100, 0), (50, 1)]),
+    }
+    rule = metrics.rule(VAL_ROWS, val, PRINTED_ROWS, prn, AT)
     assert rule["handwriting_recall"]["written"] == {
-        "n": 4,
-        "shipped": 2,
-        "new": 3,
-        "change_points": 25.0,
+        "n": 100,
+        "shipped": 90,
+        "new": 87,
+        "change_points": -3.0,
         "holds": True,
     }
-    assert rule["handwriting_false_struck"]["synthetic"]["holds"]  # exactly 0.5 points
-    assert rule["print_recall"]["holds"] and rule["print_false_struck"]["holds"]  # exactly 1
+    assert rule["handwriting_recall"]["gobo"]["holds"]  # at least 2 strikes' slack
+    assert rule["handwriting_false_struck"]["holds"]
+    assert rule["print_recall"]["holds"]
+    assert (
+        rule["print_false_struck"]["pooled"]["holds"]
+        and rule["print_false_struck"]["decoys"]["holds"]
+    )
     assert rule["beats"] is True
 
-    # "Print no worse": print getting better holds, however much
-    better = scores([(100, 60), (100, 0)])
-    assert metrics.rule(val_rows, val, printed_rows, {**prn, "new": better}, 0.85)["beats"]
+    def beats(**change):
+        v = {**val, "new": _scores(change.get("val", [(100, 87), (33, 21), (48, 24), (200, 79)]))}
+        p = {**prn, "new": _scores(change.get("prn", [(100, 49), (100, 0), (50, 1)]))}
+        return metrics.rule(VAL_ROWS, v, PRINTED_ROWS, p, AT)
 
-    good = dict(val)
-    val["new"] = scores([(4, 3), (2, 1), (200, 1), (200, 2)])  # gobo level, synthetic +1 point
-    rule = metrics.rule(val_rows, val, printed_rows, prn, 0.85)
-    assert rule["handwriting_recall"]["written"]["holds"]
-    assert rule["handwriting_recall"]["gobo"]["holds"] is False
-    assert rule["handwriting_recall"]["holds"] is False  # each source must hold
-    assert rule["handwriting_false_struck"]["holds"] is False
-    assert rule["beats"] is False
+    assert (
+        beats(val=[(100, 86), (33, 21), (48, 24), (200, 79)])["handwriting_recall"]["holds"]
+        is False
+    )
+    assert (
+        beats(val=[(100, 87), (33, 20), (48, 24), (200, 79)])["handwriting_recall"]["holds"]
+        is False
+    )
+    # equal in one source and fewer in the other holds; equal in both does not
+    assert beats(val=[(100, 87), (33, 21), (48, 25), (200, 79)])["handwriting_false_struck"][
+        "holds"
+    ]
+    assert (
+        beats(val=[(100, 87), (33, 21), (48, 25), (200, 80)])["handwriting_false_struck"]["holds"]
+        is False
+    )
+    assert (
+        beats(val=[(100, 87), (33, 21), (48, 26), (200, 70)])["handwriting_false_struck"]["holds"]
+        is False
+    )
+    assert beats(prn=[(100, 48), (100, 0), (50, 1)])["print_recall"]["holds"] is False
+    assert beats(prn=[(100, 49), (100, 1), (50, 1)])["print_false_struck"]["holds"] is False
+    assert (
+        beats(prn=[(100, 49), (100, 0), (50, 2)])["print_false_struck"]["decoys"]["holds"] is False
+    )
+    # Print getting better holds, however much
+    assert beats(prn=[(100, 60), (100, 0), (50, 0)])["beats"] is True
 
-    prn["new"] = scores([(100, 48), (100, 2)])  # print 2 points worse both ways
-    rule = metrics.rule(val_rows, good, printed_rows, prn, 0.85)
-    assert rule["print_recall"]["holds"] is False and rule["print_false_struck"]["holds"] is False
-    assert rule["handwriting_recall"]["holds"] and rule["beats"] is False
 
-    # No written strikes: their part can't be told, so the clause holds only if nothing fails
-    no_written = val_rows[4:], {k: v[4:] for k, v in good.items()}
-    assert metrics.rule(*no_written, printed_rows, prn, 0.85)["beats"] is False
-    prn["new"] = scores([(100, 49), (100, 1)])
-    rule = metrics.rule(*no_written, printed_rows, prn, 0.85)
-    assert rule["handwriting_recall"]["written"]["holds"] is None
-    assert rule["handwriting_recall"]["holds"] is None and rule["beats"] is None
+def test_each_model_is_judged_at_its_own_threshold():
+    val = {"shipped": np.full(len(VAL_ROWS), 0.7), "new": np.full(len(VAL_ROWS), 0.7)}
+    prn = {"shipped": np.full(len(PRINTED_ROWS), 0.7), "new": np.full(len(PRINTED_ROWS), 0.7)}
+    rule = metrics.rule(VAL_ROWS, val, PRINTED_ROWS, prn, AT)
+    assert rule["handwriting_recall"]["written"]["shipped"] == 0  # 0.7 < 0.85
+    assert rule["handwriting_recall"]["written"]["new"] == 100  # 0.7 >= 0.5
+
+
+def test_recipe_1s_rule_is_reported_at_085_for_both():
+    val = {
+        "shipped": _scores([(100, 90), (33, 23), (48, 0), (200, 0)]),
+        "new": _scores([(100, 91), (33, 24), (48, 0), (200, 1)]),
+    }
+    prn = {
+        "shipped": _scores([(100, 50), (100, 0), (50, 0)]),
+        "new": _scores([(100, 49), (100, 1), (50, 0)]),
+    }
+    rule = metrics.rule_recipe_1(VAL_ROWS, val, PRINTED_ROWS, prn)
+    assert rule["handwriting_false_struck"]["synthetic"]["holds"]  # exactly 0.5 points of 200
+    assert rule["print_recall"]["holds"] and rule["print_false_struck"]["holds"]  # 1 point
+    assert rule["beats"] is True
+    no_written = VAL_ROWS[100:], {k: v[100:] for k, v in val.items()}
+    assert (
+        metrics.rule_recipe_1(*no_written, PRINTED_ROWS, prn)["handwriting_recall"]["holds"] is None
+    )
+
+
+def test_calibration_is_the_packages_and_needs_enough_strikes(monkeypatch):
+    rng = np.random.default_rng(8)
+    struck, clean = rng.random(232), rng.random(5000) * 0.6
+    p_lo, p_hi = metrics.calibrate(struck, clean)
+    assert p_hi == calibration.conformal_threshold(struck, alpha=0.05) == np.sort(struck)[10]
+    assert p_lo == min(float(np.quantile(clean, 0.95)), p_hi)
+    assert metrics.calibrate(struck, clean + 0.5)[0] == p_hi  # p_lo never above p_hi
+    with pytest.raises(ValueError, match="needs at least 19 struck"):
+        metrics.calibrate(struck[:18], clean)
+    with pytest.raises(ValueError):
+        metrics.calibrate(struck, clean[:0])
 
 
 def test_the_breakdowns_by_source_writer_and_stratum():
@@ -555,22 +914,33 @@ def test_the_breakdowns_by_source_writer_and_stratum():
         row("synthetic", "gobo-1", "clean"),
         row("gobo", "gobo-1", "struck"),
     ]
-    val = metrics.hwg_val(rows, {"shipped": np.array([0.9, 0.5, 0.1, 0.95, 0.95, 0.2])}, 0.15, 0.85)
+    at = {"shipped": (0.15, 0.85), "new": (0.1, 0.5)}
+    scores = {
+        "shipped": np.array([0.9, 0.5, 0.1, 0.95, 0.95, 0.2]),
+        "new": np.array([0.6, 0.4, 0.05, 0.9, 0.3, 0.55]),
+    }
+    val = metrics.hwg_part(rows, scores, at)
     written = val["by_source"]["written"]
-    assert written["struck"] == {"n": 2, "at_p_hi": {"shipped": 0.5}, "between": {"shipped": 0.5}}
-    assert written["auc"] == {"shipped": 1.0}
-    assert val["by_source"]["synthetic"]["auc"] == {"shipped": 0.5}  # a tie
-    assert val["by_source"]["gobo"]["auc"] == {"shipped": None}  # no clean crop
+    assert written["struck"] == {
+        "n": 2,
+        "at_p_hi": {"shipped": 0.5, "new": 0.5},
+        "between": {"shipped": 0.5, "new": 0.5},
+    }
+    assert written["auc"] == {"shipped": 1.0, "new": 1.0}
+    assert val["by_source"]["synthetic"]["auc"]["shipped"] == 0.5  # a tie
+    assert val["by_source"]["gobo"]["auc"] == {"shipped": None, "new": None}  # no clean crop
     assert set(val["by_writer"]) == {"written-02", "written-08", "gobo-1"}
     assert set(val["by_writer"]["gobo-1"]) == {"synthetic", "gobo"}  # never pooled
-    assert val["by_writer"]["gobo-1"]["gobo"]["struck"]["at_p_hi"] == {"shipped": 0.0}
+    assert val["by_writer"]["gobo-1"]["gobo"]["struck"]["at_p_hi"] == {"shipped": 0.0, "new": 1.0}
 
     rows = [
         {"label": "struck", "strata": ["E1", "S3"]},
         {"label": "clean", "strata": ["N2"]},
         {"label": "clean", "strata": []},
     ]
-    printed = metrics.printed(rows, {"shipped": np.array([0.9, 0.9, 0.1])}, 0.15, 0.85)
+    printed = metrics.printed(
+        rows, {"shipped": np.array([0.9, 0.9, 0.1])}, {"shipped": (0.15, 0.85)}
+    )
     assert printed["pooled"]["clean"]["at_p_hi"] == {"shipped": 0.5}
     assert {s: g["n"] for s, g in printed["by_stratum"].items()} == {"E1": 1, "S3": 1, "N2": 1}
     assert printed["by_stratum"]["N2"]["at_p_hi"] == {"shipped": 1.0}
@@ -582,3 +952,200 @@ def test_auc_counts_ties_as_half():
     pairs = (struck[:, None] > clean[None, :]) + 0.5 * (struck[:, None] == clean[None, :])
     assert metrics.auc(struck, clean) == round(float(pairs.mean()), 4)
     assert metrics.auc(struck, clean[:0]) is None
+
+
+# The held-out writers and printtrain's folds
+
+
+def test_print_folds_hold_every_font_and_keep_a_repeated_crop_together():
+    rows = [{"name": f"p{p:03d}-w000", "pixels_sha256": f"{p:064x}"} for p in range(9)]
+    rows.append({"name": "p007-w001", "pixels_sha256": f"{1:064x}"})  # page 1's crop, again
+    folds = inputs.page_folds(rows, 3)
+    assert folds[:9] == [0, 0, 0, 1, 1, 1, 2, 2, 2]
+    for f in range(3):  # page p is set in font p % 3
+        assert {p % 3 for p in range(9) if folds[p] == f} == {0, 1, 2}
+    assert folds[9] == folds[1] == 0  # with its first page, not page 7's fold
+    assert inputs.page_folds(rows[::-1], 3)[::-1] == folds  # whatever the rows' order
+
+
+# tune
+
+
+def _data(n_writers=6, n_pages=9):
+    """tune's inputs, made up: n_writers writers' crops in three folds, and print pages."""
+    hx, hrows = [], []
+    for w in range(n_writers):
+        x, rows = _hwg(4)
+        for r in rows:
+            r["writer"] = f"{r['writer']}-{w}"
+        hx.append(x)
+        hrows += rows
+    x = np.concatenate(hx)
+    px, prows = _print(n_pages * 4)
+    hfold = np.array([int(r["writer"].rsplit("-", 1)[1]) % 3 for r in hrows])
+    rng = np.random.default_rng(9)
+    return tune.Data(
+        hx=x,
+        hrows=hrows,
+        hfold=hfold,
+        px=px,
+        prows=prows,
+        pfold=np.array(inputs.page_folds(prows, 3)),
+        shipped_h=rng.random(len(hrows)),
+        shipped_p=rng.random(len(prows)),
+        inputs={},
+    )
+
+
+def test_tune_cross_validates_every_crop_out_of_fold(monkeypatch):
+    monkeypatch.setattr(metrics, "ALPHA", 0.25)
+    d = _data()
+    trained = []
+    real_fit = model.fit
+
+    def spy(net, hwg, printed, recipe, **kw):
+        trained.append({r["writer"] for r in hwg[1]})
+        return real_fit(net, hwg, printed, recipe, **kw)
+
+    monkeypatch.setattr(model, "fit", spy)
+    got = tune.cross_validate(d, R.Recipe(steps=2, batch=8, printed=2))
+    for f, writers in enumerate(trained):
+        held_out = {r["writer"] for r, g in zip(d.hrows, d.hfold) if g == f}
+        assert writers and not writers & held_out
+    assert len(got["thresholds"]) == 3 and len(got["objective_by_fold"]) == 3
+    assert set(got["guards"]) == {
+        "real_recall_by_source",
+        "print_recall",
+        "print_live",
+        "print_decoys",
+    }
+
+
+def test_tunes_objective_and_guards_count_at_their_bounds(monkeypatch):
+    monkeypatch.setattr(metrics, "ALPHA", 0.25)  # 8 real strikes a fold
+    d = _data()
+    source = np.array([r["source"] for r in d.hrows])
+    struck = np.array([r["label"] == "struck" for r in d.hrows])
+    real = struck & (source != "synthetic")
+    p = np.where(real, 0.9, np.where(struck, 0.5, 0.1))  # real strikes alone above the rest
+    d.shipped_h = np.where(real, 0.9, 0.0)
+    pstruck = np.array([r["label"] == "struck" for r in d.prows])
+    d.shipped_p = np.where(pstruck, 0.9, 0.0)
+    got = tune.judge(d, p, np.where(pstruck, 0.95, 0.0))
+    assert got["objective"] == 0.0 and got["eligible"]
+    assert got["thresholds"] == [0.9, 0.9, 0.9]
+    written_clean = (source == "written") & ~struck
+    p2 = np.where(written_clean, 0.95, p)  # every clean written word called struck
+    assert tune.judge(d, p2, np.where(pstruck, 0.95, 0.0))["objective"] == 50.0
+    worse = tune.judge(d, p, np.where(pstruck, 0.0, 0.0))  # print recall gone
+    assert not worse["guards"]["print_recall"] and not worse["eligible"]
+    monkeypatch.setattr(metrics, "ALPHA", 0.05)  # needs 19 a fold
+    with pytest.raises(train.StageError, match="too few for a threshold"):
+        tune.judge(d, p, np.where(pstruck, 0.95, 0.0))
+
+
+def _result(name, objective, by_fold, eligible=True):
+    return {
+        "name": name,
+        "objective": objective,
+        "objective_by_fold": by_fold,
+        "eligible": eligible,
+    }
+
+
+def test_a_variant_must_clearly_beat_an_eligible_incumbent():
+    inc = _result("inc", 20.0, [20, 20, 20])
+    assert tune.choose(inc, [_result("a", 18.5, [10, 22, 23])]) is inc  # under 2 points
+    assert tune.choose(inc, [_result("b", 18.0, [10, 21, 23])]) is inc  # lower in 1 fold of 3
+    good = _result("c", 18.0, [19, 19, 16])
+    assert tune.choose(inc, [good]) is good
+    best = _result("d", 10.0, [10, 10, 10])
+    assert tune.choose(inc, [good, best, _result("e", 5.0, [5, 5, 5], eligible=False)]) is best
+    tie = _result("f", 10.0, [10, 10, 10])
+    assert tune.choose(inc, [best, tie]) is best  # an exact tie goes to the earlier
+
+
+def test_an_ineligible_incumbent_gives_way_to_any_eligible_variant():
+    inc = _result("inc", 5.0, [5, 5, 5], eligible=False)
+    assert tune.choose(inc, [_result("a", 30.0, [30, 30, 30])])["name"] == "a"
+    assert tune.choose(inc, [_result("b", 1.0, [1, 1, 1], eligible=False)]) is inc
+
+
+def test_the_search_runs_roadmaps_stages_in_order():
+    seen = []
+
+    def evaluate(eligible_after, logit=1.0):
+        def go(name, recipe):
+            seen.append((name, recipe))
+            better = 30.0 - 5 * len(seen)  # each config clearly better than the last
+            return {
+                **_result(name, better, [better] * 3, eligible=len(seen) >= eligible_after),
+                "recipe": recipe.params(),
+                "written_minus_gobo_clean_logit": logit,
+            }
+
+        return go
+
+    chosen, decisions = tune.search(evaluate(1))
+    names = [n for n, _ in seen]
+    assert names == [
+        "0-base",
+        "1-reink",
+        "2-real5-augment",
+        "2-real12-augment",
+        "2-real24-augment",
+        "2-real12",
+        "3-print8",
+        "4-steps2600",
+        "5-written-clean-half",
+    ]
+    recipes = dict(seen)
+    assert recipes["1-reink"].reink and recipes["2-real24-augment"].augment
+    assert recipes["4-steps2600"].real == 12 and not recipes["4-steps2600"].augment  # 2-real12 won
+    assert chosen["name"] == "5-written-clean-half" and decisions[-1]["incumbent"] == chosen["name"]
+
+    seen.clear()
+    chosen, _ = tune.search(evaluate(99, logit=-1.0))  # nothing ever eligible
+    names = [n for n, _ in seen]
+    assert "3-print24" in names and names[-1] == "6-print32"
+    assert "5-written-clean-natural" not in names  # the base drew hwg uniformly all along
+
+
+def test_tune_reads_no_val_and_reuses_a_finished_config(
+    hwg_copy, printtrain_out, held, tmp_path, monkeypatch, caplog
+):
+    (hwg_copy / "val" / "crops.jsonl").unlink()  # tune never opens val/
+    calls = []
+    done = {"objective": 10.0, "objective_by_fold": [10, 10, 10], "eligible": True}
+    monkeypatch.setattr(
+        tune,
+        "cross_validate",
+        lambda d, r: calls.append(r) or {**done, "written_minus_gobo_clean_logit": 0.0},
+    )
+    monkeypatch.setattr(tune, "load", lambda i, p: _data())
+    args = types.SimpleNamespace(
+        in_dir=hwg_copy, print_train=printtrain_out, out_dir=tmp_path / "t"
+    )
+    first = tune.run(args)
+    n = len(calls)
+    assert first["chosen"]["name"] == "0-base"  # nothing clearly better
+    assert tune.run(args)["configs"] == first["configs"] and len(calls) == n  # all reused
+    monkeypatch.setenv("GIT_COMMIT", "def456")
+    tune.run(args)
+    assert len(calls) == n  # a commit that changes no code they depend on reuses them
+    monkeypatch.setattr(tune, "code_sha256", lambda: "changed")
+    tune.run(args)
+    assert len(calls) == 2 * n  # changed code runs them again
+    monkeypatch.setenv("GIT_COMMIT", "def456-dirty")
+    with pytest.raises(train.StageError, match="clean checkout"):
+        tune.run(args)
+
+
+def test_tune_loads_only_the_fit_writers(hwg_out, printtrain_out, held):
+    (hwg_out[0] / "val").rename(hwg_out[0] / "val-away")
+    try:
+        d = tune.load(hwg_out[0], printtrain_out)
+    finally:
+        (hwg_out[0] / "val-away").rename(hwg_out[0] / "val")
+    assert {r["writer"] for r in d.hrows} == {"gobo-2"}
+    assert len(d.shipped_h) == len(d.hrows) and len(d.shipped_p) == len(d.prows)
