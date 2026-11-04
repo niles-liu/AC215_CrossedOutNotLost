@@ -139,11 +139,7 @@ def run(out: Path) -> dict[str, Any]:
     }
     (out / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     log.info(
-        "%d pages, %d struck and %d clean words -> %s",
-        len(pages),
-        counts["struck"],
-        counts["clean"],
-        out,
+        "%d pages, %d struck and %d clean words", len(pages), counts["struck"], counts["clean"]
     )
     return manifest
 

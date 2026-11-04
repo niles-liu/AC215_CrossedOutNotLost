@@ -173,8 +173,13 @@ def run(args: argparse.Namespace, out: Path) -> dict[str, Any]:
             link = Path(wb.settings.sync_dir).resolve().relative_to(out.resolve()).as_posix()
         else:
             link = wb.url
-    finally:
         wb.finish()
+    # A W&B service that dies mid-run makes every later call raise ConnectionResetError.
+    except (wandb.errors.Error, ConnectionError) as e:
+        raise StageError(f"W&B stopped during the run ({type(e).__name__}: {e}); rerun") from None
+    except BaseException:
+        wb.finish(exit_code=1)
+        raise
 
     manifest: dict[str, Any] = {
         "stage": "train",

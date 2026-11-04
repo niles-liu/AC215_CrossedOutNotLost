@@ -158,7 +158,7 @@ def run(out: Path, zip_path: Path, split_path: Path | None = None) -> dict[str, 
         "outputs": {p.relative_to(out).as_posix(): sha256_file(p) for p in outputs},
     }
     (out / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    log.info("%s -> %s", ", ".join(f"{k} {v}" for k, v in manifest["counts"].items()), out)
+    log.info("%s", ", ".join(f"{k} {v}" for k, v in manifest["counts"].items()))
     return manifest
 
 

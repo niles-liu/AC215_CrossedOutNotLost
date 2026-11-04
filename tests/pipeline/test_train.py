@@ -2,6 +2,7 @@ import importlib.util
 import json
 import re
 import shutil
+import types
 
 import numpy as np
 import pytest
@@ -302,13 +303,36 @@ def test_training_without_torch_is_refused(stage, monkeypatch, caplog):
     assert "no torch here" in caplog.text
 
 
-def test_a_wandb_failure_is_refused(stage, monkeypatch, caplog):
-    def fail(*args, **kwargs):
-        raise wandb.errors.UsageError("api_key not configured")
+class _DeadRun:
+    """A W&B run whose service died after it started: every call raises, as wandb's then do."""
 
-    monkeypatch.setattr(train, "init_run", fail)
-    assert stage("--epochs", "0")[0] == 2
-    assert "W&B would not start the run" in caplog.text
+    url = None
+    settings = types.SimpleNamespace(mode="online")
+    summary: dict[str, object] = {}
+
+    def log(self, *args, **kwargs):
+        raise ConnectionResetError("Connection lost")
+
+    finish = log
+
+
+def _no_run(*args, **kwargs):
+    raise wandb.errors.UsageError("api_key not configured")
+
+
+@pytest.mark.parametrize(
+    "init, epochs, reason",
+    [
+        (_no_run, "0", "would not start"),
+        (lambda *a, **k: _DeadRun(), "1", "stopped during the run"),  # in the loss log
+        (lambda *a, **k: _DeadRun(), "0", "stopped during the run"),  # at finish
+    ],
+)
+def test_a_wandb_failure_is_refused(init, epochs, reason, stage, monkeypatch, caplog):
+    monkeypatch.setattr(train, "init_run", init)
+    code, out = stage("--epochs", epochs)
+    assert code == 2 and not out.exists()
+    assert reason in caplog.text
 
 
 @pytest.mark.parametrize(
