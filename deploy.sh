@@ -6,7 +6,9 @@ REGION="us-central1"
 ZONE="${REGION}-a"
 CLUSTER_NAME="climate-data-rescue"
 REPO_NAME="climate-data-rescue"
-IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO_NAME}/app:latest"
+# Tagged by commit, as CI does, so a deploy always rolls the pod and never reuses a stale :latest.
+TAG="$(git rev-parse HEAD)"
+IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO_NAME}/app:${TAG}"
 BUCKET_NAME="ac215-group8-climate-uploads"
 KEY_SECRET="climate-data-rescue-api-keys"
 
@@ -69,10 +71,12 @@ fi
 echo "    Read the key with: kubectl get secret ${KEY_SECRET} -o jsonpath='{.data.API_KEYS}' | base64 -d"
 
 echo "==> Deploying to GKE"
-kubectl apply -k k8s/
+kubectl kustomize k8s/ \
+  | sed "s#${REPO_NAME}/app:latest#${REPO_NAME}/app:${TAG}#" \
+  | kubectl apply -f -
 
 echo "==> Waiting for rollout"
-kubectl rollout status deployment/climate-data-rescue --timeout=120s
+kubectl rollout status deployment/climate-data-rescue --timeout=180s
 
 echo "==> Fetching external IP (Ctrl-C once you see it)"
 kubectl get svc climate-data-rescue -w

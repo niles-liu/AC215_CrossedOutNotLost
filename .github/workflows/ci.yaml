@@ -116,7 +116,10 @@ jobs:
       - name: Deploy to GKE
         env:
           IMAGE: us-central1-docker.pkg.dev/ac215-group8/climate-data-rescue/app:${{ github.sha }}
+        # Applies all of k8s/, so resource limits and config reach the cluster, with the image
+        # pinned to this commit (the manifest's :latest is never pushed by CI).
         run: |
-          kubectl set image deployment/climate-data-rescue \
-            climate-data-rescue="$IMAGE"
-          kubectl rollout status deployment/climate-data-rescue --timeout=120s
+          kubectl kustomize k8s/ \
+            | sed "s#climate-data-rescue/app:latest#climate-data-rescue/app:${{ github.sha }}#" \
+            | kubectl apply -f -
+          kubectl rollout status deployment/climate-data-rescue --timeout=180s
