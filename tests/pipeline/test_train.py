@@ -50,7 +50,7 @@ def offline(monkeypatch):
 @pytest.fixture
 def held(hwg_out, monkeypatch, tmp_path):
     """The fake split and a held-out draw for it: written-00 and gobo-3 calibrate, gobo-2 fits.
-    Their few strikes calibrate only at alpha 0.5."""
+    Their one real strike gives the reported conformal thresholds one only at alpha 0.5."""
     _, split = hwg_out
     monkeypatch.setattr(inputs, "SPLIT", split)
     monkeypatch.setattr(inputs, "SPLIT_SHA256", sha256_file(split))
@@ -76,6 +76,20 @@ def stage(hwg_out, printed_out, printtrain_out, held, tmp_path):
         return train.main(argv), out
 
     return go
+
+
+@pytest.fixture
+def shipped_07(tmp_path, monkeypatch):
+    """The shipped weights with p_hi 0.7 in their meta. The fake calibration writers' one real
+    strike scores 0.752, which the stock 0.85 never calls, so there would be no recall to match."""
+    shipped = tmp_path / "shipped"
+    shipped.mkdir()
+    shutil.copy(SHIPPED_ONNX, shipped / "strike_verdict_cnn.onnx")
+    meta = {**SHIPPED_META, "p_hi": 0.7}
+    (shipped / "strike_verdict_cnn.meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    for module in (inputs, train, tune):
+        monkeypatch.setattr(module, "SHIPPED", shipped)
+    return shipped
 
 
 @pytest.fixture
@@ -455,7 +469,7 @@ def test_steps_0_scores_the_shipped_model_alone(stage, hwg_out, printed_out, pri
     assert manifest["crops"]["val"] == len(val)
 
 
-def test_a_fitted_model_carries_its_calibrated_thresholds(stage, held):
+def test_a_fitted_model_carries_its_calibrated_thresholds(stage, held, shipped_07):
     code, out = stage(*TINY, "--seed", "3")
     assert code == 0
     manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
@@ -468,7 +482,9 @@ def test_a_fitted_model_carries_its_calibrated_thresholds(stage, held):
     new = result["models"]["new"]
     assert new["sha256"] == manifest["outputs"]["strike_verdict_cnn.onnx"] != inputs.SHIPPED_SHA256
     assert result["thresholds"]["judged"]["new"] == [meta["p_lo"], meta["p_hi"]]
-    assert result["thresholds"]["judged"]["shipped"] == [0.15, 0.85]
+    assert result["thresholds"]["judged"]["shipped"] == [0.15, 0.7]
+    assert result["thresholds"]["matched"]["set_by"] == "written"  # gobo-3 has no real strike
+    assert meta["training"]["calibration"]["shipped"] == [0.15, 0.7]
     assert result["rule"]["handwriting_recall"]["written"]["new"] is not None
     # The same flags give the same model.
     assert stage(*TINY, "--seed", "3")[0] == 0
@@ -476,15 +492,15 @@ def test_a_fitted_model_carries_its_calibrated_thresholds(stage, held):
     assert rerun["outputs"] == manifest["outputs"]
 
 
-def test_the_thresholds_are_the_packages_formulas_on_the_calibration_writers(
-    stage, hwg_out, held, monkeypatch
+def test_the_thresholds_match_the_shipped_models_recall_on_the_calibration_writers(
+    stage, hwg_out, held, shipped_07, monkeypatch
 ):
     seen = {}
-    real_calibrate = train.calibrate
+    real_thresholds = train.thresholds
 
-    def spy(rows, p):
-        seen.setdefault("calls", []).append((rows, p))
-        return real_calibrate(rows, p)
+    def spy(rows, scores, shipped):
+        seen["call"] = (rows, dict(scores), shipped)
+        return real_thresholds(rows, scores, shipped)
 
     scored = []
     real_score = train.score
@@ -494,27 +510,33 @@ def test_the_thresholds_are_the_packages_formulas_on_the_calibration_writers(
         scored.append((Path(model_dir), len(x), p))
         return p, meta
 
-    monkeypatch.setattr(train, "calibrate", spy)
+    monkeypatch.setattr(train, "thresholds", spy)
     monkeypatch.setattr(train, "score", score_spy)
     code, out = stage(*TINY)
     assert code == 0
-    (rows, shipped_p), (rows_new, new_p) = seen["calls"]
+    rows, scores, shipped = seen["call"]
+    new_p, shipped_p = scores["new"], scores["shipped"]
+    assert shipped == (0.15, 0.7)
     # the new model's calibration scores are the exported file's, as the package loads it from
     # the stage's work folder
     work = out.resolve().with_name(f".{out.name}.train-{os.getpid()}")
     assert any(d == work and n == len(rows) and p is new_p for d, n, p in scored)
-    assert {r["writer"] for r in rows} == set(held["calibration"]) and rows == rows_new
-    real = np.array([r["source"] != "synthetic" and r["label"] == "struck" for r in rows])
-    clean = np.array([r["label"] == "clean" for r in rows])
-    p_hi = calibration.conformal_threshold(new_p[real], alpha=0.5)
-    p_lo = min(float(np.quantile(new_p[clean], 0.5)), p_hi)
+    assert {r["writer"] for r in rows} == set(held["calibration"])
+    # As the package calls: on p rounded to 3 decimals. written-00's one real strike is caught by
+    # the shipped model at 0.7, so p_hi is the new model's score on it; gobo-3 has none to bound it.
+    q = [round(float(v), 3) for v in new_p]
+    written = [i for i, r in enumerate(rows) if (r["source"], r["label"]) == ("written", "struck")]
+    assert len(written) == 1 and round(float(shipped_p[written[0]]), 3) >= 0.7
+    assert not any(r["source"] == "gobo" for r in rows)
+    clean = [i for i, r in enumerate(rows) if r["label"] == "clean"]
+    assert all(round(float(shipped_p[i]), 3) > 0.15 for i in clean)  # none called clean: p_lo 0
     meta = json.loads((out / "strike_verdict_cnn.meta.json").read_text(encoding="utf-8"))
-    assert (meta["p_lo"], meta["p_hi"]) == (p_lo, p_hi)  # unrounded
+    assert (meta["p_lo"], meta["p_hi"]) == (0.0, q[written[0]])
     cnn.set_model_dir(str(out))
     assert np.allclose(cnn.score_crops(data.unpack(data.load(hwg_out[0] / "train", rows))), new_p)
 
 
-def test_the_held_out_writers_never_reach_the_fit(stage, held, monkeypatch):
+def test_the_held_out_writers_never_reach_the_fit(stage, held, shipped_07, monkeypatch):
     fitted = {}
     real_fit = model.fit
 
@@ -545,7 +567,7 @@ def test_another_held_out_draw_is_refused(stage, monkeypatch, caplog):
     assert "is not the draw made with seed 20261105" in caplog.text
 
 
-def test_a_limit_run_on_hwgs_fake_zip(stage):
+def test_a_limit_run_on_hwgs_fake_zip(stage, shipped_07):
     code, out = stage(*TINY, "--limit", "6")
     assert code == 0
     manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
@@ -797,11 +819,20 @@ def test_a_crop_too_large_to_open_is_refused(stage, monkeypatch, caplog):
     assert "decompression bomb" in caplog.text
 
 
-def test_too_few_calibration_strikes_are_refused(stage, monkeypatch, caplog):
+def test_calibration_writers_the_shipped_model_catches_nothing_of_are_refused(stage, caplog):
+    # at the stock 0.85 the shipped model calls none of the fake writers' real strikes struck
+    code, out = stage(*TINY)
+    assert code == 2 and not out.exists()
+    assert "the calibration writers can't set p_hi: the shipped model calls none" in caplog.text
+
+
+def test_too_few_strikes_for_the_conformal_report_leave_it_out(stage, monkeypatch):
     monkeypatch.setattr(metrics, "ALPHA", 0.05)  # needs 19 real strikes; the fake holds 1
     code, out = stage("--steps", "0")
-    assert code == 2 and not out.exists()
-    assert "the calibration writers can't set the thresholds" in caplog.text
+    assert code == 0
+    result = json.loads((out / "metrics.json").read_text(encoding="utf-8"))
+    assert result["thresholds"]["conformal"] == {"shipped": None}
+    assert result["reported"]["rule_both_conformal"] is None
 
 
 class _Run:
@@ -992,17 +1023,50 @@ def test_recipe_1s_rule_is_reported_at_085_for_both():
     )
 
 
-def test_calibration_is_the_packages_and_needs_enough_strikes(monkeypatch):
+def test_the_conformal_report_is_the_packages_rule_on_the_called_scale():
     rng = np.random.default_rng(8)
     struck, clean = rng.random(232), rng.random(5000) * 0.6
-    p_lo, p_hi = metrics.calibrate(struck, clean)
-    assert p_hi == calibration.conformal_threshold(struck, alpha=0.05) == np.sort(struck)[10]
-    assert p_lo == min(float(np.quantile(clean, 0.95)), p_hi)
-    assert metrics.calibrate(struck, clean + 0.5)[0] == p_hi  # p_lo never above p_hi
-    with pytest.raises(ValueError, match="needs at least 19 struck"):
-        metrics.calibrate(struck[:18], clean)
-    with pytest.raises(ValueError):
-        metrics.calibrate(struck, clean[:0])
+    q = lambda a: np.array([round(float(v), 3) for v in a])  # noqa: E731
+    p_lo, p_hi = metrics.conformal(struck, clean)
+    assert p_hi == calibration.conformal_threshold(q(struck), alpha=0.05) == np.sort(q(struck))[10]
+    assert p_lo == min(float(np.quantile(q(clean), 0.95)), p_hi)
+    assert metrics.conformal(struck, clean + 0.5)[0] == p_hi  # p_lo never above p_hi
+    assert metrics.conformal(struck[:18], clean) is None  # 19 needed at alpha 0.05
+    assert metrics.conformal(struck, clean[:0]) is None
+
+
+def test_calls_are_made_on_p_rounded_to_3_decimals_as_the_package_does():
+    p = np.array([0.84951, 0.8494, 0.3, 0.29951])
+    assert metrics.as_called(p).tolist() == [0.85, 0.849, 0.3, 0.3]
+    got = metrics.group({"shipped": p}, np.ones(4, bool), {"shipped": (0.3, 0.85)})
+    assert got["at_p_hi"]["shipped"] == 0.25 and got["between"]["shipped"] == 0.25
+
+
+def test_matched_thresholds_catch_as_many_as_the_shipped_model():
+    new = np.array([0.95, 0.9, 0.81234, 0.6, 0.2])
+    shipped = np.array([0.9, 0.86, 0.5, 0.95, 0.1])  # three called at 0.85
+    assert metrics.matched_high(new, shipped, 0.85) == 0.812  # the 3rd largest, as called
+    assert (metrics.as_called(new) >= 0.812).sum() == 3
+    assert metrics.matched_high(new, shipped * 0, 0.85) is None  # nothing to match
+    tied = np.array([0.7, 0.7, 0.7, 0.1])
+    assert metrics.matched_high(tied, np.array([0.9, 0.1, 0.1, 0.1]), 0.85) == 0.7  # all 3 called
+    assert metrics.matched_low(new, shipped, 0.15) == 0.2  # the shipped model calls one clean
+    assert metrics.matched_low(new, shipped + 0.5, 0.15) == 0.0  # none: nothing called clean
+    assert metrics.matched_p_lo(new, np.zeros(5), 0.15, 0.5) == 0.5  # at most p_hi
+
+
+def test_matched_p_hi_takes_the_lower_source_and_skips_one_with_nothing_to_match():
+    written = (np.array([0.9, 0.8, 0.7, 0.6]), np.array([0.9, 0.9, 0.1, 0.1]))  # 2 caught: 0.8
+    gobo = (np.array([0.95, 0.4]), np.array([0.9, 0.9]))  # 2 caught: 0.4
+    p_hi, how = metrics.matched_p_hi({"written": written, "gobo": gobo}, 0.85)
+    assert p_hi == 0.4 and how["set_by"] == "gobo"
+    assert how["by_source"]["written"] == {"n": 4, "shipped_calls": 2, "threshold": 0.8}
+    assert how["pooled"] == 0.7  # 4 caught over both: the 4th largest of all six
+    none = (gobo[0], np.array([0.1, 0.1]))
+    p_hi, how = metrics.matched_p_hi({"written": written, "gobo": none}, 0.85)
+    assert p_hi == 0.8 and how["by_source"]["gobo"]["threshold"] is None
+    with pytest.raises(ValueError, match="no recall to match"):
+        metrics.matched_p_hi({"written": (written[0], written[1] * 0), "gobo": none}, 0.85)
 
 
 def test_the_breakdowns_by_source_writer_and_stratum():
@@ -1101,8 +1165,10 @@ def _data(n_writers=6, n_pages=9):
 
 
 def test_tune_cross_validates_every_crop_out_of_fold(monkeypatch):
-    monkeypatch.setattr(metrics, "ALPHA", 0.25)
     d = _data()
+    source = np.array([r["source"] for r in d.hrows])
+    real = np.array([r["label"] == "struck" for r in d.hrows]) & (source != "synthetic")
+    d.shipped_h = np.where(real, 0.9, d.shipped_h)  # recall to match on every fold
     trained = []
     real_fit = model.fit
 
@@ -1136,8 +1202,7 @@ def test_tune_refuses_a_recipe_one_folds_fit_cant_feed():
         tune.cross_validate(d, R.Recipe(steps=2, batch=8, printed=2, real=2))
 
 
-def test_tunes_objective_and_guards_count_at_their_bounds(monkeypatch):
-    monkeypatch.setattr(metrics, "ALPHA", 0.25)  # 8 real strikes a fold
+def test_tunes_objective_and_guards_count_at_their_bounds():
     d = _data()
     source = np.array([r["source"] for r in d.hrows])
     struck = np.array([r["label"] == "struck" for r in d.hrows])
@@ -1154,32 +1219,35 @@ def test_tunes_objective_and_guards_count_at_their_bounds(monkeypatch):
     assert tune.judge(d, p2, np.where(pstruck, 0.95, 0.0))["objective"] == 50.0
     worse = tune.judge(d, p, np.where(pstruck, 0.0, 0.0))  # print recall gone
     assert not worse["guards"]["print_recall"] and not worse["eligible"]
-    monkeypatch.setattr(metrics, "ALPHA", 0.05)  # needs 19 a fold
-    with pytest.raises(train.StageError, match="too few for a threshold"):
+    d.shipped_h = np.where(real, 0.5, d.shipped_h)  # the shipped model catches no real strike
+    with pytest.raises(train.StageError, match="fold 0 can't set a threshold: the shipped model"):
         tune.judge(d, p, np.where(pstruck, 0.95, 0.0))
 
 
-def test_tune_judges_each_fold_at_its_threshold_and_the_shipped_model_at_085(monkeypatch):
-    monkeypatch.setattr(metrics, "ALPHA", 0.25)
+def test_tune_judges_each_fold_at_its_threshold_and_the_shipped_model_at_its_p_hi():
     d = _data(n_writers=7)  # fold 0 holds three writers, folds 1 and 2 two each
     source = np.array([r["source"] for r in d.hrows])
     struck = np.array([r["label"] == "struck" for r in d.hrows])
-    real = struck & (source != "synthetic")
+    written, gobo = struck & (source == "written"), struck & (source == "gobo")
     written_clean, gobo_clean = (source == "written") & ~struck, (source == "synthetic") & ~struck
     p = np.zeros(len(d.hrows))
     for f, base in enumerate((0.1, 0.4, 0.7)):
-        here = np.flatnonzero(real & (d.hfold == f))
-        p[here] = base + 0.01 * np.arange(len(here))
+        here = np.flatnonzero(written & (d.hfold == f))
+        p[here] = base + 0.01 * np.arange(len(here))  # all caught by the shipped model: t is base
+    p[gobo] = 0.99
     fold0 = d.hfold == 0
     p[(written_clean | gobo_clean) & fold0] = 0.2  # called struck in fold 0 alone
     p[written_clean & ~fold0] = 0.05  # above GoBo's clean words, below the threshold
-    d.shipped_h = np.where(real, 0.8, 0.5)  # above every threshold, below 0.85
+    # GoBo's strikes at 0.8: above every threshold but under 0.85, so the shipped model catches
+    # none of them as it ships, and GoBo sets no bound
+    d.shipped_h = np.where(written, 0.9, np.where(gobo, 0.8, 0.5))
     pstruck = np.array([r["label"] == "struck" for r in d.prows])
     pp = np.where(pstruck, 0.95, np.where(d.pfold == 0, 0.2, 0.0))  # live words over fold 0's
     d.shipped_p = np.where(pstruck, 0.9, 0.5)
     got = tune.judge(d, p, pp)
-    # the 3rd lowest of fold 0's 12 real strikes, the 2nd lowest of the others' 8
-    assert got["thresholds"] == [0.12, 0.41, 0.71]
+    assert got["thresholds"] == [0.1, 0.4, 0.7]
+    assert [m["set_by"] for m in got["matched"]] == ["written"] * 3
+    assert all(m["by_source"]["gobo"]["threshold"] is None for m in got["matched"])
     w0, g0 = int((written_clean & fold0).sum()), int((gobo_clean & fold0).sum())
     wn, gn = int(written_clean.sum()), int(gobo_clean.sum())
     assert gn == 7 * 4  # GoBo's clean words are the synthetic set's
@@ -1194,34 +1262,34 @@ def test_tune_judges_each_fold_at_its_threshold_and_the_shipped_model_at_085(mon
     new_live = int((live & (d.pfold == 0)).sum())
     assert got["print"]["live"] == {"n": int(live.sum()), "new": new_live, "shipped": 0}
     assert got["print"]["recall"]["shipped"] == int(pstruck.sum())
-    assert got["recall"]["written"]["shipped"] == got["recall"]["gobo"]["shipped"] == 0
+    assert got["recall"]["gobo"] == {"n": 7, "new": 7, "shipped": 0, "holds": True}
     assert got["written_minus_gobo_clean_logit"] > 0
 
 
-def test_tunes_recall_guard_allows_the_slack_in_each_source(monkeypatch):
-    monkeypatch.setattr(metrics, "ALPHA", 0.25)  # 8 real strikes a fold: one can fall below t
-    d = _data()  # 18 written strikes and 6 GoBo ones: the slack is 2 in each
+def test_at_tunes_threshold_no_source_catches_fewer_than_the_shipped_model():
+    d = _data(n_writers=9)
     source = np.array([r["source"] for r in d.hrows])
     real = np.array([r["label"] == "struck" for r in d.hrows]) & (source != "synthetic")
-    d.shipped_h = np.where(real, 0.9, 0.0)
     pstruck = np.array([r["label"] == "struck" for r in d.prows])
     d.shipped_p = np.where(pstruck, 0.9, 0.0)
-
-    def recall(missed, folds):
-        p = np.where(real, 0.5, 0.0)
-        for f in folds:  # under its fold's threshold, the next strike up
-            p[np.flatnonzero(real & (source == missed) & (d.hfold == f))[0]] = 0.1
+    rng = np.random.default_rng(11)
+    for _ in range(25):
+        p = rng.random(len(d.hrows))
+        d.shipped_h = np.where(real, 0.7 + 0.3 * rng.random(len(d.hrows)), 0.0)
         got = tune.judge(d, p, np.where(pstruck, 0.95, 0.0))
-        return got["recall"][missed], got["guards"]["real_recall_by_source"]
+        assert got["guards"]["real_recall_by_source"]
+        assert all(r["new"] >= r["shipped"] for r in got["recall"].values())
+        q = metrics.as_called(p)
+        for f, (t, how) in enumerate(zip(got["thresholds"], got["matched"])):
+            # the highest such threshold: above it the source that set it catches too few
+            s = how["set_by"]
+            here = real & (d.hfold == f) & (source == s)
+            assert (
+                (q[here] > t).sum() < how["by_source"][s]["shipped_calls"] <= (q[here] >= t).sum()
+            )
 
-    assert recall("written", [0, 1]) == ({"n": 18, "new": 16, "shipped": 18, "holds": True}, True)
-    three = ({"n": 18, "new": 15, "shipped": 18, "holds": False}, False)
-    assert recall("written", [0, 1, 2]) == three
-    assert recall("gobo", [0, 1])[1] and not recall("gobo", [0, 1, 2])[1]
 
-
-def test_tunes_print_guards_hold_exactly_at_their_bounds(monkeypatch):
-    monkeypatch.setattr(metrics, "ALPHA", 0.25)
+def test_tunes_print_guards_hold_exactly_at_their_bounds():
     d = _data()
     # 200 struck, 700 plain live words, 100 decoys: 0.5 points is 1 struck and 4 live, 1 point 1 decoy
     struck = [{"label": "struck", "style": "S1", "strike_type": "E1", "strata": ["E1", "S1"]}] * 200
@@ -1235,6 +1303,7 @@ def test_tunes_print_guards_hold_exactly_at_their_bounds(monkeypatch):
     source = np.array([r["source"] for r in d.hrows])
     real = np.array([r["label"] == "struck" for r in d.hrows]) & (source != "synthetic")
     p = np.where(real, 0.9, 0.1)
+    d.shipped_h = np.where(real, 0.9, 0.0)
 
     def guards(missed, live, decoy):
         pp = np.array([0.0] * missed + [1.0] * (200 - missed) + [0.0] * 800)
@@ -1319,8 +1388,7 @@ def test_the_gap_is_each_guards_excess_in_points():
     assert tune.gap(r) == 7 + 1 + Fraction(1, 2) + 2
 
 
-def test_tunes_clean_guard_is_rule_v2s_clause_1(monkeypatch):
-    monkeypatch.setattr(metrics, "ALPHA", 0.25)
+def test_tunes_clean_guard_is_rule_v2s_clause_1():
     d = _data()
     source = np.array([r["source"] for r in d.hrows])
     struck = np.array([r["label"] == "struck" for r in d.hrows])

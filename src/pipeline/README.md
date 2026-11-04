@@ -119,8 +119,11 @@ uv run --project src/pipeline/train python -m src.pipeline.train --in data/hwg \
 
 It follows ROADMAP.md's recipe 2. Eight of `hwg`'s training writers, drawn once with Niles's seed
 20261105 into `heldout.json`, never reach the fit: their crops, scored through the exported ONNX by
-the package's loader, set the new model's `p_hi` (the package's split-conformal threshold at alpha
-0.05 on their real strikes) and `p_lo`, written to its meta unrounded. The other 29 writers and
+the package's loader, set the new model's `p_hi` and `p_lo` in its meta. `p_hi` is the highest
+threshold at which the new model catches as many of their real strikes as the shipped model does at
+0.85, in each source (written's, GoBo's), on p rounded to 3 decimals as the package calls; `p_lo`
+matches the shipped model's clean calls at 0.15 the same way. A calibration set the shipped model
+catches none of is refused. The other 29 writers and
 `printtrain` make up the fit. Each batch of `--batch` crops takes `--print-per-batch` print crops,
 stratified within each class, and the rest from `hwg`: uniformly, or `--real N` of them from the
 real crops (`--written-clean` of those from written's clean words); `--reink` inks HWG's
@@ -138,8 +141,10 @@ It writes `strike_verdict_cnn.onnx` and its `.meta.json` (point the package at t
 parameters, the commit and the W&B run). `metrics.json` reports each model at its thresholds, by
 source and class, per writer, AUC by source and `printed` by stratum, then `rule`: each clause of
 recipe 2's rule (the new model at its `p_hi` against the shipped model at 0.85, as it ships) with
-the crops it counts and whether it holds, and `beats`. `reported` holds the same clauses with the
-shipped model calibrated as the new one is, and recipe 1's rule. The run logs to W&B
+the crops it counts and whether it holds, and `beats`. `thresholds` records how `p_hi` was matched
+(each source's threshold, the pooled one and each writer's own) and the package's conformal
+thresholds for both models. `reported` holds the same clauses with the new model at the pooled
+match and with both models at their conformal thresholds, and recipe 1's rule. The run logs to W&B
 (`tracking.py`), offline into `<out>/wandb/` without `WANDB_API_KEY`; `wandb sync` uploads it,
 before a rerun replaces `--out`.
 
@@ -158,7 +163,8 @@ too, and run in this environment, as in CI:
 
 `tune` runs ROADMAP.md's search from a clean checkout: each config trains three times, on two of
 the folds `heldout.json` deals the 29 fit writers into (and two thirds of `printtrain`'s pages),
-and is scored on the third, never on `val/`, `printed` or the calibration writers. It writes each
+and is scored on the third, never on `val/`, `printed` or the calibration writers, at a threshold
+matched on that fold's writers as `train` matches `p_hi`. It writes each
 config to `<out>/configs/` as it ends, which a rerun with the same code reuses, and `tune.json`
 with every config, each stage's decision and the recipe chosen:
 

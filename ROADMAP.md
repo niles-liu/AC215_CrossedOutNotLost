@@ -86,11 +86,12 @@ model on 11/3, and from the training decisions of 11/4.
         class balance, struck ones evenly over the twelve strike groups (S1-S7, which are E1's,
         and E2-E6), live ones half plain words and half decoys (N2, N2b, N3).
       - Chosen by cross-validation (`python -m src.pipeline.train.tune`): each config trains three
-        times on two folds and is scored on the third. On each fold its threshold t is the
-        package's `calibration.conformal_threshold` at alpha 0.05 on that fold's real strikes; the
-        objective is the mean of two shares of clean words called struck at t, written's and
-        GoBo's, pooled over the folds. A config is eligible when, at t, against the shipped model
-        at 0.85 on the same crops: real-strike recall in each source falls by at most
+        times on two folds and is scored on the third. On each fold its threshold t is set as
+        the verdict run sets `p_hi` (below), on that fold's real strikes; the objective is the
+        mean of two shares of clean words called struck at t, written's and GoBo's, pooled over
+        the folds. A config is eligible when, at t, against the shipped model at 0.85 on the
+        same crops (both calling on p rounded to 3 decimals): real-strike recall in each source
+        falls by at most
         max(2, ceil(3% of n)) strikes; no more clean words are called struck in either source,
         and fewer in one (clause 1 below); print recall falls by at most 0.5 points; live print
         called struck rises by at most 0.5 points, and live decoys (N2, N3) by at most 1. The
@@ -127,15 +128,36 @@ model on 11/3, and from the training decisions of 11/4.
         or printed are scored, except the same run again after a crash before `metrics.json` is
         written. Wilson's Vertex run reproduces it for MS3; its numbers are reported but decide
         nothing.
-      - The new model's thresholds are the package's own (`training/train_strikenet.py`), from the
+      - The new model's thresholds match the shipped model's recall in each source, set on the
         calibration writers' real strikes only (synthetic ones would set them otherwise), scored
-        through the exported ONNX by the package's loader: `p_hi` the conformal threshold at alpha
-        0.05, and `p_lo` the 95th percentile of their clean words' scores, at most `p_hi`, both
-        written to the meta unrounded. `p_hi` is no recall guarantee for new writers, so recall is
-        reported per source and writer, on the calibration writers and on val.
+        through the exported ONNX by the package's loader, on p rounded to 3 decimals as the
+        package calls (`detect.apply_cnn_verdict` compares `round(p, 3)`). For each source, K is
+        the strikes the shipped model calls at its 0.85, and t that source's K-th largest new
+        score: the highest threshold catching as many. `p_hi` is the lowest t, so neither source
+        catches fewer; a source with K = 0 sets no bound, and with none set there are no
+        thresholds (refused). `p_lo` is matched the same way at the clean end: the K-th smallest
+        new score over the clean words, K the shipped model's calls at its 0.15, at most `p_hi`
+        (0 with K = 0); it changes no call in 0.14.0. Both go into the meta. Reported, not used:
+        each source's t, which set `p_hi`, the threshold matched over both sources pooled, each
+        writer's own, and the package's conformal thresholds (alpha 0.05) for both models.
+        Recall is reported per source and writer, on the calibration writers and on val.
+        - Amended 11/4, before any calibration writer, val or printed crop was scored: the
+          package's conformal floor put `p_hi` at 0.01 to 0.34 on unseen writers' strikes, so every
+          config failed print in the first search. Niles left the rule to subagent review: one
+          reviewer argued for matching in each source, one for pooling, and a third broke the tie
+          for each source, since rule v2 judges recall per source and the calibration set's mix of
+          sources (192 written to 40 GoBo strikes) is chance. Out-of-fold scores of the first
+          search's 24-real-crops config were in view while the rule was chosen, and on them it
+          makes that config ineligible (the pooled rule would have made it eligible). Rounding to 3
+          decimals reaches every call, both models', in `train` and `tune`. The search reruns from
+          scratch on this rule and its result stands, even if nothing is eligible.
+        - With two written calibration writers, `p_hi` depends heavily on the draw: in simulated
+          draws from the fit writers, a model that beats the shipped one at a single threshold
+          over all 29 passed only 27 to 37% of the time under either matching rule. A verdict that
+          it does not beat is weak evidence.
       - What counts as beating the shipped model for recipe 2, fixed before the held-out draw: the
-        new model at its meta's `p_hi` against the shipped model at 0.85, as it ships, on the same
-        crops, in the verdict run:
+        new model at its meta's `p_hi` against the shipped model at 0.85, as it ships (calling on
+        p rounded to 3 decimals), on the same crops, in the verdict run:
         1. handwriting, by source: no more real clean words called struck in either source
            (written's 48, GoBo's 5,544), and fewer in at least one;
         2. handwriting, by source: real strikes caught at least the shipped model's count less
@@ -143,9 +165,10 @@ model on 11/3, and from the training decisions of 11/4.
         3. print: recall on struck words falls by at most 1 point, pooled;
         4. print: the share of live words called struck rises by at most 1 point, pooled, and of
            live decoys (N2 and N3, most of what the line finder hands StrikeNet) by at most 2.
-        Reported beside it, not judged: the same clauses with the shipped model calibrated on the
-        same writers, recipe 1's rule (both at 0.85), AUC by source, per writer and per stratum.
-        In 0.14.0 a word is struck at `p >= p_hi` and `p_lo` changes no call, so `p_hi` decides.
+        Reported beside it, not judged: the same clauses with the new model at the pooled match,
+        and with both models at the package's conformal thresholds; recipe 1's rule (both at
+        0.85); AUC by source, per writer and per stratum. In 0.14.0 a word is struck at
+        `round(p, 3) >= p_hi` and `p_lo` changes no call, so `p_hi` decides.
     - `printed`: a printed check, for evaluation only. Pages from G0's generator (`bench/g0.py`
       on `frontier-benchmark-b1`, pinned at `70bc407`) with Niles's seed 20261104, a build the
       size of G0-dev, rendered at 200 dpi; each word cut with the package's `word_crop_px` from

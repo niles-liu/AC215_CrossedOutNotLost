@@ -1,11 +1,12 @@
 """metrics.json: both models on the same crops, and ROADMAP.md's rules for beating the shipped model.
 
-A model calls a crop struck at p >= its p_hi and leaves it unsure strictly between its p_lo and p_hi;
-each model is judged at its own thresholds. hwg's crops are reported by source and class, never
-pooled across sources (val is 96% synthetic), with a per-writer breakdown and AUC by source;
-printed's are pooled, with each stratum (G0's strike types E1-E6, styles S1-S7 and live decoys N2,
-N2b, N3). Recipe 2's rule judges the new model at its calibrated p_hi against the shipped model at
-0.85, as it ships; recipe 1's rule (both at 0.85) is reported beside it.
+A model calls a crop struck at p >= its p_hi and leaves it unsure strictly between its p_lo and p_hi,
+on p rounded to 3 decimals as the package compares it; each model is judged at its own thresholds.
+hwg's crops are reported by source and class, never pooled across sources (val is 96% synthetic),
+with a per-writer breakdown and AUC by source; printed's are pooled, with each stratum (G0's strike
+types E1-E6, styles S1-S7 and live decoys N2, N2b, N3). Recipe 2's rule judges the new model at its
+matched p_hi against the shipped model at 0.85, as it ships; recipe 1's rule (both at 0.85) and the
+package's conformal thresholds for both are reported beside it.
 """
 
 import math
@@ -19,21 +20,74 @@ Scores = dict[str, np.ndarray]  # model name -> each crop's p, in row order
 Thresholds = dict[str, tuple[float, float]]  # model name -> (p_lo, p_hi)
 ALPHA = 0.05  # the package's training script's: p_hi a 95% recall floor on crops like the held-out
 DECOYS = ("N2", "N3")  # N2b's words carry N2 too
+DECIMALS = 3  # the package calls on round(p, 3): detect.apply_cnn_verdict's cnn_prob
 
 
-def calibrate(struck: np.ndarray, clean: np.ndarray) -> tuple[float, float]:
-    """The package's thresholds (training/train_strikenet.py) from held-out scores, unrounded:
-    p_hi the split-conformal threshold on the struck crops at ALPHA, p_lo the clean crops'
-    1 - ALPHA quantile, at most p_hi. Refuses too few struck crops, which would set p_hi to 0 and
-    call every crop struck."""
-    alpha = ALPHA
-    if len(struck) < math.ceil(1 / alpha) - 1 or not len(clean):
+def as_called(p: np.ndarray) -> np.ndarray:
+    """Each p as the package compares it with its thresholds: rounded to 3 decimals."""
+    return np.array([round(float(v), DECIMALS) for v in np.asarray(p).reshape(-1)], dtype=float)
+
+
+def matched_high(new: np.ndarray, shipped: np.ndarray, at: float) -> float | None:
+    """The highest threshold at which the new model calls at least as many of these crops struck
+    as the shipped model calls at `at`: the K-th largest new score on the 3-decimal scale, K the
+    shipped model's count (ties at it are all called). None if the shipped model calls none."""
+    k = int((as_called(shipped) >= at).sum())
+    return float(np.sort(as_called(new))[len(new) - k]) if k else None
+
+
+def matched_low(new: np.ndarray, shipped: np.ndarray, at: float) -> float:
+    """The lowest threshold at which the new model calls at least as many of these crops clean as
+    the shipped model calls at `at` (p <= it): the K-th smallest new score; 0 if it calls none."""
+    k = int((as_called(shipped) <= at).sum())
+    return float(np.sort(as_called(new))[k - 1]) if k else 0.0
+
+
+def matched_p_hi(
+    strikes: dict[str, tuple[np.ndarray, np.ndarray]], at: float
+) -> tuple[float, dict[str, Any]]:
+    """Recipe 2's p_hi (ROADMAP.md): for each source, the threshold matching the shipped model's
+    recall at its p_hi `at` on that source's real strikes (`strikes`: source -> new and shipped
+    scores), and the lowest of them, so no source catches fewer. A source the shipped model
+    catches none of sets no bound; with none set, ValueError. Also each source's count and
+    threshold, the one that set p_hi, and the threshold matched over all sources pooled."""
+    by_source = {
+        s: {
+            "n": len(new),
+            "shipped_calls": int((as_called(old) >= at).sum()),
+            "threshold": matched_high(new, old, at),
+        }
+        for s, (new, old) in strikes.items()
+    }
+    bounds = {s: v["threshold"] for s, v in by_source.items() if v["threshold"] is not None}
+    if not bounds:
         raise ValueError(
-            f"{len(struck)} struck and {len(clean)} clean crops; alpha {alpha} needs at least "
-            f"{math.ceil(1 / alpha) - 1} struck and 1 clean"
+            "the shipped model calls none of the real strikes struck: no recall to match"
         )
-    p_hi = calibration.conformal_threshold(struck, alpha=alpha)
-    return min(float(np.quantile(clean, 1 - alpha)), p_hi), p_hi
+    set_by = min(bounds, key=lambda s: bounds[s])
+    pooled = matched_high(
+        np.concatenate([new for new, _ in strikes.values()]),
+        np.concatenate([old for _, old in strikes.values()]),
+        at,
+    )
+    return bounds[set_by], {"by_source": by_source, "set_by": set_by, "pooled": pooled}
+
+
+def matched_p_lo(new: np.ndarray, shipped: np.ndarray, at: float, p_hi: float) -> float:
+    """Recipe 2's p_lo: the clean words' end matched as p_hi is, to the shipped model's p_lo `at`,
+    and at most p_hi. It changes no call in 0.14.0."""
+    return min(p_hi, matched_low(new, shipped, at))
+
+
+def conformal(struck: np.ndarray, clean: np.ndarray) -> tuple[float, float] | None:
+    """The package's 0.14.0 thresholds (training/train_strikenet.py), on the 3-decimal scale:
+    p_hi the split-conformal threshold on the struck crops at ALPHA, p_lo the clean crops'
+    1 - ALPHA quantile, at most p_hi. Reported, not judged; None with too few struck crops, which
+    would set p_hi to 0."""
+    if len(struck) < math.ceil(1 / ALPHA) - 1 or not len(clean):
+        return None
+    p_hi = calibration.conformal_threshold(as_called(struck), alpha=ALPHA)
+    return min(float(np.quantile(as_called(clean), 1 - ALPHA)), p_hi), p_hi
 
 
 def auc(struck: np.ndarray, clean: np.ndarray) -> float | None:
@@ -55,8 +109,9 @@ def group(scores: Scores, mask: np.ndarray, at: Thresholds) -> dict[str, Any]:
     for model, p in scores.items():
         if out["n"]:
             p_lo, p_hi = at[model]
-            out["at_p_hi"][model] = round(float((p[mask] >= p_hi).mean()), 4)
-            out["between"][model] = round(float(((p[mask] > p_lo) & (p[mask] < p_hi)).mean()), 4)
+            q = as_called(p[mask])
+            out["at_p_hi"][model] = round(float((q >= p_hi).mean()), 4)
+            out["between"][model] = round(float(((q > p_lo) & (q < p_hi)).mean()), 4)
     return out
 
 
@@ -112,7 +167,7 @@ def _part(scores: Scores, mask: np.ndarray, p_hi: dict[str, float], holds: Holds
     """The crops the mask picks, how many each model calls struck at its p_hi, and whether the
     clause holds on them: None with no new model or no crop."""
     n = int(mask.sum())
-    called = {m: int((p[mask] >= p_hi[m]).sum()) for m, p in scores.items()}
+    called = {m: int((as_called(p[mask]) >= p_hi[m]).sum()) for m, p in scores.items()}
     told = n and "new" in called
     change = called["new"] - called["shipped"] if told else None
     return {
@@ -145,7 +200,7 @@ def rule(
     printed_scores: Scores,
     p_hi: dict[str, float],
 ) -> dict[str, Any]:
-    """Recipe 2's rule (ROADMAP.md), each model at its p_hi in `p_hi` (the new model's calibrated,
+    """Recipe 2's rule (ROADMAP.md), each model at its p_hi in `p_hi` (the new model's matched,
     the shipped model's 0.85 as it ships): each clause with the crops it counts and whether it
     holds, by exact counts. 1 point of n is n / 100 crops."""
     c = _Crops(val_rows, printed_rows)

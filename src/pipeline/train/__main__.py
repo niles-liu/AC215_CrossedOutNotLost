@@ -120,14 +120,41 @@ def score(model_dir: Path, x: np.ndarray) -> tuple[np.ndarray, dict[str, Any]]:
     return np.concatenate(p) if p else np.zeros(0), meta
 
 
-def calibrate(rows: list[dict[str, Any]], p: np.ndarray) -> tuple[float, float]:
-    """A model's thresholds from the calibration writers' scores: real strikes and clean words."""
-    real = np.array([r["source"] != "synthetic" and r["label"] == "struck" for r in rows], bool)
-    clean = np.array([r["label"] == "clean" for r in rows], bool)
+def _sources(rows: list[dict[str, Any]]) -> tuple[dict[str, np.ndarray], np.ndarray]:
+    """Each source's real strikes among the rows (written's, GoBo's collected), and the clean words."""
+    source = np.array([r["source"] for r in rows])
+    struck = np.array([r["label"] == "struck" for r in rows], bool)
+    return {s: struck & (source == s) for s in ("written", "gobo")}, ~struck
+
+
+def thresholds(
+    rows: list[dict[str, Any]], scores: metrics.Scores, shipped: tuple[float, float]
+) -> tuple[tuple[float, float], dict[str, Any]]:
+    """The new model's (p_lo, p_hi) on the calibration writers, matched to the shipped model's
+    recall in each source at its `shipped` thresholds (ROADMAP.md), and how they were set: each
+    source's, the pooled threshold and each writer's own, reported."""
+    real, clean = _sources(rows)
+    new, old = scores["new"], scores["shipped"]
     try:
-        return metrics.calibrate(p[real], p[clean])
+        p_hi, how = metrics.matched_p_hi({s: (new[m], old[m]) for s, m in real.items()}, shipped[1])
     except ValueError as e:
-        raise StageError(f"the calibration writers can't set the thresholds: {e}") from None
+        raise StageError(f"the calibration writers can't set p_hi: {e}") from None
+    p_lo = metrics.matched_p_lo(new[clean], old[clean], shipped[0], p_hi)
+    writer = np.array([r["writer"] for r in rows])
+    strike = real["written"] | real["gobo"]
+    how["by_writer"] = {
+        w: metrics.matched_high(
+            new[strike & (writer == w)], old[strike & (writer == w)], shipped[1]
+        )
+        for w in sorted(set(writer[strike]))
+    }
+    return (p_lo, p_hi), how
+
+
+def conformal_of(rows: list[dict[str, Any]], p: np.ndarray) -> tuple[float, float] | None:
+    """A model's thresholds by the package's 0.14.0 rule on the calibration writers: reported."""
+    real, clean = _sources(rows)
+    return metrics.conformal(p[real["written"] | real["gobo"]], p[clean])
 
 
 def run(args: argparse.Namespace, out: Path) -> dict[str, Any]:
@@ -203,7 +230,9 @@ def run(args: argparse.Namespace, out: Path) -> dict[str, Any]:
         val["shipped"], _ = score(SHIPPED, x["val"])
         prn["shipped"], _ = score(SHIPPED, x["printed"])
         models = {"shipped": {k: meta[k] for k in ("version", "sha256")}}
-        shipped_cal = calibrate(rows["calibration"], cal["shipped"])
+        shipped = (shipped_meta["p_lo"], shipped_meta["p_hi"])
+        conformal = {"shipped": conformal_of(rows["calibration"], cal["shipped"])}
+        matched: dict[str, Any] | None = None
         losses: list[float] = []
         torch_used = None
         p_new: tuple[float, float] | None = None
@@ -228,7 +257,8 @@ def run(args: argparse.Namespace, out: Path) -> dict[str, Any]:
             model.export(net, out, {**shipped_meta, "version": version})
             # Thresholds from the exported file as the package scores it, then into its meta
             cal["new"], _ = score(out, x["calibration"])
-            p_new = calibrate(rows["calibration"], cal["new"])
+            p_new, matched = thresholds(rows["calibration"], cal, shipped)
+            conformal["new"] = conformal_of(rows["calibration"], cal["new"])
             training = {
                 "recipe": recipe.params(),
                 "inputs": {
@@ -237,9 +267,11 @@ def run(args: argparse.Namespace, out: Path) -> dict[str, Any]:
                     "heldout.json": inputs.HELDOUT_SHA256,
                 },
                 "calibration": {
-                    "alpha": metrics.ALPHA,
+                    "rule": "the shipped model's recall at its p_hi, matched in each source",
+                    "shipped": shipped,
                     "writers": held["calibration"],
                     "crops": len(rows["calibration"]),
+                    **matched,
                 },
                 "package_version": st.__version__,
                 "torch_version": torch_used["version"],
@@ -257,12 +289,24 @@ def run(args: argparse.Namespace, out: Path) -> dict[str, Any]:
             val["new"], meta = score(out, x["val"])
             prn["new"], _ = score(out, x["printed"])
             models["new"] = {k: meta[k] for k in ("version", "sha256")}
-        shipped = (shipped_meta["p_lo"], shipped_meta["p_hi"])
         judged = {"shipped": shipped, **({"new": p_new} if p_new else {})}
-        calibrated = {"shipped": shipped_cal, **({"new": p_new} if p_new else {})}
+        # Rule v2 again with the new model at the pooled match, and with both at the package's
+        # 0.14.0 thresholds: reported beside the judged rule, never judged
+        reported: dict[str, Any] = {"rule_at_pooled_match": None, "rule_both_conformal": None}
+        if matched is not None and matched["pooled"] is not None:
+            at = {"shipped": shipped[1], "new": matched["pooled"]}
+            reported["rule_at_pooled_match"] = metrics.rule(
+                rows["val"], val, rows["printed"], prn, at
+            )
+        if (old := conformal["shipped"]) and (new := conformal.get("new")):
+            at = {"shipped": old[1], "new": new[1]}
+            reported["rule_both_conformal"] = metrics.rule(
+                rows["val"], val, rows["printed"], prn, at
+            )
+        reported["rule_recipe_1"] = metrics.rule_recipe_1(rows["val"], val, rows["printed"], prn)
         result = {
             "params": params,
-            "thresholds": {"judged": judged, "shipped_calibrated": shipped_cal},
+            "thresholds": {"judged": judged, "matched": matched, "conformal": conformal},
             "models": models,
             "calibration": metrics.hwg_part(rows["calibration"], cal, judged),
             "hwg_val": metrics.hwg_part(rows["val"], val, judged),
@@ -270,12 +314,7 @@ def run(args: argparse.Namespace, out: Path) -> dict[str, Any]:
             "rule": metrics.rule(
                 rows["val"], val, rows["printed"], prn, {m: t[1] for m, t in judged.items()}
             ),
-            "reported": {
-                "rule_shipped_calibrated": metrics.rule(
-                    rows["val"], val, rows["printed"], prn, {m: t[1] for m, t in calibrated.items()}
-                ),
-                "rule_recipe_1": metrics.rule_recipe_1(rows["val"], val, rows["printed"], prn),
-            },
+            "reported": reported,
         }
         (out / "metrics.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
         wb.summary.update({"rule": result["rule"], "loss_by_tenth": losses})

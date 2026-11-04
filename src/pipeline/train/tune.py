@@ -3,8 +3,8 @@
 ROADMAP.md's recipe-2 protocol, config by config. It reads hwg's train/ part and printtrain only:
 never hwg's val/, the printed check or the held-out calibration writers' crops. Each config trains
 three times, on two folds' writers and pages, and is scored on the third; on each fold its threshold
-is the package's conformal threshold at alpha 0.05 on that fold's real strikes. Writes
-<out>/configs/<name>.json as each config ends, which a rerun with the same code picks up, and
+matches the shipped model's recall in each source on that fold's real strikes, as train sets p_hi.
+Writes <out>/configs/<name>.json as each config ends, which a rerun with the same code picks up, and
 <out>/tune.json: every config, each decision and the recipe chosen. Run it from a clean checkout.
 
     uv run --project src/pipeline/train python -m src.pipeline.train.tune --in data/hwg \\
@@ -28,7 +28,6 @@ from typing import Any
 
 import numpy as np
 import pdf_strikethrough as st
-from pdf_strikethrough import calibration
 
 from ..common import MANIFEST, StageError, git_commit, read_manifest, sha256_file
 from . import data, inputs, metrics
@@ -42,6 +41,7 @@ FOLDS = 3
 CODE = ("data.py", "inputs.py", "metrics.py", "model.py", "recipe.py", "tune.py", "../common.py")
 BASE = Recipe(steps=1300, real=None, printed=16, augment=False, reink=False)
 MARGIN = 2.0  # points the objective must fall by for a variant to replace an eligible incumbent
+SOURCES = ("written", "gobo")  # real strikes' sources: written's and GoBo's collected
 # The print guards' bounds, in points: recall the new model may lose, live words and decoys it may add
 PRINT_BOUNDS = {"recall": Fraction(1, 2), "live": Fraction(1, 2), "decoys": Fraction(1)}
 
@@ -57,6 +57,7 @@ class Data:
     shipped_h: np.ndarray  # the shipped model's p on each
     shipped_p: np.ndarray
     inputs: dict[str, str]  # what they are, by sha256
+    shipped_at: tuple[float, float] = (0.15, 0.85)  # the shipped model's (p_lo, p_hi), its meta's
 
 
 def load(in_dir: Path, print_train: Path) -> Data:
@@ -72,6 +73,7 @@ def load(in_dir: Path, print_train: Path) -> Data:
     hrows = [r for r, f in zip(rows, fold) if f >= 0]  # the calibration writers' never load
     prows = data.read_rows(printtrain_file, ("name", "strata", "style", "strike_type"))
     shipped = model.load_shipped(SHIPPED / "strike_verdict_cnn.onnx")
+    meta = json.loads((SHIPPED / "strike_verdict_cnn.meta.json").read_text(encoding="utf-8"))
     hx, px = data.load(in_dir / "train", hrows), data.load(print_train, prows)
     return Data(
         hx=hx,
@@ -87,6 +89,7 @@ def load(in_dir: Path, print_train: Path) -> Data:
             "printtrain/crops.jsonl": sha256_file(printtrain_file),
             "heldout.json": inputs.HELDOUT_SHA256,
         },
+        shipped_at=(meta["p_lo"], meta["p_hi"]),
     )
 
 
@@ -135,21 +138,24 @@ def gap(result: dict[str, Any]) -> Fraction:
 
 
 def judge(d: Data, p: np.ndarray, pp: np.ndarray) -> dict[str, Any]:
-    """A config's out-of-fold scores against the shipped model's at 0.85: the objective, per fold
-    too, the guards, and diagnostics."""
+    """A config's out-of-fold scores against the shipped model's at its p_hi: the objective, per
+    fold too, the guards, and diagnostics. Each fold's threshold is matched to the shipped model's
+    recall in each source on that fold's real strikes, as train sets p_hi; both models call on p
+    rounded to 3 decimals, as the package does."""
     source = np.array([r["source"] for r in d.hrows])
     struck = np.array([r["label"] == "struck" for r in d.hrows])
     real = struck & (source != "synthetic")
-    need = math.ceil(1 / metrics.ALPHA) - 1
-    if short := [f for f in range(FOLDS) if (real & (d.hfold == f)).sum() < need]:
-        raise StageError(f"folds {short} hold under {need} real strikes, too few for a threshold")
-    t = np.array(
-        [
-            calibration.conformal_threshold(p[real & (d.hfold == f)], alpha=metrics.ALPHA)
-            for f in range(FOLDS)
-        ]
-    )
-    called, shipped = p >= t[d.hfold], d.shipped_h >= 0.85
+    at = d.shipped_at[1]
+    matched = []
+    for f in range(FOLDS):
+        here = real & (d.hfold == f)
+        strikes = {s: (p[here & (source == s)], d.shipped_h[here & (source == s)]) for s in SOURCES}
+        try:
+            matched.append(metrics.matched_p_hi(strikes, at))
+        except ValueError as e:
+            raise StageError(f"fold {f} can't set a threshold: {e}") from None
+    t = np.array([threshold for threshold, _ in matched])
+    called, shipped = metrics.as_called(p) >= t[d.hfold], metrics.as_called(d.shipped_h) >= at
     written_clean, gobo_clean = (source == "written") & ~struck, (source == "synthetic") & ~struck
 
     def counts(mask: np.ndarray) -> list[int]:
@@ -162,13 +168,13 @@ def judge(d: Data, p: np.ndarray, pp: np.ndarray) -> dict[str, Any]:
 
     every = np.ones(len(p), bool)
     recall = {}
-    for s in ("written", "gobo"):
+    for s in SOURCES:
         m = struck & (source == s)
         n, new, old = int(m.sum()), int(called[m].sum()), int(shipped[m].sum())
         recall[s] = {"n": n, "new": new, "shipped": old, "holds": new >= old - _slack(n)}
     pstruck = np.array([r["label"] == "struck" for r in d.prows])
     decoy = np.array([any(s in metrics.DECOYS for s in r["strata"]) for r in d.prows])
-    pcalled, pshipped = pp >= t[d.pfold], d.shipped_p >= 0.85
+    pcalled, pshipped = metrics.as_called(pp) >= t[d.pfold], metrics.as_called(d.shipped_p) >= at
 
     def change(mask: np.ndarray) -> dict[str, int]:
         return {
@@ -202,7 +208,8 @@ def judge(d: Data, p: np.ndarray, pp: np.ndarray) -> dict[str, Any]:
         # [written clean called struck, of, GoBo clean called struck, of]: adoption reads these
         "objective_counts": counts(every),
         "objective_counts_by_fold": by_fold,
-        "thresholds": [round(float(v), 6) for v in t],
+        "thresholds": [float(v) for v in t],  # on the 3-decimal scale already
+        "matched": [how for _, how in matched],
         **counted,
         "guards": guards,
         "eligible": all(guards.values()),
