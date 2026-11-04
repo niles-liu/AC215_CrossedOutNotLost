@@ -51,6 +51,14 @@ def prepare(image_bytes: bytes) -> np.ndarray:
     return out
 
 
+def pixels_sha256(pixels: np.ndarray) -> str:
+    """The crop as the model sees it. Its PNG's bytes vary with the zlib build, its pixels don't;
+    crops.jsonl carries this, so the manifest's hash of crops.jsonl pins every crop."""
+    h = hashlib.sha256(f"{pixels.shape[0]}x{pixels.shape[1]}:".encode())
+    h.update(np.ascontiguousarray(pixels, dtype=np.uint8).tobytes())
+    return h.hexdigest()
+
+
 def run(out: Path, zip_path: Path, split_path: Path | None = None) -> dict[str, Any]:
     split_path = split_path or data.SPLIT
     if not split_path.exists():
@@ -112,7 +120,8 @@ def run(out: Path, zip_path: Path, split_path: Path | None = None) -> dict[str, 
             if rec["dropped"] or rec["part"] not in crop_rows:
                 continue
             crop = f"crops/{rec['sha256'][:16]}.png"
-            Image.fromarray(prepare(zf.read(r.member))).save(out / rec["part"] / crop)
+            pixels = prepare(zf.read(r.member))
+            Image.fromarray(pixels).save(out / rec["part"] / crop)
             crop_rows[rec["part"]].append(
                 {
                     "crop": crop,
@@ -121,6 +130,7 @@ def run(out: Path, zip_path: Path, split_path: Path | None = None) -> dict[str, 
                     "writer": r.writer,
                     "strike_type": r.strike_type,
                     "sha256": rec["sha256"],
+                    "pixels_sha256": pixels_sha256(pixels),
                     "name": f"{r.subset}/{r.name}",
                 }
             )

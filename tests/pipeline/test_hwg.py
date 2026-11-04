@@ -197,7 +197,8 @@ def test_stage(hwg_zip, tmp_path):
             assert part_of[c["writer"]] == part
             assert c["strike_type"] != "circled"
             assert c["label"] in ("struck", "clean")
-            assert (out / part / c["crop"]).exists()
+            pixels = np.asarray(Image.open(out / part / c["crop"]))
+            assert hwg.pixels_sha256(pixels) == c["pixels_sha256"]
     digests = [c["sha256"] for crops in kept.values() for c in crops]
     assert len(digests) == len(set(digests))
 
