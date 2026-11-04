@@ -8,6 +8,7 @@ CLUSTER_NAME="climate-data-rescue"
 REPO_NAME="climate-data-rescue"
 IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO_NAME}/app:latest"
 BUCKET_NAME="ac215-group8-climate-uploads"
+KEY_SECRET="climate-data-rescue-api-keys"
 
 echo "==> Setting project to ${PROJECT_ID}"
 gcloud config set project "${PROJECT_ID}"
@@ -60,6 +61,12 @@ gcloud container clusters create "${CLUSTER_NAME}" \
 
 echo "==> Getting cluster credentials"
 gcloud container clusters get-credentials "${CLUSTER_NAME}" --zone="${ZONE}"
+
+echo "==> Creating the API key secret (if not exists)"
+if ! kubectl get secret "${KEY_SECRET}" >/dev/null 2>&1; then
+  kubectl create secret generic "${KEY_SECRET}" --from-literal=API_KEYS="$(openssl rand -hex 24)"
+fi
+echo "    Read the key with: kubectl get secret ${KEY_SECRET} -o jsonpath='{.data.API_KEYS}' | base64 -d"
 
 echo "==> Deploying to GKE"
 kubectl apply -k k8s/

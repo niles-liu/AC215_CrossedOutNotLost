@@ -1,4 +1,5 @@
 import asyncio
+import hmac
 import json
 import logging
 import multiprocessing
@@ -11,9 +12,10 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, BinaryIO
 
-from fastapi import FastAPI, HTTPException, Request, UploadFile
+from fastapi import FastAPI, HTTPException, Request, Security, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.security import APIKeyHeader
 from fastapi.staticfiles import StaticFiles
 
 from model.detect import DetectResult, Passage, StruckWord
@@ -49,6 +51,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         extra={
             "app_env": os.environ.get("APP_ENV", "development"),
             "log_level": os.environ.get("LOG_LEVEL", "info"),
+            "api_key_required": bool(_api_keys()),
         },
     )
     yield
@@ -62,9 +65,38 @@ app = FastAPI(
 )
 
 
+def _api_keys() -> list[str]:
+    """API_KEYS is comma-separated so a key can be rotated; unset, the API is open."""
+    return [k for k in os.environ.get("API_KEYS", "").split(",") if k.strip()]
+
+
+def _key_ok(given: str | None) -> bool:
+    keys = _api_keys()
+    if not keys:
+        return True
+    given_b = (given or "").encode()
+    return any(hmac.compare_digest(given_b, k.strip().encode()) for k in keys)
+
+
+# The key is checked in middleware, not a dependency, so a refused upload is answered before its
+# body is read. This dependency only puts the header in OpenAPI, for /docs' Authorize button.
+api_key_header = Security(APIKeyHeader(name="X-API-Key", auto_error=False))
+PROTECTED = {"/api/upload", "/api/detect"}
+
+
 # Registered before log_requests, so it runs inside it and its refusals are logged too.
 @app.middleware("http")
-async def limit_body_size(request: Request, call_next: Any) -> Any:
+async def guard_posts(request: Request, call_next: Any) -> Any:
+    if (
+        request.method == "POST"
+        and request.url.path in PROTECTED
+        and not _key_ok(request.headers.get("x-api-key"))
+    ):
+        return JSONResponse(
+            {"detail": "Missing or invalid API key"},
+            status_code=401,
+            headers={"WWW-Authenticate": "ApiKey"},
+        )
     if request.method == "POST" and request.url.path == "/api/upload":
         limit, too_large = MAX_UPLOAD_MB * 1024 * 1024, f"Upload is larger than {MAX_UPLOAD_MB} MB"
     elif request.method == "POST" and request.url.path == "/api/detect":
@@ -219,7 +251,11 @@ def _detect_file(filename: str, ext: str, file: BinaryIO) -> DetectResult:
     )
 
 
-@app.post("/api/detect", summary="Detect struck-through words in a scan or PDF")
+@app.post(
+    "/api/detect",
+    summary="Detect struck-through words in a scan or PDF",
+    dependencies=[api_key_header],
+)
 async def detect(file: UploadFile) -> DetectResult:
     global _detect_pending
     filename = file.filename or "upload"
@@ -251,7 +287,7 @@ async def detect(file: UploadFile) -> DetectResult:
     return result
 
 
-@app.post("/api/upload")
+@app.post("/api/upload", dependencies=[api_key_header])
 def upload(files: list[UploadFile]) -> Batch:
     if len(files) > MAX_FILES:
         raise HTTPException(413, f"At most {MAX_FILES} files per upload")
