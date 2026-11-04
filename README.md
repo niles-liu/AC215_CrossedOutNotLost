@@ -90,6 +90,19 @@ GIT_COMMIT=$(git rev-parse HEAD) docker compose up --build
 See [`src/pipeline/README.md`](src/pipeline/README.md) for stage details, data layout and local
 run commands. Pipeline data is versioned with DVC (GCS remote `gs://ac215-group8-pipeline-data`).
 
+## Experiment Tracking
+
+Training runs log to Weights & Biases: team `wilpappi-harvard-university` (organization
+`wilpappi-harvard-university-org`), project `climate-data-rescue`. Put the team's service-account
+key in `.env` as `WANDB_API_KEY`; without it, runs log offline to `wandb/` and `wandb sync`
+uploads them later. Stages start runs with `init_run` from `src/pipeline/tracking.py`, which
+records the commit. To check the setup:
+
+```bash
+uv sync --group deploy --group tracking
+uv run --env-file .env python -m src.pipeline.tracking   # prints the smoke run's URL
+```
+
 ## Deployment
 
 The app image is a multi-stage build with production dependencies only. It serves `app:app` with

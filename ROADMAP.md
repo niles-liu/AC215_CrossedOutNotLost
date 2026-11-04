@@ -45,8 +45,11 @@ model on 11/3.
       doubled warnings and its tracebacks on some damaged images.
 - **Wilson:**
   - MS2's leftover `uv run dvc push`, until `uv run dvc status -c` reports `data/ingest` in sync.
-  - W&B: the team's project, its key in Secret Manager.
-    - Note: name the project and the env vars the code reads (`WANDB_API_KEY`, `WANDB_PROJECT`).
+  - W&B: the key in Secret Manager.
+    - Note: the project is set up: team `wilpappi-harvard-university`, project
+      `climate-data-rescue`, runs started with `src/pipeline/tracking.py`'s `init_run`, which
+      reads `WANDB_API_KEY` (and `WANDB_ENTITY` / `WANDB_PROJECT` to override). Secret Manager's
+      API is not yet enabled on `ac215-group8`.
       Vertex can't inject a secret as an env var, so the submit script fetches the key and passes
       it, with `GIT_COMMIT`. The evidence run must log online.
   - A Vertex AI custom training job (the image in Artifact Registry, a submit script, one run

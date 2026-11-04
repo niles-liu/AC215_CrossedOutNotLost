@@ -29,6 +29,7 @@ Application repo (not a publishable Python package). Python 3.14+, managed with 
 - Default (`[project.dependencies]`): core runtime — numpy, pillow, scipy, onnxruntime
 - `dev`: ruff (pinned 0.16.10), pytest, mypy — local development only
 - `deploy`: gunicorn, uvicorn, fastapi and the detector (`pdf-strikethrough-detect[rapidocr]`) — production serving and the API tests
+- `tracking`: wandb — experiment tracking (`src/pipeline/tracking.py`)
 - `frontier`: provider SDKs (anthropic, google-genai, openai) — benchmark experiments
 
 Add deps with `uv add <pkg>` (core) or `uv add --group <group> <pkg>`.
@@ -79,6 +80,10 @@ Credential files (e.g. a GCP service-account JSON) go in `../secrets/`, outside 
 Uploads go to the bucket named by `GCS_BUCKET`; unset, they go to `UPLOAD_DIR` (default
 `_uploads/`), so the app runs with no cloud credentials. On GKE the pod writes the bucket as the
 `climate-data-rescue` KSA through Workload Identity; the node's own storage scope is read-only.
+W&B runs (`src/pipeline/tracking.py`) read `WANDB_API_KEY` (the team's service-account key; unset,
+runs log offline) and log to team `wilpappi-harvard-university` (in the
+`wilpappi-harvard-university-org` organization, which W&B does not log to directly), project
+`climate-data-rescue`; `WANDB_ENTITY` / `WANDB_PROJECT` override them.
 
 ## Pipeline
 

@@ -18,6 +18,7 @@ venv/
 *.onnx
 
 runs/
+wandb/
 data/*
 !data/.gitignore
 !data/*.dvc

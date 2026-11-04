@@ -36,6 +36,9 @@ frontier = [
     "openai>=1.50",
     "httpx>=0.27",
 ]
+tracking = [
+    "wandb>=0.31.0",
+]
 
 [tool.uv]
 cache-keys = [{ file = "pyproject.toml" }]
