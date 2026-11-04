@@ -40,9 +40,8 @@ SNAP = 245
 def prepare(image_bytes: bytes) -> np.ndarray:
     """Grey as the package greys a page (alpha over white, colour by luminance), paper snapped to
     white, then padded with white above and below."""
-    with Image.open(io.BytesIO(image_bytes)) as im:
-        if im.mode not in ("L", "LA", "RGB", "RGBA"):
-            im = im.convert("RGBA")
+    with Image.open(io.BytesIO(image_bytes)) as f:
+        im = f if f.mode in ("L", "LA", "RGB", "RGBA") else f.convert("RGBA")
         grey = to_gray_u8(np.array(im))
     grey = np.where(grey >= SNAP, 255, grey).astype(np.uint8)
     pad = round(PAD_FRAC * grey.shape[0])

@@ -76,16 +76,17 @@ def run(zip_path: Path, rule_path: Path | None = None, split_path: Path | None =
     data.check_md5(zip_path)
     with zipfile.ZipFile(zip_path) as zf:
         rows = data.read_rows(zf)
+    writers = assign(rows, rule)
     split = {
         "dataset": f"zenodo:{data.ZENODO_DOI} md5:{data.EXPECTED_MD5}",
         "rule": rule,
-        "writers": assign(rows, rule),
+        "writers": writers,
     }
     split_path.write_text(json.dumps(split, indent=2) + "\n", encoding="utf-8")
     log.info(
         "%s: %s",
         split_path,
-        ", ".join(f"{len(ws)} {p} writers" for p, ws in split["writers"].items()),
+        ", ".join(f"{len(ws)} {p} writers" for p, ws in writers.items()),
     )
     return split
 
