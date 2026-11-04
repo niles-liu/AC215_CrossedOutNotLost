@@ -1,7 +1,10 @@
 import csv
+import hashlib
+import http.client
 import io
 import json
 import zipfile
+from urllib.error import URLError
 
 import numpy as np
 import pytest
@@ -134,8 +137,6 @@ def hwg_zip(tmp_path, monkeypatch):
 
 
 def data_md5(path):
-    import hashlib
-
     return hashlib.md5(path.read_bytes()).hexdigest()
 
 
@@ -239,3 +240,58 @@ def test_wrong_zip_is_refused(hwg_zip, tmp_path, monkeypatch):
     zip_path, _ = hwg_zip
     monkeypatch.setattr(data, "EXPECTED_MD5", "0" * 32)
     assert draw.main(["--zip", str(zip_path)]) == 2
+
+
+def test_without_a_zip_the_stage_downloads_it(hwg_zip, tmp_path, monkeypatch, caplog):
+    zip_path, _ = hwg_zip
+    draw.run(zip_path)
+    asked = []
+
+    def serve(body):
+        def fake_urlopen(url, timeout):
+            asked.append((url, timeout))
+            return io.BytesIO(body)
+
+        return fake_urlopen
+
+    monkeypatch.setattr(hwg, "urlopen", serve(zip_path.read_bytes()))
+    assert hwg.main(["--out", str(tmp_path / "out")]) == 0
+    assert asked == [(data.ZENODO_URL, hwg.TIMEOUT)]  # a stalled download fails, never hangs
+    assert read_jsonl(tmp_path / "out" / "train" / "crops.jsonl")
+    monkeypatch.setattr(hwg, "urlopen", serve(zip_path.read_bytes()[:1000]))  # cut short
+    assert hwg.main(["--out", str(tmp_path / "short")]) == 2
+    assert "zip md5 is" in caplog.text and not (tmp_path / "short").exists()
+
+
+class _Failing(io.BytesIO):
+    def __init__(self, error):
+        super().__init__(b"")
+        self.error = error
+
+    def read(self, *args):
+        raise self.error
+
+
+@pytest.mark.parametrize(
+    "fails",
+    [
+        URLError("no route to host"),  # refused before any byte
+        _Failing(TimeoutError("timed out")),  # stalled mid-download
+        _Failing(http.client.IncompleteRead(b"")),  # a chunked body cut short
+    ],
+)
+def test_a_failed_download_is_refused_with_its_reason(
+    fails, hwg_zip, tmp_path, monkeypatch, caplog
+):
+    zip_path, _ = hwg_zip
+    draw.run(zip_path)
+
+    def fake_urlopen(url, timeout):
+        if isinstance(fails, Exception):
+            raise fails
+        return fails
+
+    monkeypatch.setattr(hwg, "urlopen", fake_urlopen)
+    assert hwg.main(["--out", str(tmp_path / "out")]) == 2
+    assert "downloading the zip from Zenodo failed" in caplog.text
+    assert not (tmp_path / "out").exists()

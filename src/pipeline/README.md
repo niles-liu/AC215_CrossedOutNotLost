@@ -62,7 +62,9 @@ file changes:
    /path/to/the.zip]` writes `train/` and `val/` in the package's training layout (`crops.jsonl`
    beside `crops/`), `rows.jsonl` (every gt.csv row, its writer and part, and why it was dropped
    if it was) and `manifest.json`. The test writers get no crops. In a container:
-   `python -m pipeline.hwg --out /data/hwg`, which downloads the zip.
+   `python -m pipeline.hwg --out /data/hwg`, which downloads the 401 MB zip from zenodo.org (the
+   step's one network need) and checks its md5; a failed or stalled download exits 2 with the
+   reason. It writes 414 MB in 64,550 files, in about a minute once the zip is in.
 
 Each `crops.jsonl` row carries `pixels_sha256`, so the manifest's hash of `crops.jsonl` pins every
 crop. The pixels depend a little on the machine: the package greys a colour image with
