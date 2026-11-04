@@ -1045,6 +1045,28 @@ def test_calls_are_made_on_p_rounded_to_3_decimals_as_the_package_does():
     assert got["at_p_hi"]["shipped"] == 0.25 and got["between"]["shipped"] == 0.25
 
 
+def test_the_rule_calls_on_p_rounded_as_the_package_does():
+    val_rows = [
+        {"source": "written", "label": "clean"},
+        {"source": "synthetic", "label": "clean"},
+        {"source": "written", "label": "struck"},
+        {"source": "gobo", "label": "struck"},
+    ]
+    edge = 0.84951  # called struck at 0.85: the package compares round(p, 3)
+    val = {"shipped": np.array([edge, 0.1, edge, 0.9]), "new": np.array([0.1, 0.1, 0.9, 0.9])}
+    printed_rows = [
+        {"label": "struck", "strata": ["E1"]},
+        {"label": "clean", "strata": []},
+        {"label": "clean", "strata": ["N2"]},
+    ]
+    prn = {"shipped": np.array([edge, edge, 0.1]), "new": np.array([0.9, 0.1, 0.1])}
+    got = metrics.rule(val_rows, val, printed_rows, prn, {"shipped": 0.85, "new": 0.5})
+    assert got["handwriting_false_struck"]["written"]["shipped"] == 1
+    assert got["handwriting_recall"]["written"]["shipped"] == 1
+    assert got["print_recall"]["shipped"] == 1
+    assert got["print_false_struck"]["pooled"]["shipped"] == 1
+
+
 def test_matched_thresholds_catch_as_many_as_the_shipped_model():
     new = np.array([0.95, 0.9, 0.81234, 0.6, 0.2])
     shipped = np.array([0.9, 0.86, 0.5, 0.95, 0.1])  # three called at 0.85
@@ -1054,6 +1076,8 @@ def test_matched_thresholds_catch_as_many_as_the_shipped_model():
     tied = np.array([0.7, 0.7, 0.7, 0.1])
     assert metrics.matched_high(tied, np.array([0.9, 0.1, 0.1, 0.1]), 0.85) == 0.7  # all 3 called
     assert metrics.matched_low(new, shipped, 0.15) == 0.2  # the shipped model calls one clean
+    at_edge = np.array([0.9, 0.86, 0.5, 0.1504, 0.1])  # 0.1504 is called as 0.15: clean too
+    assert metrics.matched_low(new, at_edge, 0.15) == 0.6
     assert metrics.matched_low(new, shipped + 0.5, 0.15) == 0.0  # none: nothing called clean
     assert metrics.matched_p_lo(new, np.zeros(5), 0.15, 0.5) == 0.5  # at most p_hi
 
@@ -1244,9 +1268,13 @@ def test_tune_judges_each_fold_at_its_threshold_and_the_shipped_model_at_its_p_h
     # GoBo's strikes at 0.8: above every threshold but under 0.85, so the shipped model catches
     # none of them as it ships, and GoBo sets no bound
     d.shipped_h = np.where(written, 0.9, np.where(gobo, 0.8, 0.5))
+    edge = 0.84951  # called at 0.85, as the package compares round(p, 3)
+    d.shipped_h[np.flatnonzero(written)[0]] = edge
     pstruck = np.array([r["label"] == "struck" for r in d.prows])
     pp = np.where(pstruck, 0.95, np.where(d.pfold == 0, 0.2, 0.0))  # live words over fold 0's
+    pp[np.flatnonzero(~pstruck & (d.pfold == 0))[0]] = 0.09951  # called at fold 0's 0.1
     d.shipped_p = np.where(pstruck, 0.9, 0.5)
+    d.shipped_p[np.flatnonzero(~pstruck)[0]] = edge
     got = tune.judge(d, p, pp)
     assert got["thresholds"] == [0.1, 0.4, 0.7]
     assert [m["set_by"] for m in got["matched"]] == ["written"] * 3
@@ -1263,8 +1291,9 @@ def test_tune_judges_each_fold_at_its_threshold_and_the_shipped_model_at_its_p_h
     assert got["objective_by_fold"] == [100.0, 0.0, 0.0]
     live = ~pstruck
     new_live = int((live & (d.pfold == 0)).sum())
-    assert got["print"]["live"] == {"n": int(live.sum()), "new": new_live, "shipped": 0}
+    assert got["print"]["live"] == {"n": int(live.sum()), "new": new_live, "shipped": 1}
     assert got["print"]["recall"]["shipped"] == int(pstruck.sum())
+    assert got["recall"]["written"] == {"n": 21, "new": 21, "shipped": 21, "holds": True}
     assert got["recall"]["gobo"] == {"n": 7, "new": 7, "shipped": 0, "holds": True}
     assert got["written_minus_gobo_clean_logit"] > 0
     d.shipped_at = (0.15, 0.75)  # a shipped model whose meta says 0.75 catches GoBo's at 0.8
