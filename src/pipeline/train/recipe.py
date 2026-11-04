@@ -23,15 +23,18 @@ DECOYS = ("N2", "N2b", "N3")  # live words underlined, underlined at the baselin
 
 @dataclass(frozen=True)
 class Recipe:
-    steps: int = 1300
+    """The defaults are the recipe tune chose at cfcf8ac (4-steps2600), which the verdict run
+    trains; tune.BASE is the search's config 0."""
+
+    steps: int = 2600
     lr: float = 1e-4  # Adam's, at step 0
     batch: int = 64
     seed: int = 0
-    real: int | None = None  # real crops a batch; None: hwg's crops drawn uniformly
+    real: int | None = 24  # real crops a batch; None: hwg's crops drawn uniformly
     written_clean: float | None = 0.25  # of the real draws; None: as many as the real crops hold
-    printed: int = 16  # print crops a batch
-    augment: bool = False
-    reink: bool = False  # synthetic strikes inked as their word is
+    printed: int = 24  # print crops a batch
+    augment: bool = True
+    reink: bool = True  # synthetic strikes inked as their word is
 
     def __post_init__(self) -> None:
         if not 0 <= self.printed < self.batch:

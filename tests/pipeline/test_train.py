@@ -36,7 +36,12 @@ from src.pipeline.train import recipe as R  # noqa: E402
 REPO = Path(__file__).resolve().parents[2]
 SHIPPED_ONNX = inputs.SHIPPED / "strike_verdict_cnn.onnx"
 SHIPPED_META = json.loads((inputs.SHIPPED / "strike_verdict_cnn.meta.json").read_text("utf-8"))
-TINY = ("--steps", "3", "--batch", "8", "--print-per-batch", "2")
+# A small recipe, every knob named, so a test means the same whatever train's defaults are
+SMALL = (
+    *("--batch", "8", "--print-per-batch", "2"),
+    *("--real", "uniform", "--no-augment", "--no-reink"),
+)
+TINY = ("--steps", "3", *SMALL)
 
 
 @pytest.fixture(autouse=True)
@@ -270,7 +275,7 @@ def test_inside_fit_reinking_never_shifts_hwgs_draws(monkeypatch):
 
 def test_fit_follows_the_cosine_step_by_step():
     lrs = []
-    recipe = R.Recipe(steps=5, batch=8, printed=2)
+    recipe = R.Recipe(steps=5, batch=8, printed=2, real=None, augment=False, reink=False)
     model.fit(
         model.load_shipped(SHIPPED_ONNX),
         _hwg(),
@@ -320,7 +325,7 @@ def test_the_hwg_draws_take_real_crops_and_written_clean_at_their_counts():
     real = source[flat] != "synthetic"
     assert real.sum() == 1200
     assert ((source[flat] == "written") & (y[flat] == 0)).sum() == 300
-    uniform = R.hwg_draws(R.Recipe(printed=16), source, y, np.random.default_rng(0))
+    uniform = R.hwg_draws(R.Recipe(real=None, printed=16), source, y, np.random.default_rng(0))
     assert sorted(np.concatenate([uniform() for _ in range(125)])) == sorted(list(range(125)) * 48)
 
 
@@ -411,20 +416,21 @@ def test_a_recipe_the_crops_cant_feed_is_named():
     _, rows = _hwg()
     synthetic = [r for r in rows if r["source"] == "synthetic"]
     _, prows = _print()
-    assert R.shortfall(R.Recipe(), rows, prows) is None
-    assert "no print crop" in R.shortfall(R.Recipe(), rows, [])
-    assert "no synthetic" in R.shortfall(R.Recipe(), [r for r in rows if r not in synthetic], prows)
+    uniform = R.Recipe(real=None)
+    assert R.shortfall(uniform, rows, prows) is None
+    assert "no print crop" in R.shortfall(uniform, rows, [])
+    assert "no synthetic" in R.shortfall(uniform, [r for r in rows if r not in synthetic], prows)
     assert "real draws need" in R.shortfall(R.Recipe(real=4), synthetic, prows)
     assert R.shortfall(R.Recipe(real=4, written_clean=None), rows, prows) is None
     live = [r for r in prows if r["label"] != "struck"]
-    for recipe in (R.Recipe(), R.Recipe(real=4)):
+    for recipe in (uniform, R.Recipe(real=4)):
         assert "need a live crop and a struck one" in R.shortfall(recipe, rows, live)
         assert "need a live crop and a struck one" in R.shortfall(
             recipe, rows, [r for r in prows if r not in live]
         )
         assert R.shortfall(dataclasses.replace(recipe, printed=0), rows, live) is None
     outside = [{**r, "style": "", "strike_type": "E1"} for r in prows if r not in live]
-    assert "need a live crop" in R.shortfall(R.Recipe(), rows, live + outside)
+    assert "need a live crop" in R.shortfall(uniform, rows, live + outside)
     with pytest.raises(ValueError):
         R.Mix([])
     with pytest.raises(ValueError):
@@ -494,6 +500,18 @@ def test_a_fitted_model_carries_its_calibrated_thresholds(stage, held, shipped_0
     assert stage(*TINY, "--seed", "3")[0] == 0
     rerun = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
     assert rerun["outputs"] == manifest["outputs"]
+
+
+def test_the_defaults_run_end_to_end(stage, held, shipped_07):
+    """The verdict run's recipe, train's defaults, through the stage but for its steps and,
+    since the fake fit holds no written clean word, written's share of the real draws."""
+    code, out = stage("--steps", "3", "--written-clean", "natural")
+    assert code == 0
+    want = {**R.Recipe().params(), "steps": 3, "written_clean": None}
+    manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["params"] == {**want, "limit": None}
+    meta = json.loads((out / "strike_verdict_cnn.meta.json").read_text(encoding="utf-8"))
+    assert meta["training"]["recipe"] == want
 
 
 def test_the_thresholds_match_the_shipped_models_recall_on_the_calibration_writers(
@@ -595,7 +613,8 @@ def test_limit_draws_each_input_on_its_own(stage, hwg_copy):
 
 
 def test_a_recipe_the_inputs_cant_feed_is_refused(stage, caplog):
-    code, out = stage(*TINY, "--real", "2")  # the fit holds no written clean word
+    # the fit holds no written clean word for a quarter of the real draws to come from
+    code, out = stage(*TINY, "--real", "2", "--written-clean", "0.25")
     assert code == 2 and not out.exists()
     assert "the real draws need written's clean crops" in caplog.text
 
@@ -942,7 +961,7 @@ def _no_run(*args, **kwargs):
 )
 def test_a_wandb_failure_is_refused(init, steps, reason, stage, shipped_07, monkeypatch, caplog):
     monkeypatch.setattr(train, "init_run", init)  # shipped_07: so a fit gets as far as its log
-    code, out = stage("--steps", steps, "--batch", "8", "--print-per-batch", "2")
+    code, out = stage("--steps", steps, *SMALL)
     assert code == 2 and not out.exists()
     assert reason in caplog.text
 
@@ -1269,7 +1288,8 @@ def test_tune_cross_validates_every_crop_out_of_fold(monkeypatch):
         return real_fit(net, hwg, printed, recipe, **kw)
 
     monkeypatch.setattr(model, "fit", spy)
-    got = tune.cross_validate(d, R.Recipe(steps=2, batch=8, printed=2))
+    recipe = R.Recipe(steps=2, batch=8, printed=2, real=None, augment=False, reink=False)
+    got = tune.cross_validate(d, recipe)
     for f, (writers, pages) in enumerate(trained):
         held_out = {r["writer"] for r, g in zip(d.hrows, d.hfold) if g == f}
         assert writers and not writers & held_out
@@ -1536,6 +1556,12 @@ def test_adoption_is_decided_on_exact_counts():
     assert tune.exact([0, 0, 1, 2]) == 25  # a share with no word counts 0
 
 
+def test_the_base_is_roadmaps_config_0_whatever_recipes_defaults():
+    want = {"steps": 1300, "lr": 1e-4, "batch": 64, "seed": 0, "real": None}
+    want |= {"written_clean": 0.25, "printed": 16, "augment": False, "reink": False}
+    assert tune.BASE.params() == want  # as the search at cfcf8ac ran it
+
+
 def test_the_search_runs_roadmaps_stages_in_order():
     seen = []
 
@@ -1742,11 +1768,17 @@ def test_tunes_command_line_refuses_with_one_line(printtrain_out, tmp_path, monk
     assert tune.main(argv) == 2 and "no onnx here" in caplog.text
 
 
+def test_the_defaults_are_the_recipe_the_search_chose():
+    chosen = {"steps": 2600, "lr": 1e-4, "batch": 64, "seed": 0, "real": 24}
+    chosen |= {"written_clean": 0.25, "printed": 24, "augment": True, "reink": True}
+    assert R.Recipe().params() == chosen  # tune.json's choice at cfcf8ac: 4-steps2600
+
+
 def test_the_flags_build_the_recipe():
     paths = ["--in", "a", "--printed", "b", "--print-train", "c", "--out", "d"]
     assert train.parse_args(paths).recipe == R.Recipe()
     flags = ["--steps", "7", "--lr", "0.001", "--batch", "32", "--seed", "5", "--real", "12"]
-    flags += ["--written-clean", "natural", "--print-per-batch", "8", "--augment", "--reink"]
+    flags += ["--written-clean", "natural", "--print-per-batch", "8", "--no-augment", "--no-reink"]
     assert train.parse_args(paths + flags).recipe == R.Recipe(
         steps=7,
         lr=0.001,
@@ -1755,9 +1787,10 @@ def test_the_flags_build_the_recipe():
         real=12,
         written_clean=None,
         printed=8,
-        augment=True,
-        reink=True,
+        augment=False,
+        reink=False,
     )
+    assert train.parse_args([*paths, "--real", "uniform"]).recipe.real is None
     assert train.parse_args([*paths, "--real", "4", "--written-clean", "0.4"]).recipe == R.Recipe(
         real=4, written_clean=0.4
     )

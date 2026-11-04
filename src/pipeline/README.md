@@ -123,18 +123,18 @@ the package's loader, set the new model's `p_hi` and `p_lo` in its meta. `p_hi` 
 threshold at which the new model catches as many of their real strikes as the shipped model does at
 0.85, in each source (written's, GoBo's), on p rounded to 3 decimals as the package calls; `p_lo`
 matches the shipped model's clean calls at 0.15 the same way. A calibration set the shipped model
-catches none of is refused. The other 29 writers and
-`printtrain` make up the fit. Each batch of `--batch` crops takes `--print-per-batch` print crops,
-stratified within each class, and the rest from `hwg`: uniformly, or `--real N` of them from the
-real crops (`--written-clean` of those from written's clean words); `--reink` inks HWG's
-near-black synthetic strikes as dark as their word, and `--augment` varies ink, blur, noise and a
-vertical shift. Adam runs `--steps` steps from `--lr`, decayed to 0 along a cosine, with plain BCE;
-BatchNorm stays the identity the shipped file folded into its convs, and `--seed` seeds every
-draw. The defaults are recipe 2's base config until `tune` has chosen (below), and are set to its
-choice before the verdict run. `--limit N` draws at most N crops of each
-input but the calibration writers' for a quick run, and `--steps 0` trains nothing and scores the
-shipped model alone. A crop by one of G3's test writers, a writer the held-out draw never saw, and
-a `printtrain` built against another check are refused.
+catches none of is refused. The other 29 writers and `printtrain` make up the fit. Each batch of
+`--batch` crops takes `--print-per-batch` print crops, stratified within each class, and the rest
+from `hwg`: uniformly (`--real uniform`), or `--real N` of them from the real crops
+(`--written-clean` of those from written's clean words); `--reink` inks HWG's near-black synthetic
+strikes as dark as their word, and `--augment` varies ink, blur, noise and a vertical shift. Adam
+runs `--steps` steps from `--lr`, decayed to 0 along a cosine, with plain BCE; BatchNorm stays the
+identity the shipped file folded into its convs, and `--seed` seeds every draw. The defaults are
+the recipe `tune` chose (below): 24 print crops, 24 real crops (a quarter of them written's clean
+words) and 16 synthetic ones a batch, re-inked and augmented, for 2,600 steps. `--limit N` draws at
+most N crops of each input but the calibration writers' for a quick run, and `--steps 0` trains
+nothing and scores the shipped model alone. A crop by one of G3's test writers, a writer the
+held-out draw never saw, and a `printtrain` built against another check are refused.
 
 It writes `strike_verdict_cnn.onnx` and its `.meta.json` (point the package at them with
 `PDF_STRIKETHROUGH_MODEL_DIR`), `metrics.json` and `manifest.json` (the inputs' sha256s, the
@@ -172,3 +172,9 @@ with every config, each stage's decision and the recipe chosen:
 uv run --project src/pipeline/train python -m src.pipeline.train.tune --in data/hwg \
     --print-train data/printtrain --out data/tune
 ```
+
+On this Mac, at `cfcf8ac`, it took 45 minutes at 6.7 GB and chose `4-steps2600`, `train`'s
+defaults. Out of fold, at thresholds matched on each fold, it called 1 of written's 84 clean words
+struck and 5,876 of GoBo's 20,363, where the shipped model at 0.85 calls 34 and 8,549, and 24 of
+13,229 live print words and 6 of 1,790 decoys, where the shipped model calls 6 and 4. ROADMAP.md
+records each stage's decision. `tune.BASE` stays the search's config 0.

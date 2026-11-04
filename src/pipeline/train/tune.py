@@ -39,7 +39,18 @@ log = logging.getLogger("pipeline.train.tune")
 FOLDS = 3
 # What a config's result depends on, besides its recipe and inputs: a change here runs it again
 CODE = ("data.py", "inputs.py", "metrics.py", "model.py", "recipe.py", "tune.py", "../common.py")
-BASE = Recipe(steps=1300, real=None, printed=16, augment=False, reink=False)
+# ROADMAP's config 0, every field spelled out: Recipe's defaults are the recipe the search chose
+BASE = Recipe(
+    steps=1300,
+    lr=1e-4,
+    batch=64,
+    seed=0,
+    real=None,
+    written_clean=0.25,
+    printed=16,
+    augment=False,
+    reink=False,
+)
 MARGIN = 2.0  # points the objective must fall by for a variant to replace an eligible incumbent
 SOURCES = ("written", "gobo")  # real strikes' sources: written's and GoBo's collected
 # The print guards' bounds, in points: recall the new model may lose, live words and decoys it may add

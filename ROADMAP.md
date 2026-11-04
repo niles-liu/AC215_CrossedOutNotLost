@@ -124,6 +124,17 @@ model on 11/3, and from the training decisions of 11/4.
           clean-words guard, since without it an eligible config could still fail clause 1. Moving
           toward eligibility, since an ineligible incumbent could not move at all, so stages 3 to 6
           only varied the base, never the config closest to eligible (24 real crops a batch).
+        - Result, 11/4, at `cfcf8ac`: `4-steps2600`, eligible, now `train`'s defaults (24 print
+          crops a batch, 24 real crops with a quarter of them written's clean words, augmented,
+          re-inked, 2,600 steps). Configs 0 to 2 failed the live-print and decoy guards, all but
+          24 real crops a batch the clean-words guard too, so stages 1 and 2 moved to the variant
+          shortest of eligibility: re-inking, then 24 real crops (1.1 points short). 24 print crops
+          made it eligible (objective 21.37); 2,600 steps replaced it (15.02, lower in every fold);
+          written's clean words at their natural share (15.33) did not. At thresholds of 0.35 to
+          0.60, set by written's strikes on every fold, it called 1 of written's 84 clean words
+          struck and 5,876 of GoBo's 20,363 (the shipped model at 0.85: 34 and 8,549), 24 of
+          13,229 live print words (6) and 6 of 1,790 decoys (4), and caught 3,201 of 3,403 struck
+          print words (3,053).
       - The verdict run is one run of the chosen recipe on this Mac (Niles, 11/4), on all 29 fit
         writers and all of `printtrain`. If the chosen recipe is not eligible there is no verdict
         run, and val and printed stay unscored. No run follows once the calibration writers, val
