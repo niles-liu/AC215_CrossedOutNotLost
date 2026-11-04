@@ -1,8 +1,8 @@
 # Roadmap
 
-What is open for MS3, due Thu 11/12 at 10:00 PM ET, as of 2026-11-03. Each item has one owner; an
-item with a backup passes to that person if it is not on track by its date. Notes under an item
-come from a review of the repo on 11/1, and from checks of HWG and the shipped model on 11/3.
+What is open for MS3, due Thu 11/12 at 10:00 PM ET, as of 2026-11-03. Each item has one owner.
+Notes under an item come from a review of the repo on 11/1, and from checks of HWG and the shipped
+model on 11/3.
 
 - **Niles:**
   - Training code that runs on a laptop, shaped like the class's model-training demo, with
@@ -78,14 +78,12 @@ come from a review of the repo on 11/1, and from checks of HWG and the shipped m
     sets the image and never applies `k8s/`.
   - Evidence in `docs/evidence/`, linked from README: the W&B run, and a `curl` against Cloud Run.
 - **Vivian:**
-  - `API.md` for every endpoint, its `curl` examples run against Cloud Run, by Sun 11/8. Backup:
-    Niles.
+  - `API.md` for every endpoint, its `curl` examples run against Cloud Run, by Sun 11/8.
     - Note: "Production" still points at GKE (`kubectl get svc`). On Cloud Run an upload over
       32 MiB is refused before the app's 100 MB cap. `/api/upload` only stores the files and
       returns a placeholder batch until MS4's worker (`pages` counts a PDF as 3), so say so.
   - A clean-checkout check on her laptop of README's MS3 sections: the tests, the app with no
-    cloud credentials and the pipeline. Fix the docs, or file what breaks, by Mon 11/9. Backup:
-    Niles.
+    cloud credentials and the pipeline. Fix the docs, or file what breaks, by Mon 11/9.
     - Note: README's `uv sync` leaves out FastAPI (the `deploy` group), so `uv run pytest` fails;
       CI runs `uv sync --group deploy`. README never says how to start the app (`uv run uvicorn
       src.backend.app:app`, then `pnpm dev` in `src/frontend`), that uploads go to `_uploads/`
@@ -100,7 +98,6 @@ come from a review of the repo on 11/1, and from checks of HWG and the shipped m
     each labelled by its set. Niles adds package rows as he releases it, so keep the numbers in
     one data file that can be swapped without code changes, and reshape `ModelMetrics` and the
     charts to those columns. Rename the page's "Climate Data Rescue" header to the project's name.
-    Niles reviews.
     - Note: the flagships' table is results 2, which supersedes the public results 1; use it. The
       flagships' best settings are the rows of RESULTS.md's "Every system at its best
       setting" table: `opus-5-5:R2:C2`, `gemini-4-argon:R5:C2-tiled`, `gpt-6-astra:R2:C2-tiled`,
