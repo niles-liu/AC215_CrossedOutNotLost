@@ -55,7 +55,10 @@ def load_generator() -> types.ModuleType:
     is not here; the stand-in gives build_split what it uses. bench.common also turns PyMuPDF's
     quad corrections off when it is imported, which moves no box of G0's base-14 and Noto text
     under the pinned PyMuPDF, so the stand-in leaves that process-wide setting alone."""
-    source = GENERATOR.read_bytes()
+    try:
+        source = GENERATOR.read_bytes()
+    except OSError:
+        source = b""  # refused below, with how to restore it
     if hashlib.sha256(source).hexdigest() != GENERATOR_SHA256:
         raise StageError(
             f"{GENERATOR} is not G0's generator at {GENERATOR_COMMIT[:7]}; restore it with "
@@ -88,12 +91,13 @@ def run(out: Path) -> dict[str, Any]:
     if SEED in G0_SEEDS or hashlib.sha256(str(SEED).encode()).hexdigest() == G0_HELDBACK_SHA256:
         raise StageError(f"seed {SEED} is one of G0's, which PREREG holds out from training")
     g0 = load_generator()
+    commit = git_commit()  # before any file lands in an --out inside the checkout, marking it dirty
     (out / "crops").mkdir(parents=True)
     rows: list[dict[str, Any]] = []
     counts: Counter[str] = Counter()
     dropped: Counter[str] = Counter()
     pdfs = {}
-    with tempfile.TemporaryDirectory() as td:
+    with tempfile.TemporaryDirectory(dir=out) as td:  # not /tmp, which a container may not have
         # "dev" sizes the build as G0-dev (40% of each of G0-test's quotas); the seed is ours.
         pages, _ = g0.build_split("dev", SEED, Path(td))
         for i, page in enumerate(pages):
@@ -130,7 +134,7 @@ def run(out: Path) -> dict[str, Any]:
     manifest: dict[str, Any] = {
         "stage": "printed",
         "created": datetime.now(UTC).isoformat(timespec="seconds"),
-        "git_commit": git_commit(),
+        "git_commit": commit,
         "data_version": f"g0.py@{GENERATOR_COMMIT[:7]} seed:{SEED} pymupdf:{pymupdf.__version__}",
         "source": "G0's generator (frontier-benchmark-b1, bench/g0.py) with Niles's seed",
         "generator": {"commit": GENERATOR_COMMIT, "sha256": GENERATOR_SHA256},

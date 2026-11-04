@@ -76,9 +76,11 @@ def test_masked_words_are_left_out(tiny_g0, tmp_path, monkeypatch):
     assert manifest["dropped"] == {"masked": 1}
 
 
-def test_only_g0s_generator_at_70bc407_runs(tmp_path, monkeypatch, caplog):
+@pytest.mark.parametrize("present", [True, False])
+def test_only_g0s_generator_at_70bc407_runs(present, tmp_path, monkeypatch, caplog):
     changed = tmp_path / "g0.py"
-    changed.write_bytes(printed.GENERATOR.read_bytes() + b"\n")
+    if present:
+        changed.write_bytes(printed.GENERATOR.read_bytes() + b"\n")
     monkeypatch.setattr(printed, "GENERATOR", changed)
     assert printed.main(["--out", str(tmp_path / "out")]) == 2
     assert not (tmp_path / "out").exists()

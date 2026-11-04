@@ -1,0 +1,3 @@
+# Checked by sha256 (g0.py by printed, split.json by train): a checkout keeps their line endings.
+src/pipeline/printed/g0.py -text
+src/pipeline/hwg/split.json -text

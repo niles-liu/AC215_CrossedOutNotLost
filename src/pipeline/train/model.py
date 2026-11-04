@@ -65,7 +65,6 @@ def fine_tune(
     epoch's mean loss. The net stays in eval mode, so BatchNorm stays the identity the shipped
     weights were folded with (train mode moves the logits by up to 19 at the first step); it has
     no dropout, so eval mode changes nothing else."""
-    torch.manual_seed(seed)
     order_rng = torch.Generator().manual_seed(seed)
     for m in net.modules():
         if isinstance(m, torch.nn.BatchNorm2d):
@@ -110,7 +109,7 @@ def export(net: torch.nn.Module, out_dir: Path, meta: dict[str, Any]) -> Path:
         dynamo=False,
     )
     if any(node.op_type == "BatchNormalization" for node in onnx.load(path).graph.node):
-        raise StageError(f"{path} kept a BatchNormalization node; it must fold into the convs")
+        raise StageError(f"{path.name} kept a BatchNormalization node; it must fold into the convs")
     x = np.random.default_rng(0).random((64, 1, cnn.CROP_H, cnn.CROP_W), dtype=np.float32)
     with torch.no_grad():
         want = net(torch.from_numpy(x)).numpy()
@@ -118,7 +117,10 @@ def export(net: torch.nn.Module, out_dir: Path, meta: dict[str, Any]) -> Path:
     drift = float(np.abs(sess.run(None, {INPUT: x})[0] - want).max())
     # The package's own export allows this much: float32's rounding grows with the logits.
     if not drift < 1e-3:
-        raise StageError(f"{path} scores unlike the trained net: max |dlogit| {drift:.1e}")
+        raise StageError(
+            f"{path.name} scores unlike the trained net (max |dlogit| {drift:.1e}); a loss that "
+            "diverged does this too, so check the epoch losses"
+        )
     (out_dir / "strike_verdict_cnn.meta.json").write_text(
         json.dumps(meta, indent=1) + "\n", encoding="utf-8"
     )

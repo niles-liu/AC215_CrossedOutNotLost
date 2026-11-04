@@ -103,12 +103,13 @@ uv run --project src/pipeline/train python -m src.pipeline.train --in data/hwg \
     --printed data/printed --out data/train
 ```
 
-Its flags and their defaults are `--epochs 3`, `--lr 1e-4`, `--batch 64` and `--seed 0`, set from
-ROADMAP.md before the first run; nothing is chosen on the crops the comparison uses. Adam trains
-every weight but BatchNorm's with plain BCE, no augmentation and no early stopping, and BatchNorm
-stays the identity the shipped file folded into its convs. `--limit N` draws at most N crops of
-each input for a quick run, and `--epochs 0` trains nothing and scores the shipped model alone. Every crop's writer must be in `split.json`, in the part its folder names:
-a crop by one of G3's test writers is refused.
+Its defaults were fixed before the first run: `--epochs 3`, `--lr 1e-4` (ROADMAP.md's), and the
+package's own training script's `--batch 64` and `--seed 0`. Nothing is chosen on the crops the
+comparison uses. Adam trains every weight but BatchNorm's with plain BCE, no augmentation and no
+early stopping, and BatchNorm stays the identity the shipped file folded into its convs.
+`--limit N` draws at most N crops of each input for a quick run, and `--epochs 0` trains nothing
+and scores the shipped model alone. Every crop's writer must be in `split.json`, in the part its
+folder names: a crop by one of G3's test writers is refused.
 
 It writes `strike_verdict_cnn.onnx` and its `.meta.json` (the shipped meta but for `version`;
 point the package at them with `PDF_STRIKETHROUGH_MODEL_DIR`), `metrics.json` and
@@ -116,7 +117,7 @@ point the package at them with `PDF_STRIKETHROUGH_MODEL_DIR`), `metrics.json` an
 reports both models by source and class, per writer, AUC by source and `printed` by stratum,
 then `rule`: each clause of ROADMAP.md's rule for beating the shipped model with the crops it
 counts and whether it holds, and `beats`. The run logs to W&B (`tracking.py`), offline into
-`wandb/` without `WANDB_API_KEY`; `wandb sync` uploads it later.
+`<out>/wandb/` without `WANDB_API_KEY`; `wandb sync` uploads it, before a rerun replaces `--out`.
 
 In a container, with `GIT_COMMIT` set and the key for an online run:
 

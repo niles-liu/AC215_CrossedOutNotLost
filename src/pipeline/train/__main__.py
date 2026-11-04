@@ -9,9 +9,11 @@ without a key, into <out>/wandb/ for `wandb sync`.
 """
 
 import argparse
+import contextlib
 import importlib.util
 import json
 import logging
+import platform
 import sys
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -29,16 +31,18 @@ from . import data, metrics
 log = logging.getLogger("pipeline.train")
 
 SPLIT = Path(__file__).resolve().parents[1] / "hwg" / "split.json"
+SPLIT_SHA256 = "2a008ef37090301c7a1492999ee1a41e600c0f0500a4031882b8fca0aa176346"  # also G3's
 SHIPPED = Path(cnn.__file__).parent
 SHIPPED_SHA256 = "fac2c51baaa75ee782196bdfe7452638cb48c7deddb21163b1ac6a0a72ae4457"
 PRINTED_SEED = 20261104  # the one seed printed builds from (Niles's), never one of G0's
 CHUNK = 4096  # crops scored at a time
 
 
-def _at_least(minimum: int) -> Callable[[str], int]:
+def _at_least(minimum: int, below: int | None = None) -> Callable[[str], int]:
     def parse(text: str) -> int:
-        if int(text) < minimum:
-            raise argparse.ArgumentTypeError(f"must be {minimum} or more")
+        if int(text) < minimum or (below is not None and int(text) >= below):
+            span = f"{minimum} or more" if below is None else f"{minimum} to {below - 1}"
+            raise argparse.ArgumentTypeError(f"must be {span}")
         return int(text)
 
     return parse
@@ -58,7 +62,8 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--epochs", type=_at_least(0), default=3, help="0: the shipped model alone")
     parser.add_argument("--lr", type=_above_zero, default=1e-4, help="Adam's learning rate")
     parser.add_argument("--batch", type=_at_least(1), default=64)
-    parser.add_argument("--seed", type=_at_least(0), default=0, help="seeds the order and --limit")
+    seed = _at_least(0, below=2**32)  # numpy refuses a negative seed, torch one from 2**64
+    parser.add_argument("--seed", type=seed, default=0, help="seeds the order and --limit")
     parser.add_argument("--limit", type=_at_least(1), help="at most this many crops of each input")
     return parser.parse_args(argv)
 
@@ -69,7 +74,7 @@ def checked(stage_dir: Path, name: str, manifest: dict[str, Any]) -> Path:
     path = stage_dir / name
     if not path.is_file():
         raise StageError(f"no {path}; run the stage that writes it")
-    if sha256_file(path) != manifest.get("outputs", {}).get(name):
+    if sha256_file(path) != (manifest.get("outputs") or {}).get(name):
         raise StageError(
             f"{path} is not the one its manifest records; rerun the stage that wrote it"
         )
@@ -107,7 +112,10 @@ def score(model_dir: Path, x: np.ndarray) -> tuple[np.ndarray, dict[str, Any]]:
 
 def run(args: argparse.Namespace, out: Path) -> dict[str, Any]:
     needs = ("wandb", "torch", "onnx") if args.epochs else ("wandb",)
-    if missing := [m for m in needs if importlib.util.find_spec(m) is None]:
+    # No origin is a namespace package: a folder called wandb/ in the working directory, say.
+    if missing := [
+        m for m in needs if getattr(importlib.util.find_spec(m), "origin", None) is None
+    ]:
         raise StageError(
             f"no {' or '.join(missing)} here: run train in its own environment, "
             "uv run --project src/pipeline/train python -m src.pipeline.train ..."
@@ -117,12 +125,14 @@ def run(args: argparse.Namespace, out: Path) -> dict[str, Any]:
         raise StageError(
             f"{shipped_onnx} is not the model pdf-strikethrough-detect 0.14.0 ships; reinstall it"
         )
+    commit = git_commit()  # before any file lands in an --out inside the checkout, marking it dirty
+    if sha256_file(SPLIT) != SPLIT_SHA256:
+        raise StageError(f"{SPLIT} is not the split drawn with seed 8, which never changes")
     hwg = require_upstream(args.in_dir, "hwg")
     printed = require_upstream(args.printed, "printed")
-    split_sha256 = sha256_file(SPLIT)
-    if hwg.get("params", {}).get("split_sha256") != split_sha256:
+    if (hwg.get("params") or {}).get("split_sha256") != SPLIT_SHA256:
         raise StageError(f"{args.in_dir} was not split by {SPLIT}; rebuild hwg")
-    if printed.get("params", {}).get("seed") != PRINTED_SEED:
+    if (printed.get("params") or {}).get("seed") != PRINTED_SEED:
         raise StageError(f"{args.printed} was not built from seed {PRINTED_SEED}; rebuild printed")
     inputs = {
         "train": checked(args.in_dir, "train/crops.jsonl", hwg),
@@ -148,7 +158,7 @@ def run(args: argparse.Namespace, out: Path) -> dict[str, Any]:
 
     try:
         wb = init_run("train", {**params, **{f"n_{k}": len(r) for k, r in rows.items()}}, dir=out)
-    except wandb.errors.Error as e:
+    except (wandb.errors.Error, ValueError) as e:  # a bad WANDB_* setting: pydantic's ValueError
         raise StageError(
             f"W&B would not start the run ({e}); check WANDB_API_KEY, or unset it to log offline"
         ) from None
@@ -158,11 +168,15 @@ def run(args: argparse.Namespace, out: Path) -> dict[str, Any]:
         prn["shipped"], _ = score(SHIPPED, x["printed"])
         models = {"shipped": {k: meta[k] for k in ("version", "sha256")}}
         losses: list[float] = []
-        torch_version = None
+        torch_used = None
         if args.epochs:
             from . import model
 
-            torch_version = model.torch.__version__
+            # On Linux the trained weights depend on torch's thread count, so it is recorded
+            torch_used = {
+                "version": model.torch.__version__,
+                "threads": model.torch.get_num_threads(),
+            }
             net = model.load_shipped(shipped_onnx)
             losses = model.fine_tune(
                 net,
@@ -190,13 +204,16 @@ def run(args: argparse.Namespace, out: Path) -> dict[str, Any]:
         }
         (out / "metrics.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
         wb.summary.update({"rule": result["rule"], "epoch_losses": losses})
-        if wb.settings.mode == "offline":
+        if wb.settings.mode in ("offline", "dryrun"):
             link = Path(wb.settings.sync_dir).resolve().relative_to(out.resolve()).as_posix()
         else:
             link = wb.url
         wb.finish()
-    # A W&B service that dies mid-run makes every later call raise ConnectionResetError.
+    # A W&B service that dies mid-run makes every later call raise ConnectionResetError, its
+    # exit hook too unless the teardown runs (and fails) here.
     except (wandb.errors.Error, ConnectionError) as e:
+        with contextlib.suppress(Exception):
+            wandb.teardown()
         raise StageError(f"W&B stopped during the run ({type(e).__name__}: {e}); rerun") from None
     except BaseException:
         wb.finish(exit_code=1)
@@ -205,7 +222,7 @@ def run(args: argparse.Namespace, out: Path) -> dict[str, Any]:
     manifest: dict[str, Any] = {
         "stage": "train",
         "created": datetime.now(UTC).isoformat(timespec="seconds"),
-        "git_commit": git_commit(),
+        "git_commit": commit,
         "data_version": hwg.get("data_version"),
         "inputs": {
             "hwg/manifest.json": sha256_file(args.in_dir / MANIFEST),
@@ -218,13 +235,12 @@ def run(args: argparse.Namespace, out: Path) -> dict[str, Any]:
             name: {k: m.get(k) for k in ("created", "git_commit", "data_version", "params")}
             for name, m in (("hwg", hwg), ("printed", printed))
         },
-        "split_sha256": split_sha256,
         "params": params,
         "crops": {k: len(rs) for k, rs in rows.items()},
         "wandb": link,
         "package": st.__version__,
-        "torch": torch_version,
-        "models": models,
+        "torch": torch_used,
+        "platform": platform.platform(),
         "epoch_losses": losses,
         "outputs": {p.name: sha256_file(p) for p in sorted(out.iterdir()) if p.is_file()},
     }

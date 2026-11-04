@@ -15,11 +15,20 @@ LABELS = {"struck": 1.0, "clean": 0.0}
 CROP = re.compile(r"crops/[A-Za-z0-9][A-Za-z0-9._-]*\.png")
 
 
+def _typed(key: str, value: Any) -> bool:
+    if key == "strata":
+        return isinstance(value, list) and all(isinstance(s, str) for s in value)
+    return isinstance(value, str)
+
+
 def _problem(row: Any, keys: tuple[str, ...]) -> str | None:
     if not isinstance(row, dict):
         return "not a JSON object"
-    if missing := [k for k in ("crop", "label", "pixels_sha256", *keys) if k not in row]:
+    wanted = ("crop", "label", "pixels_sha256", *keys)
+    if missing := [k for k in wanted if k not in row]:
         return f"no {', '.join(missing)}"
+    if mistyped := [k for k in wanted if not _typed(k, row[k])]:
+        return f"{', '.join(mistyped)} of the wrong type"
     if row["label"] not in LABELS:
         return f"label {row['label']!r} is neither struck nor clean"
     if not CROP.fullmatch(str(row["crop"])):
@@ -55,7 +64,8 @@ def load(stage_dir: Path, rows: list[dict[str, Any]]) -> np.ndarray:
         try:
             with Image.open(path) as im:
                 pixels = np.asarray(im)
-        except OSError as e:
+        # PIL raises SyntaxError for a broken chunk past the first, and a bomb error when huge
+        except (OSError, SyntaxError, Image.DecompressionBombError) as e:
             raise StageError(f"{path}: {e}; rerun the stage that wrote it") from None
         if pixels_sha256(pixels) != row["pixels_sha256"]:
             raise StageError(

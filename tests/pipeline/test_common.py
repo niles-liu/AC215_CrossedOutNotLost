@@ -93,6 +93,29 @@ def test_a_garbled_manifest_is_refused(tmp_path, text, reason):
         require_upstream(tmp_path, "preprocess")
 
 
+def test_out_as_dot_a_link_or_beside_a_killed_runs_folders_works(tmp_path, monkeypatch):
+    (tmp_path / "here").mkdir()
+    monkeypatch.chdir(tmp_path / "here")
+    with stage_output(Path("."), "evaluate") as work:
+        (work / "metrics.json").write_text("{}")
+    assert [p.name for p in (tmp_path / "here").iterdir()] == ["metrics.json"]
+
+    (tmp_path / "target").mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "target")
+    with stage_output(tmp_path / "link", "evaluate") as work:
+        (work / "metrics.json").write_text("{}")
+    assert (tmp_path / "link").is_symlink() and (tmp_path / "target" / "metrics.json").exists()
+
+    out = tmp_path / "baseline"
+    write_stage(out, "baseline", ["scores.jsonl"])
+    killed = tmp_path / f".baseline.baseline-{os.getpid()}-old"
+    killed.mkdir()
+    (killed / "scores.jsonl").write_text("x")
+    with stage_output(out, "baseline") as work:
+        (work / "scores.jsonl").write_text("")
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["baseline", "here", "link", "target"]
+
+
 @pytest.mark.skipif(os.name != "posix" or os.geteuid() == 0, reason="needs a non-root POSIX user")
 def test_an_out_that_cant_be_written_is_refused(tmp_path):
     (tmp_path / "locked").mkdir(mode=0o555)

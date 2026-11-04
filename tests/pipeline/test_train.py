@@ -1,14 +1,15 @@
 import importlib.util
+import io
 import json
 import re
 import shutil
 import types
+from pathlib import Path
 
 import numpy as np
 import pytest
 from PIL import Image
 
-# CI's environment has no torch: CI runs this file in the train stage's, which has.
 if importlib.util.find_spec("torch") is None:
     pytest.skip(
         "needs torch: uv run --project src/pipeline/train pytest tests/pipeline/test_train.py",
@@ -31,9 +32,8 @@ SHIPPED_META = json.loads((train.SHIPPED / "strike_verdict_cnn.meta.json").read_
 
 
 @pytest.fixture(autouse=True)
-def offline(monkeypatch, tmp_path):
+def offline(monkeypatch):
     monkeypatch.setenv("WANDB_MODE", "disabled")
-    monkeypatch.setenv("WANDB_DIR", str(tmp_path / "wandb-disabled"))
     monkeypatch.setenv("GIT_COMMIT", "abc123")
     yield
     cnn.set_model_dir(None)
@@ -44,6 +44,7 @@ def stage(hwg_out, printed_out, monkeypatch, tmp_path):
     """The stage on hwg's fake output and the tiny printed build: (exit code, --out)."""
     in_dir, split = hwg_out
     monkeypatch.setattr(train, "SPLIT", split)
+    monkeypatch.setattr(train, "SPLIT_SHA256", sha256_file(split))
 
     def go(*flags, in_dir=in_dir, printed=printed_out):
         out = tmp_path / "train"
@@ -85,7 +86,7 @@ def test_the_loader_scores_the_shipped_file_as_onnx_runtime_does():
 def test_an_export_scores_through_the_package_loader_as_torch_did(tmp_path, monkeypatch):
     net = model.load_shipped(SHIPPED_ONNX)
     with torch.no_grad():
-        net.net[16].bias += 0.5
+        net.net[16].bias -= 15  # these crops' logits of 12-17 to near 0, where p tells nets apart
     path = model.export(net, tmp_path, {**SHIPPED_META, "version": "test"})
 
     assert graph_shape(path) == graph_shape(SHIPPED_ONNX)
@@ -94,7 +95,10 @@ def test_an_export_scores_through_the_package_loader_as_torch_did(tmp_path, monk
     x = np.random.default_rng(2).random((64, 32, 160), dtype=np.float32)
     with torch.no_grad():
         want = torch.sigmoid(net(torch.from_numpy(x)[:, None])).numpy()
-    assert np.abs(cnn.score_crops(x) - want).max() < 1e-5
+    got = cnn.score_crops(x)
+    assert np.abs(got - want).max() < 1e-5
+    shipped = 1 / (1 + np.exp(-shipped_scores(x[:, None]).astype(np.float64)))
+    assert np.abs(got - shipped).max() > 0.5  # the trained net, not the shipped file
     meta = cnn.get_model_meta()
     assert meta["sha256"] == sha256_file(path)
     assert {k: meta[k] for k in SHIPPED_META} == {**SHIPPED_META, "version": "test"}
@@ -181,24 +185,23 @@ def test_epochs_0_scores_the_shipped_model_alone(stage, hwg_out, printed_out):
     assert manifest["crops"]["val"] == len(val)
 
 
-def test_a_limit_run_on_hwgs_fake_zip(stage, monkeypatch):
+def test_a_limit_run_on_hwgs_fake_zip(stage):
     code, out = stage("--epochs", "2", "--limit", "6", "--batch", "4", "--seed", "3")
     assert code == 0
     manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["crops"] == {"train": 6, "val": 6, "printed": 6}
     assert len(manifest["epoch_losses"]) == 2
+    assert manifest["torch"]["threads"] == torch.get_num_threads() and manifest["platform"]
     assert set(manifest["outputs"]) == {
         "metrics.json",
         "strike_verdict_cnn.meta.json",
         "strike_verdict_cnn.onnx",
     }
     result = json.loads((out / "metrics.json").read_text(encoding="utf-8"))
-    assert result["models"]["new"]["sha256"] == manifest["outputs"]["strike_verdict_cnn.onnx"]
-    assert result["models"]["new"]["version"] == "v3-corpus+hwg"
+    new = result["models"]["new"]
+    assert new["sha256"] == manifest["outputs"]["strike_verdict_cnn.onnx"] != train.SHIPPED_SHA256
+    assert new["version"] == "v3-corpus+hwg"
     assert result["params"]["limit"] == 6  # a quick run's verdict says it is one
-    monkeypatch.setenv("PDF_STRIKETHROUGH_MODEL_DIR", str(out))
-    cnn.set_model_dir(None)
-    assert cnn.get_model_meta()["sha256"] == result["models"]["new"]["sha256"]
 
     # The same flags give the same model.
     assert stage("--epochs", "2", "--limit", "6", "--batch", "4", "--seed", "3")[0] == 0
@@ -264,6 +267,21 @@ def _first_crop(d):
     return d / "train" / read_jsonl(d / "train/crops.jsonl")[0]["crop"]
 
 
+def _broken_png():
+    """A PNG whose second IDAT chunk is damaged: PIL raises SyntaxError, not OSError, on it."""
+    buf = io.BytesIO()
+    noise = np.random.default_rng(7).integers(0, 256, (400, 400), dtype=np.uint8)
+    Image.fromarray(noise).save(buf, "PNG")
+    png = buf.getvalue()
+    second = png.index(b"IDAT", png.index(b"IDAT") + 4)
+    return png[:second] + b"I\x00AT" + png[second + 4 :]
+
+
+def _set_manifest(d, **fields):
+    manifest = json.loads((d / "manifest.json").read_text(encoding="utf-8"))
+    (d / "manifest.json").write_text(json.dumps({**manifest, **fields}), encoding="utf-8")
+
+
 @pytest.mark.parametrize(
     "corrupt, reason",
     [
@@ -288,7 +306,13 @@ def _first_crop(d):
         (lambda d, s: _swap(d / "train/crops.jsonl", 0, 1), "not the crop its row hashes"),
         (lambda d, s: _first_crop(d).unlink(), "No such file"),
         (lambda d, s: _first_crop(d).write_text(""), "cannot identify image"),
+        (lambda d, s: _first_crop(d).write_bytes(_broken_png()), "broken PNG file"),
         (lambda d, s: (d / "manifest.json").write_text('{"stage": "printed"}'), "not a hwg"),
+        (
+            lambda d, s: _edit(d / "train/crops.jsonl", lambda r: r.update(label=["struck"])),
+            "label of the wrong type",
+        ),
+        (lambda d, s: _set_manifest(d, params=None), "was not split by"),
     ],
 )
 def test_a_bad_hwg_output_is_refused(corrupt, reason, stage, hwg_out, hwg_copy, caplog):
@@ -310,6 +334,12 @@ def test_a_bad_printed_output_or_another_split_is_refused(
     _rerecord(bad)
     assert stage("--epochs", "0", printed=bad)[0] == 2
     assert "no strata" in caplog.text
+    shutil.rmtree(bad)
+    shutil.copytree(printed_out, bad)
+    _edit(bad / "crops.jsonl", lambda r: r.update(strata="E1"))  # would count strata E and 1
+    _rerecord(bad)
+    assert stage("--epochs", "0", printed=bad)[0] == 2
+    assert "strata of the wrong type" in caplog.text
 
     # A build from any seed but Niles's, G0's above all, is never compared on
     assert train.PRINTED_SEED == printed_stage.SEED
@@ -325,7 +355,10 @@ def test_a_bad_printed_output_or_another_split_is_refused(
     other.write_text(hwg_out[1].read_text(encoding="utf-8") + "\n", encoding="utf-8")
     monkeypatch.setattr(train, "SPLIT", other)
     assert stage("--epochs", "0")[0] == 2
-    assert "was not split by" in caplog.text
+    assert "is not the split drawn with seed 8" in caplog.text  # split.json was redrawn
+    monkeypatch.setattr(train, "SPLIT_SHA256", sha256_file(other))
+    assert stage("--epochs", "0")[0] == 2
+    assert "was not split by" in caplog.text  # hwg's output is from another split
 
 
 def test_another_shipped_model_is_refused(stage, monkeypatch, caplog):
@@ -343,12 +376,67 @@ def test_training_without_torch_is_refused(stage, monkeypatch, caplog):
     assert "no torch here" in caplog.text
 
 
-class _DeadRun:
-    """A W&B run whose service died after it started: every call raises, as wandb's then do."""
+def test_a_wandb_folder_is_not_wandb(stage, monkeypatch, caplog):
+    # what find_spec returns in an environment without wandb, run where W&B once wrote wandb/
+    namespace = types.SimpleNamespace(origin=None)
+    find_spec = importlib.util.find_spec
+    monkeypatch.setattr(
+        importlib.util, "find_spec", lambda name: namespace if name == "wandb" else find_spec(name)
+    )
+    assert stage("--epochs", "0")[0] == 2
+    assert "no wandb here" in caplog.text
 
-    url = None
-    settings = types.SimpleNamespace(mode="online")
-    summary: dict[str, object] = {}
+
+def test_a_mistyped_wandb_mode_is_refused(stage, monkeypatch, caplog):
+    monkeypatch.setenv("WANDB_MODE", "ofline")
+    wandb.teardown()  # W&B reads WANDB_* once a process, at its first run
+    try:
+        assert stage("--epochs", "0")[0] == 2
+    finally:
+        wandb.teardown()
+    assert "W&B would not start the run" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "mode, link",
+    [
+        ("online", "https://wandb.ai/e/p/runs/x"),
+        ("offline", "wandb/offline-run-x"),
+        ("dryrun", "wandb/offline-run-x"),  # W&B's other name for offline
+        ("disabled", None),
+    ],
+)
+def test_the_manifest_links_the_wandb_run(mode, link, stage, monkeypatch):
+    monkeypatch.setattr(train, "init_run", lambda stage, config, dir: _Run(mode, dir))
+    code, out = stage("--epochs", "0")
+    assert code == 0
+    assert json.loads((out / "manifest.json").read_text(encoding="utf-8"))["wandb"] == link
+
+
+def test_a_crop_too_large_to_open_is_refused(stage, monkeypatch, caplog):
+    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 100)  # every crop is past twice this
+    assert stage("--epochs", "0")[0] == 2
+    assert "decompression bomb" in caplog.text
+
+
+class _Run:
+    """A W&B run that keeps nothing, with what the stage reads of a real one."""
+
+    def __init__(self, mode="online", dir="."):
+        offline = Path(dir) / "wandb" / "offline-run-x"
+        self.settings = types.SimpleNamespace(mode=mode, sync_dir=str(offline))
+        self.url = "https://wandb.ai/e/p/runs/x" if mode == "online" else None
+        self.summary: dict[str, object] = {}
+
+    def log(self, *args, **kwargs):
+        pass
+
+    def finish(self, *args, **kwargs):
+        pass
+
+
+class _DeadRun(_Run):
+    """A W&B run whose service died after it started: every call raises, as wandb's then do."""
 
     def log(self, *args, **kwargs):
         raise ConnectionResetError("Connection lost")
@@ -377,7 +465,14 @@ def test_a_wandb_failure_is_refused(init, epochs, reason, stage, monkeypatch, ca
 
 @pytest.mark.parametrize(
     "flags",
-    [["--epochs", "-1"], ["--lr", "0"], ["--batch", "0"], ["--limit", "0"], ["--seed", "-1"]],
+    [
+        ["--epochs", "-1"],
+        ["--lr", "0"],
+        ["--batch", "0"],
+        ["--limit", "0"],
+        ["--seed", "-1"],
+        ["--seed", str(2**32)],
+    ],
 )
 def test_bad_flags_exit_2(flags, stage):
     with pytest.raises(SystemExit) as e:
@@ -444,6 +539,39 @@ def test_the_rule_counts_exactly_at_its_bounds():
     rule = metrics.rule(*no_written, printed_rows, prn, 0.85)
     assert rule["handwriting_recall"]["written"]["holds"] is None
     assert rule["handwriting_recall"]["holds"] is None and rule["beats"] is None
+
+
+def test_the_breakdowns_by_source_writer_and_stratum():
+    def row(source, writer, label):
+        return {"source": source, "writer": writer, "label": label}
+
+    rows = [
+        row("written", "written-02", "struck"),
+        row("written", "written-02", "struck"),
+        row("written", "written-08", "clean"),
+        row("synthetic", "gobo-1", "struck"),
+        row("synthetic", "gobo-1", "clean"),
+        row("gobo", "gobo-1", "struck"),
+    ]
+    val = metrics.hwg_val(rows, {"shipped": np.array([0.9, 0.5, 0.1, 0.95, 0.95, 0.2])}, 0.15, 0.85)
+    written = val["by_source"]["written"]
+    assert written["struck"] == {"n": 2, "at_p_hi": {"shipped": 0.5}, "between": {"shipped": 0.5}}
+    assert written["auc"] == {"shipped": 1.0}
+    assert val["by_source"]["synthetic"]["auc"] == {"shipped": 0.5}  # a tie
+    assert val["by_source"]["gobo"]["auc"] == {"shipped": None}  # no clean crop
+    assert set(val["by_writer"]) == {"written-02", "written-08", "gobo-1"}
+    assert set(val["by_writer"]["gobo-1"]) == {"synthetic", "gobo"}  # never pooled
+    assert val["by_writer"]["gobo-1"]["gobo"]["struck"]["at_p_hi"] == {"shipped": 0.0}
+
+    rows = [
+        {"label": "struck", "strata": ["E1", "S3"]},
+        {"label": "clean", "strata": ["N2"]},
+        {"label": "clean", "strata": []},
+    ]
+    printed = metrics.printed(rows, {"shipped": np.array([0.9, 0.9, 0.1])}, 0.15, 0.85)
+    assert printed["pooled"]["clean"]["at_p_hi"] == {"shipped": 0.5}
+    assert {s: g["n"] for s, g in printed["by_stratum"].items()} == {"E1": 1, "S3": 1, "N2": 1}
+    assert printed["by_stratum"]["N2"]["at_p_hi"] == {"shipped": 1.0}
 
 
 def test_auc_counts_ties_as_half():

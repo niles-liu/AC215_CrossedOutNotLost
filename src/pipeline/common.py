@@ -100,6 +100,8 @@ def stage_output(out_dir: Path, stage: str) -> Iterator[Path]:
     rerun leaves no stale file beside new ones and a failed run leaves the last good output.
     out_dir must be empty or this stage's own earlier output: a mistyped --out is refused rather
     than emptied."""
+    # "." has no name to put a work folder beside, and a link would be replaced, not its target
+    out_dir = out_dir.resolve()
     if out_dir.exists():
         try:
             previous = read_manifest(out_dir) if out_dir.is_dir() else None
@@ -118,9 +120,12 @@ def stage_output(out_dir: Path, stage: str) -> Iterator[Path]:
                 f"{out_dir} is a mount point; mount the folder above it so the stage can replace it"
             )
     work = out_dir.with_name(f".{out_dir.name}.{stage}-{os.getpid()}")
+    old = work.with_name(f"{work.name}-old")
     try:
         out_dir.parent.mkdir(parents=True, exist_ok=True)
+        # A run killed mid-swap leaves these, under the same names in a container (always PID 1)
         shutil.rmtree(work, ignore_errors=True)
+        shutil.rmtree(old, ignore_errors=True)
         work.mkdir()
     except OSError as e:
         raise StageError(f"can't write {out_dir} ({e}); choose an --out you can write") from None
@@ -130,7 +135,6 @@ def stage_output(out_dir: Path, stage: str) -> Iterator[Path]:
         shutil.rmtree(work, ignore_errors=True)
         raise
     if out_dir.exists():
-        old = work.with_name(f"{work.name}-old")
         out_dir.rename(old)
         work.rename(out_dir)
         shutil.rmtree(old)
