@@ -91,39 +91,77 @@ N2b and N3), and `manifest.json` with the generator's commit and sha256, the see
 PDF sha256. In a container: `python -m pipeline.printed --out /data/printed`. The build is the
 same on macOS and on Linux (arm64 and amd64), PDFs and pixels alike. It is for evaluation only.
 
+## Training data: printtrain
+
+`printtrain` builds the print `train` learns from, since `printed` showed print getting worse after
+recipe 1: G0's generator with the cut `printed` uses, from Niles's seed 20261106 (never the
+check's 20261104, nor one of G0's), to G0-test's quotas. A running head or a page number cuts the
+same pixels under any seed, so it builds the check again in-process and leaves out every crop the
+check also cuts (880 of them), recording the digest of what it left out:
+
+```bash
+uv run --project src/pipeline/printed python -m src.pipeline.printtrain --out data/printtrain
+```
+
+It writes what `printed` writes. In a container it runs from `printed`'s image:
+`python -m pipeline.printtrain --out /data/printtrain`.
+
 ## Training: train
 
 `train` fine-tunes StrikeNet, the package's own net (`cnn._build_torch_net` in the pinned 0.14.0),
-from the shipped weights on `hwg`'s training writers, and scores the shipped model and the new
-one on `hwg`'s validation writers and on `printed`:
+from the shipped weights, sets the new model's thresholds on held-out writers, and scores the
+shipped model and the new one on `hwg`'s validation writers and on `printed`:
 
 ```bash
 uv run --project src/pipeline/train python -m src.pipeline.train --in data/hwg \
-    --printed data/printed --out data/train
+    --printed data/printed --print-train data/printtrain --out data/train
 ```
 
-Its defaults were fixed before the first run: `--epochs 3`, `--lr 1e-4` (ROADMAP.md's), and the
-package's own training script's `--batch 64` and `--seed 0`. Nothing is chosen on the crops the
-comparison uses. Adam trains every weight but BatchNorm's with plain BCE, no augmentation and no
-early stopping, and BatchNorm stays the identity the shipped file folded into its convs.
-`--limit N` draws at most N crops of each input for a quick run, and `--epochs 0` trains nothing
-and scores the shipped model alone. Every crop's writer must be in `split.json`, in the part its
-folder names: a crop by one of G3's test writers is refused.
+It follows ROADMAP.md's recipe 2. Eight of `hwg`'s training writers, drawn once with Niles's seed
+20261105 into `heldout.json`, never reach the fit: their crops, scored through the exported ONNX by
+the package's loader, set the new model's `p_hi` (the package's split-conformal threshold at alpha
+0.05 on their real strikes) and `p_lo`, written to its meta unrounded. The other 29 writers and
+`printtrain` make up the fit. Each batch of `--batch` crops takes `--print-per-batch` print crops,
+stratified within each class, and the rest from `hwg`: uniformly, or `--real N` of them from the
+real crops (`--written-clean` of those from written's clean words); `--reink` inks HWG's
+near-black synthetic strikes as dark as their word, and `--augment` varies ink, blur, noise and a
+vertical shift. Adam runs `--steps` steps from `--lr`, decayed to 0 along a cosine, with plain BCE;
+BatchNorm stays the identity the shipped file folded into its convs, and `--seed` seeds every
+draw. The defaults are the recipe `tune` chose (below). `--limit N` draws at most N crops of each
+input but the calibration writers' for a quick run, and `--steps 0` trains nothing and scores the
+shipped model alone. A crop by one of G3's test writers, a writer the held-out draw never saw, and
+a `printtrain` built against another check are refused.
 
-It writes `strike_verdict_cnn.onnx` and its `.meta.json` (the shipped meta but for `version`;
-point the package at them with `PDF_STRIKETHROUGH_MODEL_DIR`), `metrics.json` and
-`manifest.json` (the inputs' sha256s, the parameters, the commit and the W&B run). `metrics.json`
-reports both models by source and class, per writer, AUC by source and `printed` by stratum,
-then `rule`: each clause of ROADMAP.md's rule for beating the shipped model with the crops it
-counts and whether it holds, and `beats`. The run logs to W&B (`tracking.py`), offline into
-`<out>/wandb/` without `WANDB_API_KEY`; `wandb sync` uploads it, before a rerun replaces `--out`.
+It writes `strike_verdict_cnn.onnx` and its `.meta.json` (point the package at them with
+`PDF_STRIKETHROUGH_MODEL_DIR`), `metrics.json` and `manifest.json` (the inputs' sha256s, the
+parameters, the commit and the W&B run). `metrics.json` reports each model at its thresholds, by
+source and class, per writer, AUC by source and `printed` by stratum, then `rule`: each clause of
+recipe 2's rule (the new model at its `p_hi` against the shipped model at 0.85, as it ships) with
+the crops it counts and whether it holds, and `beats`. `reported` holds the same clauses with the
+shipped model calibrated as the new one is, and recipe 1's rule. The run logs to W&B
+(`tracking.py`), offline into `<out>/wandb/` without `WANDB_API_KEY`; `wandb sync` uploads it,
+before a rerun replaces `--out`.
 
 In a container, with `GIT_COMMIT` set and the key for an online run:
 
 ```bash
-python -m pipeline.train --in /data/hwg --printed /data/printed --out /data/train
+python -m pipeline.train --in /data/hwg --printed /data/printed --print-train /data/printtrain \
+    --out /data/train
 ```
 
 torch comes from PyTorch's CPU-only index, so the Linux image carries no CUDA. The tests need it
 too, and run in this environment, as in CI:
 `uv run --project src/pipeline/train pytest tests/pipeline/test_train.py`.
+
+### Choosing the recipe: tune
+
+`tune` runs ROADMAP.md's search from a clean checkout: each config trains three times, on two of
+the folds `heldout.json` deals the 29 fit writers into (and two thirds of `printtrain`'s pages),
+and is scored on the third, never on `val/`, `printed` or the calibration writers. It writes each
+config to `<out>/configs/` as it ends, which a rerun with the same code reuses, and `tune.json`
+with every config, each stage's decision and the recipe chosen:
+
+```bash
+uv run --project src/pipeline/train python -m src.pipeline.train.tune --in data/hwg \
+    --print-train data/printtrain --out data/tune
+```
