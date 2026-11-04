@@ -21,12 +21,12 @@ spec:
           ports:
             - containerPort: 8000
           resources:
-            # A scanned page peaks near 640 MiB. Requests stay low enough that a rolling update's
-            # second pod still fits the one e2-medium, whose 940m CPU the system pods (Workload
-            # Identity's metadata server among them) nearly fill; the limits are what count.
+            # A scanned page peaks near 640 MiB over an idle ~230 MiB, so the request reserves it.
+            # A rolling update's two pods fit the e2-standard-2 (1.93 CPU, ~5.9 GiB allocatable)
+            # beside GKE's system pods, which request ~0.75 CPU and ~1.4 GiB.
             requests:
-              cpu: 50m
-              memory: 640Mi
+              cpu: 250m
+              memory: 1Gi
             limits:
               cpu: "1"
               memory: 2Gi

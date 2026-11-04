@@ -57,7 +57,7 @@ echo "==> Creating GKE cluster (if not exists)"
 gcloud container clusters create "${CLUSTER_NAME}" \
   --zone="${ZONE}" \
   --num-nodes=1 \
-  --machine-type=e2-medium \
+  --machine-type=e2-standard-2 \
   --disk-size=20 \
   --workload-pool="${PROJECT_ID}.svc.id.goog" \
   --workload-metadata=GKE_METADATA \

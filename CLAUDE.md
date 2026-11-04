@@ -96,7 +96,7 @@ runs log offline) and log to team `wilpappi-harvard-university` (in the
 
 - Docker multi-stage build: builder installs deps with uv, final image runs as non-root `app` user
 - Serves on port 8000 via gunicorn with one uvicorn worker; health endpoint at `/health`
-- K8s manifests in `k8s/` target GKE Standard (zonal, 1x e2-medium, LoadBalancer service)
+- K8s manifests in `k8s/` target GKE Standard (zonal, 1x e2-standard-2, LoadBalancer service)
 - Image registry: Artifact Registry at `us-central1-docker.pkg.dev/ac215-group8/climate-data-rescue/`
 - Deploy: `bash deploy.sh` (builds, pushes, creates cluster if needed, applies k8s manifests)
 - CI/CD: GitHub Actions (`.github/workflows/ci.yaml`) — lint, test, build on PRs; on push to main,
