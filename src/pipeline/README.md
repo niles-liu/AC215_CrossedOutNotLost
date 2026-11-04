@@ -71,3 +71,22 @@ ones) comes out a grey level apart. The hash records which crops a training run 
 
 Each crop is greyed as the package greys a page, its paper at 245 and above set to white, and
 padded with white of 0.45 × its height above and below, to match the package's crops.
+
+## Evaluation data: printed
+
+`printed` checks that fine-tuning on handwriting leaves print no worse. It builds pages the size of
+G0-dev from G0's generator (`bench/g0.py` on `frontier-benchmark-b1`, copied byte for byte from
+commit `70bc407` into `src/pipeline/printed/g0.py`, its sha256 checked on every run) with Niles's
+seed 20261104, never one of G0's: PREREG holds G0's dev, test and held-back seeds out of training
+and tuning. Each page is rendered as the package renders a page (200 dpi) and every word cut with
+`word_crop_px` from the generator's box, labelled `struck` if it has a struck span:
+
+```bash
+uv run --project src/pipeline/printed python -m src.pipeline.printed --out data/printed
+```
+
+It writes `crops.jsonl` beside `crops/`, as `hwg` does, each row with G0's `strata` (E1-E6 the
+strike type, S1-S7 its style, N2, N2b and N3 the live decoys), and `manifest.json` with the
+generator's commit and sha256, the seed and each page's PDF sha256. In a container:
+`python -m pipeline.printed --out /data/printed`. The build is the same on macOS and on Linux
+(arm64 and amd64), PDFs and pixels alike. It is for evaluation only.

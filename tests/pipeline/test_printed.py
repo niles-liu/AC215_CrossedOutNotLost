@@ -1,0 +1,82 @@
+import hashlib
+import json
+
+import numpy as np
+import pytest
+from PIL import Image
+
+pytest.importorskip("pdf_strikethrough")
+
+import pdf_strikethrough as st  # noqa: E402
+import pymupdf  # noqa: E402
+
+from src.pipeline.common import StageError, pixels_sha256, read_jsonl  # noqa: E402
+from src.pipeline.printed import __main__ as printed  # noqa: E402
+
+
+def test_a_tiny_build(printed_out, tiny_g0):
+    rows = read_jsonl(printed_out / "crops.jsonl")
+    assert {r["label"] for r in rows} == {"struck", "clean"}
+    for r in rows:
+        assert (r["label"] == "struck") == any(s[0] == "E" for s in r["strata"])
+        pixels = np.asarray(Image.open(printed_out / r["crop"]))
+        assert pixels_sha256(pixels) == r["pixels_sha256"]
+
+    manifest = json.loads((printed_out / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["params"]["seed"] == printed.SEED == 20261104
+    assert manifest["generator"] == {
+        "commit": printed.GENERATOR_COMMIT,
+        "sha256": printed.GENERATOR_SHA256,
+    }
+    assert manifest["counts"]["struck"] + manifest["counts"]["clean"] == len(rows)
+
+    # Each crop scores as the package scores that word on the page the generator drew.
+    data, words, _, _ = tiny_g0.make_page(printed.SEED, 0)
+    gray = st.render_page_gray(pymupdf.open(stream=data, filetype="pdf")[0])
+    page = {r["name"]: r for r in rows if r["name"].startswith("p000-")}
+    assert len(page) == len(words)
+    for j in range(0, len(words), 7):
+        crop = np.asarray(Image.open(printed_out / page[f"p000-w{j:03d}"]["crop"]))
+        got = st.score_crops([st.std_crop(crop)])[0]
+        assert got == st.score_word(gray, tuple(words[j]["bbox"]))
+
+
+def test_masked_words_are_left_out(tiny_g0, tmp_path, monkeypatch):
+    build = tiny_g0.build_split
+
+    def masked(*args):
+        pages, qa = build(*args)
+        pages[0]["words"][0]["masked"] = True
+        return pages, qa
+
+    monkeypatch.setattr(tiny_g0, "build_split", masked)
+    monkeypatch.setattr(printed, "load_generator", lambda: tiny_g0)
+    assert printed.main(["--out", str(tmp_path / "out")]) == 0
+    names = {r["name"] for r in read_jsonl(tmp_path / "out" / "crops.jsonl")}
+    assert "p000-w000" not in names and "p000-w001" in names
+    manifest = json.loads((tmp_path / "out" / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["dropped"] == {"masked": 1}
+
+
+def test_only_g0s_generator_at_70bc407_runs(tmp_path, monkeypatch, caplog):
+    changed = tmp_path / "g0.py"
+    changed.write_bytes(printed.GENERATOR.read_bytes() + b"\n")
+    monkeypatch.setattr(printed, "GENERATOR", changed)
+    assert printed.main(["--out", str(tmp_path / "out")]) == 2
+    assert not (tmp_path / "out").exists()
+    assert "is not G0's generator at 70bc407" in caplog.text
+
+
+@pytest.mark.parametrize("seed", [20261008, 20261009, 7])
+def test_g0s_own_seeds_are_refused(seed, tmp_path, monkeypatch, caplog):
+    monkeypatch.setattr(printed, "SEED", seed)
+    # 7 stands in for the held-back seed, which is private
+    monkeypatch.setattr(printed, "G0_HELDBACK_SHA256", hashlib.sha256(b"7").hexdigest())
+    assert printed.main(["--out", str(tmp_path / "out")]) == 2
+    assert not (tmp_path / "out").exists()
+    assert "is one of G0's" in caplog.text
+
+
+def test_the_stand_in_gives_the_generator_no_g0_seed():
+    with pytest.raises(StageError):
+        printed.load_generator().seed("g0_dev")
