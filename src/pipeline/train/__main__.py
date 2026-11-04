@@ -115,10 +115,11 @@ def run(args: argparse.Namespace, out: Path) -> dict[str, Any]:
     check_writers(rows, json.loads(SPLIT.read_text(encoding="utf-8")))
     rows["printed"] = data.read_rows(inputs["printed"], ("strata",))
     if args.limit:
-        rng = np.random.default_rng(args.seed)
         for k, rs in rows.items():
             if len(rs) > args.limit:
-                rows[k] = [rs[i] for i in np.sort(rng.choice(len(rs), args.limit, replace=False))]
+                # A generator each, so one input's draw never shifts another's
+                keep = np.random.default_rng(args.seed).choice(len(rs), args.limit, replace=False)
+                rows[k] = [rs[i] for i in np.sort(keep)]
     x = {k: data.load(path.parent, rows[k]) for k, path in inputs.items()}
     log.info("%s crops", ", ".join(f"{len(rs)} {k}" for k, rs in rows.items()))
 

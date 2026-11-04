@@ -195,6 +195,20 @@ def test_a_limit_run_on_hwgs_fake_zip(stage, monkeypatch):
     assert rerun["outputs"] == manifest["outputs"]
 
 
+def test_limit_draws_each_input_on_its_own(stage, hwg_copy):
+    def compared():
+        code, out = stage("--epochs", "0", "--limit", "6", in_dir=hwg_copy)
+        assert code == 0
+        result = json.loads((out / "metrics.json").read_text(encoding="utf-8"))
+        return result["hwg_val"], result["printed"]
+
+    before = compared()
+    rows = read_jsonl(hwg_copy / "train" / "crops.jsonl")
+    assert len(rows) > 6 and len(read_jsonl(hwg_copy / "val" / "crops.jsonl")) > 6
+    write_jsonl(hwg_copy / "train" / "crops.jsonl", rows[:3])  # train now needs no draw
+    assert compared() == before
+
+
 @pytest.mark.parametrize("part", ["train", "val"])
 def test_a_crop_by_a_g3_test_writer_is_refused(part, stage, hwg_out, hwg_copy, caplog):
     split = json.loads(hwg_out[1].read_text(encoding="utf-8"))
