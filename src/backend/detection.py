@@ -36,6 +36,7 @@ def run(conn: Connection, ext: str, data: bytes, deadline_s: float) -> None:
     # Ends itself a little past the parent's deadline, should the parent die before killing it.
     if hasattr(signal, "alarm"):
         signal.alarm(math.ceil(deadline_s) + 10)
+    _first_to_go_on_oom()
     setup_logging()
     import pymupdf
 
@@ -48,6 +49,16 @@ def run(conn: Connection, ext: str, data: bytes, deadline_s: float) -> None:
         conn.send(answer(ext, data))
     finally:
         conn.close()
+
+
+def _first_to_go_on_oom() -> None:
+    # The container's OOM killer otherwise takes gunicorn too, and the pod is down until it
+    # restarts; with this, an oversized file fails its own request with a 500.
+    try:
+        with open("/proc/self/oom_score_adj", "w") as f:
+            f.write("1000")
+    except OSError:
+        pass  # not Linux
 
 
 def answer(ext: str, data: bytes) -> tuple[int, Any]:

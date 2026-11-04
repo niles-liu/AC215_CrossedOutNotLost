@@ -76,8 +76,9 @@ Z0's 40 pages are a test set too: from 10/27 nothing is trained, tuned or select
 Copy `.env.example` to `.env` (gitignored). Required API keys for frontier benchmarks:
 `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `XAI_API_KEY`, plus `GOVINFO_API_KEY` for G2.
 Credential files (e.g. a GCP service-account JSON) go in `../secrets/`, outside the repo.
-Uploads go to the bucket named by `GCS_BUCKET` (set on GKE by `k8s/configmap.yaml`); unset, they
-go to `UPLOAD_DIR` (default `_uploads/`), so the app runs with no cloud credentials.
+Uploads go to the bucket named by `GCS_BUCKET`; unset, they go to `UPLOAD_DIR` (default
+`_uploads/`), so the app runs with no cloud credentials. GKE leaves it unset for now: the node
+pool's storage scope is read-only (see `k8s/configmap.yaml`).
 
 ## Pipeline
 
@@ -93,7 +94,8 @@ go to `UPLOAD_DIR` (default `_uploads/`), so the app runs with no cloud credenti
 - K8s manifests in `k8s/` target GKE Standard (zonal, 1x e2-medium, LoadBalancer service)
 - Image registry: Artifact Registry at `us-central1-docker.pkg.dev/ac215-group8/climate-data-rescue/`
 - Deploy: `bash deploy.sh` (builds, pushes, creates cluster if needed, applies k8s manifests)
-- CI/CD: GitHub Actions (`.github/workflows/ci.yaml`) — lint, test, build on PRs; deploy to GKE on push to main
+- CI/CD: GitHub Actions (`.github/workflows/ci.yaml`) — lint, test, build on PRs; on push to main,
+  applies all of `k8s/` with the image pinned to the commit
 - CI deploy requires `GCP_SA_KEY` GitHub secret (the service account JSON contents)
 - Secrets go in K8s Secrets (not committed), non-sensitive config in `k8s/configmap.yaml`
 - Deploy deps are in the `deploy` group — never install `dev` in production images

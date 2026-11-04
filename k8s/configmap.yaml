@@ -8,5 +8,7 @@ data:
   APP_ENV: production
   LOG_LEVEL: info
   WORKERS: "1"
-  GCS_BUCKET: ac215-group8-climate-uploads
+  # No GCS_BUCKET yet: the node pool's scopes are devstorage.read_only, so writes to
+  # ac215-group8-climate-uploads would 503. Uploads go to the pod's UPLOAD_DIR until the pool
+  # (or Workload Identity) can write to it.
   CORS_ORIGINS: "http://localhost:5173"
