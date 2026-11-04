@@ -4,7 +4,7 @@
 # Niles sets the seed and commits this file; then `python -m src.pipeline.hwg.draw` writes
 # split.json, which is committed too. Neither changes afterwards, and no seed is tried against the
 # data first.
-# seed =
+seed = 8
 
 # GoBo's 40 writers, one group across synthetic and collected. Sorted by their real (collected)
 # struck crops into `strata` blocks; each block gives one writer to val and one to test.
