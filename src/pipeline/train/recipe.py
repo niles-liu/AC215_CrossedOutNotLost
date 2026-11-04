@@ -9,10 +9,12 @@ its learning rate decayed to 0 along a cosine, so a tuning fold and the final fi
 
 import math
 from dataclasses import asdict, dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
-import torch
+
+if TYPE_CHECKING:  # imported where it is used: train scores the shipped model alone without it
+    import torch
 
 # G0's struck words carry one strike type, and E1's one style: twelve groups between them.
 STRUCK_GROUPS = ("S1", "S2", "S3", "S4", "S5", "S6", "S7", "E2", "E3", "E4", "E5", "E6")
@@ -79,6 +81,8 @@ class Mix:
     weighted round-robin): over many batches each share holds to within a crop."""
 
     def __init__(self, streams: list[tuple["Stream | Mix", float]]) -> None:
+        if not streams:
+            raise ValueError("a mix needs a stream")
         self.streams = [s for s, _ in streams]
         self.share = np.array([w for _, w in streams]) / sum(w for _, w in streams)
         self.owed = np.zeros(len(streams))
@@ -93,6 +97,17 @@ class Mix:
         return np.concatenate([s.take(int(c)) for s, c in zip(self.streams, counts)])
 
 
+def _print_short(printed: list[dict[str, Any]]) -> str | None:
+    if not printed:
+        return "no print crop to draw from"
+    struck = [r for r in printed if r["label"] == "struck"]
+    if len(struck) == len(printed) or not any(
+        (r["style"] or r["strike_type"]) in STRUCK_GROUPS for r in struck
+    ):
+        return "the print draws need a live crop and a struck one in G0's twelve groups"
+    return None
+
+
 def shortfall(
     recipe: Recipe, hwg: list[dict[str, Any]], printed: list[dict[str, Any]]
 ) -> str | None:
@@ -101,15 +116,13 @@ def shortfall(
     if not len(hwg) - len(real):
         return "no synthetic crop to draw from"
     if recipe.real is None:
-        return None if recipe.printed == 0 or printed else "no print crop to draw from"
+        return _print_short(printed) if recipe.printed else None
     written_clean = [r for r in real if r["source"] == "written" and r["label"] == "clean"]
     if recipe.written_clean is not None and not (written_clean and len(written_clean) < len(real)):
         return "the real draws need written's clean crops and other real ones"
     if not real:
         return "no real crop to draw from"
-    if recipe.printed and not printed:
-        return "no print crop to draw from"
-    return None
+    return _print_short(printed) if recipe.printed else None
 
 
 def hwg_draws(recipe: Recipe, source: np.ndarray, y: np.ndarray, rng: np.random.Generator):
@@ -161,6 +174,8 @@ _BLUR: dict[float, torch.Tensor] = {}
 
 
 def _blur_kernel(sigma: float) -> torch.Tensor:
+    import torch
+
     if sigma not in _BLUR:
         g = torch.exp(-torch.tensor([1.0, 0.0, 1.0]) / (2 * sigma**2))
         k = torch.outer(g, g)
@@ -172,6 +187,8 @@ def augment(x: torch.Tensor, gen: torch.Generator) -> torch.Tensor:
     """Each crop (N, 1, 32, 160; ink 1, paper 0) varied as scans vary, never so as to lose a strike
     one pixel thick or merge an underline into its letters: ink a little lighter or darker, a slight
     blur, a little noise, and a vertical shift of up to 2 px (paper fills what it uncovers)."""
+    import torch
+
     n = x.shape[0]
     gamma = torch.exp(
         torch.empty(n, 1, 1, 1).uniform_(math.log(0.8), math.log(1.25), generator=gen)
@@ -197,7 +214,8 @@ def augment(x: torch.Tensor, gen: torch.Generator) -> torch.Tensor:
 
 
 def _darkest(a: np.ndarray, where: np.ndarray) -> np.ndarray:
-    """Each crop's mean ink over its darkest 1% of the pixels `where` picks (0 if it picks none)."""
+    """Each crop's mean ink over the darkest of the pixels `where` picks, as many as 1% of the crop
+    (51 of 32 x 160) or all it picks if fewer; 0 if it picks none."""
     flat = np.where(where, a, -1.0).reshape(len(a), -1)
     k = max(1, flat.shape[1] // 100)
     top = np.sort(flat, axis=1)[:, -k:]
@@ -208,11 +226,13 @@ def _darkest(a: np.ndarray, where: np.ndarray) -> np.ndarray:
 def reink(struck: np.ndarray, clean: np.ndarray, rng: np.random.Generator) -> np.ndarray:
     """Synthetic strikes inked as dark as their word (unpacked crops, ink 1): HWG drew them near
     black over grey handwriting, a cue no real strike carries. The strike is what its crop darkens
-    over its clean twin; it is scaled so its darkest 1% matches the word's, then by 0.75-1.25 so
-    strikes still vary, and laid over the word as ink is, the darker of the two winning."""
+    over its clean twin; it is scaled so its darkest pixels match the word's (_darkest), then by
+    0.75-1.25 so strikes still vary, and laid over the word as ink is, the darker of the two
+    winning. A strike over a word too faint to measure keeps the ink HWG drew, so it never fades
+    to nothing on a crop still labelled struck."""
     stroke = struck > clean + 0.02
     word, ink = _darkest(clean, clean > 0.02), _darkest(struck, stroke)
-    scale = np.where(ink > 0.05, word / np.maximum(ink, 1e-6), 1.0)
+    scale = np.where((ink > 0.05) & (word > 0.05), word / np.maximum(ink, 1e-6), 1.0)
     scale *= rng.uniform(0.75, 1.25, len(scale))
     over = np.maximum(clean, np.minimum(scale[:, None, None] * struck, 1.0))
     return np.where(stroke, over, clean).astype(np.float32)
@@ -220,6 +240,8 @@ def reink(struck: np.ndarray, clean: np.ndarray, rng: np.random.Generator) -> np
 
 def param_groups(net: torch.nn.Module) -> list[torch.nn.Parameter]:
     """Every weight but BatchNorm's, which stays frozen as the shipped file folded it."""
+    import torch
+
     for m in net.modules():
         if isinstance(m, torch.nn.BatchNorm2d):
             m.requires_grad_(False)

@@ -1,9 +1,12 @@
+import dataclasses
 import importlib.util
 import io
 import json
 import os
 import re
 import shutil
+import subprocess
+import sys
 import types
 from pathlib import Path
 
@@ -29,6 +32,7 @@ from src.pipeline.train import __main__ as train  # noqa: E402
 from src.pipeline.train import data, inputs, metrics, model, tune  # noqa: E402
 from src.pipeline.train import recipe as R  # noqa: E402
 
+REPO = Path(__file__).resolve().parents[2]
 SHIPPED_ONNX = inputs.SHIPPED / "strike_verdict_cnn.onnx"
 SHIPPED_META = json.loads((inputs.SHIPPED / "strike_verdict_cnn.meta.json").read_text("utf-8"))
 TINY = ("--steps", "3", "--batch", "8", "--print-per-batch", "2")
@@ -242,9 +246,10 @@ def test_inside_fit_reinking_never_shifts_hwgs_draws(monkeypatch):
     monkeypatch.setattr(model, "hwg_draws", spy)
     for reink in (False, True):
         drawn.append([])
-        recipe = R.Recipe(steps=4, batch=8, printed=2, real=2, reink=reink, augment=True)
+        # 12 steps: each stream runs out and redraws its order after reinking has drawn
+        recipe = R.Recipe(steps=12, batch=8, printed=2, real=2, reink=reink, augment=True)
         model.fit(model.load_shipped(SHIPPED_ONNX), _hwg(), _print(), recipe)
-    assert all(np.array_equal(a, b) for a, b in zip(*drawn)) and len(drawn[0]) == 4
+    assert all(np.array_equal(a, b) for a, b in zip(*drawn)) and len(drawn[0]) == 12
 
 
 def test_fit_follows_the_cosine_step_by_step():
@@ -364,6 +369,13 @@ def test_reinking_lays_a_strike_at_its_words_ink():
     faint[:, 15:17, 10:20] = 0.5
     again = R.reink(faint, dark, np.random.default_rng(1))
     assert np.array_equal(again[faint <= dark + 0.02], dark[faint <= dark + 0.02])
+    # a word too faint to measure leaves the strike as drawn, give or take the 0.75-1.25
+    blank = np.zeros((4, 32, 160), np.float32)
+    blank[:2, 8:24, 20:140] = 0.04
+    drawn = blank.copy()
+    drawn[:, 15:17, 10:150] = 0.99
+    kept = R.reink(drawn, blank, np.random.default_rng(2))
+    assert (kept[:, 15:17, 10:150] >= 0.99 * 0.75 - 1e-6).all()
 
 
 def test_turning_one_knob_never_shifts_another_streams_draws():
@@ -388,6 +400,17 @@ def test_a_recipe_the_crops_cant_feed_is_named():
     assert "no synthetic" in R.shortfall(R.Recipe(), [r for r in rows if r not in synthetic], prows)
     assert "real draws need" in R.shortfall(R.Recipe(real=4), synthetic, prows)
     assert R.shortfall(R.Recipe(real=4, written_clean=None), rows, prows) is None
+    live = [r for r in prows if r["label"] != "struck"]
+    for recipe in (R.Recipe(), R.Recipe(real=4)):
+        assert "need a live crop and a struck one" in R.shortfall(recipe, rows, live)
+        assert "need a live crop and a struck one" in R.shortfall(
+            recipe, rows, [r for r in prows if r not in live]
+        )
+        assert R.shortfall(dataclasses.replace(recipe, printed=0), rows, live) is None
+    outside = [{**r, "style": "", "strike_type": "E1"} for r in prows if r not in live]
+    assert "need a live crop" in R.shortfall(R.Recipe(), rows, live + outside)
+    with pytest.raises(ValueError):
+        R.Mix([])
     with pytest.raises(ValueError):
         R.Recipe(real=48, printed=16)  # leaves no synthetic crop
 
@@ -707,13 +730,27 @@ def test_another_shipped_model_is_refused(stage, monkeypatch, caplog):
     assert "not the model pdf-strikethrough-detect 0.14.0 ships" in caplog.text
 
 
-def test_training_without_torch_is_refused(stage, monkeypatch, caplog):
-    find_spec = importlib.util.find_spec
-    monkeypatch.setattr(
-        importlib.util, "find_spec", lambda name: None if name == "torch" else find_spec(name)
-    )
-    assert stage(*TINY)[0] == 2
-    assert "no torch here" in caplog.text
+def test_without_torch_the_stage_runs_and_only_training_is_refused(tmp_path):
+    # torch unimportable in a fresh interpreter: the stage still imports, --steps 0 gets past the
+    # check to its inputs, and training is refused by name
+    def without_torch(steps: str) -> subprocess.CompletedProcess:
+        argv = ["--in", "nowhere", "--printed", "nowhere", "--print-train", "nowhere"]
+        argv += ["--out", str(tmp_path / "train"), "--steps", steps]
+        code = (
+            "import sys; sys.modules['torch'] = None\n"
+            "from src.pipeline.train.__main__ import main\n"
+            f"sys.exit(main({argv!r}))"
+        )
+        env = {**os.environ, "WANDB_MODE": "disabled", "GIT_COMMIT": "abc123"}
+        return subprocess.run(
+            [sys.executable, "-c", code], cwd=REPO, env=env, capture_output=True, text=True
+        )
+
+    trained = without_torch("1")
+    assert trained.returncode == 2 and "no torch here" in trained.stderr
+    alone = without_torch("0")
+    assert alone.returncode == 2 and "not a hwg output" in alone.stderr
+    assert "torch" not in alone.stderr
 
 
 def test_a_wandb_folder_is_not_wandb(stage, monkeypatch, caplog):
