@@ -1,0 +1,83 @@
+{
+  "dataset": "zenodo:10.5281/zenodo.21560739 md5:ab323190bcfd31633fa8a322d9ad56bd",
+  "rule": {
+    "seed": 8,
+    "gobo": {
+      "train": 28,
+      "val": 6,
+      "test": 6,
+      "strata": 6
+    },
+    "written": {
+      "train": 9,
+      "val": 4,
+      "test": 4
+    }
+  },
+  "writers": {
+    "train": [
+      "gobo-0",
+      "gobo-2",
+      "gobo-4",
+      "gobo-5",
+      "gobo-6",
+      "gobo-8",
+      "gobo-9",
+      "gobo-10",
+      "gobo-11",
+      "gobo-12",
+      "gobo-13",
+      "gobo-14",
+      "gobo-15",
+      "gobo-16",
+      "gobo-17",
+      "gobo-18",
+      "gobo-19",
+      "gobo-20",
+      "gobo-24",
+      "gobo-26",
+      "gobo-29",
+      "gobo-32",
+      "gobo-34",
+      "gobo-35",
+      "gobo-36",
+      "gobo-38",
+      "gobo-39",
+      "gobo-40",
+      "written-00",
+      "written-01",
+      "written-03",
+      "written-05",
+      "written-07",
+      "written-10",
+      "written-12",
+      "written-14",
+      "written-16"
+    ],
+    "val": [
+      "gobo-1",
+      "gobo-7",
+      "gobo-25",
+      "gobo-27",
+      "gobo-30",
+      "gobo-37",
+      "written-02",
+      "written-08",
+      "written-11",
+      "written-15"
+    ],
+    "test": [
+      "asap",
+      "gobo-3",
+      "gobo-21",
+      "gobo-22",
+      "gobo-23",
+      "gobo-28",
+      "gobo-31",
+      "written-04",
+      "written-06",
+      "written-09",
+      "written-13"
+    ]
+  }
+}
