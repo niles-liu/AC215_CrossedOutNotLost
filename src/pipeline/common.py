@@ -52,6 +52,11 @@ def pixels_sha256(pixels: "np.ndarray") -> str:
     return h.hexdigest()
 
 
+def pixels_digest(hashes: Iterable[str]) -> str:
+    """One sha256 for a set of crops' pixel hashes, whatever their order."""
+    return hashlib.sha256("\n".join(sorted(set(hashes))).encode()).hexdigest()
+
+
 def read_jsonl(path: Path) -> list[dict[str, Any]]:
     rows = []
     with open(path, encoding="utf-8") as f:

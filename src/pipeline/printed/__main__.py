@@ -29,6 +29,7 @@ from ..common import (
     MANIFEST,
     StageError,
     git_commit,
+    pixels_digest,
     pixels_sha256,
     sha256_file,
     stage_output,
@@ -126,10 +127,6 @@ def pixel_hashes(seed: int, split: str, work: Path) -> set[str]:
         }
 
 
-def digest(hashes: set[str]) -> str:
-    return hashlib.sha256("\n".join(sorted(hashes)).encode()).hexdigest()
-
-
 def build(
     out: Path, stage: str, seed: int, split: str, size: str, exclude: set[str] | None = None
 ) -> dict[str, Any]:
@@ -183,7 +180,7 @@ def build(
         "source": "G0's generator (frontier-benchmark-b1, bench/g0.py) with Niles's seed",
         "generator": {"commit": GENERATOR_COMMIT, "sha256": GENERATOR_SHA256},
         "params": {"seed": seed, "size": size, "dpi": st.lines.RENDER_DPI},
-        **({"excluded_pixels_sha256": digest(exclude)} if exclude is not None else {}),
+        **({"excluded_pixels_sha256": pixels_digest(exclude)} if exclude is not None else {}),
         "package": st.__version__,
         "pages": pdfs,
         "counts": dict(sorted(counts.items())),

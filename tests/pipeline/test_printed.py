@@ -11,7 +11,7 @@ pytest.importorskip("pdf_strikethrough")
 import pdf_strikethrough as st  # noqa: E402
 import pymupdf  # noqa: E402
 
-from src.pipeline.common import StageError, pixels_sha256, read_jsonl  # noqa: E402
+from src.pipeline.common import StageError, pixels_digest, pixels_sha256, read_jsonl  # noqa: E402
 from src.pipeline.printed import __main__ as printed  # noqa: E402
 from src.pipeline.printtrain import __main__ as printtrain  # noqa: E402
 
@@ -149,7 +149,7 @@ def test_printtrain_leaves_out_every_crop_the_check_cuts(
         for r in read_jsonl(tmp_path / "all" / "crops.jsonl")
     )
     assert manifest["dropped"]["in the printed check"] == dropped
-    assert manifest["excluded_pixels_sha256"] == printed.digest(check | {first["pixels_sha256"]})
+    assert manifest["excluded_pixels_sha256"] == pixels_digest(check | {first["pixels_sha256"]})
 
 
 @pytest.mark.parametrize(
