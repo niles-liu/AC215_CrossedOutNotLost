@@ -42,6 +42,8 @@ FOLDS = 3
 CODE = ("data.py", "inputs.py", "metrics.py", "model.py", "recipe.py", "tune.py", "../common.py")
 BASE = Recipe(steps=1300, real=None, printed=16, augment=False, reink=False)
 MARGIN = 2.0  # points the objective must fall by for a variant to replace an eligible incumbent
+# The print guards' bounds, in points: recall the new model may lose, live words and decoys it may add
+PRINT_BOUNDS = {"recall": Fraction(1, 2), "live": Fraction(1, 2), "decoys": Fraction(1)}
 
 
 @dataclass
@@ -92,6 +94,46 @@ def _slack(n: int) -> int:
     return max(2, math.ceil(0.03 * n))
 
 
+def _points(k: int, n: int) -> Fraction:
+    return Fraction(100 * k, n) if n else Fraction(0)
+
+
+def _recall_excess(part: dict[str, int]) -> Fraction:
+    """Points of a source's real strikes the new model misses beyond the slack (0 if it holds)."""
+    return _points(max(0, part["shipped"] - _slack(part["n"]) - part["new"]), part["n"])
+
+
+def _clean_excess(clean: dict[str, dict[str, int]]) -> Fraction:
+    """Points short of no more clean words called struck than the shipped model in either source
+    and fewer in one (rule v2's clause 1): the least change that would make one source one word
+    fewer and the other no more, in points of each source's clean words (0 if it holds)."""
+    parts = list(clean.values())
+    return min(
+        _points(max(0, c["new"] - c["shipped"] + 1), c["n"])
+        + sum(
+            (_points(max(0, o["new"] - o["shipped"]), o["n"]) for o in parts if o is not c),
+            Fraction(0),
+        )
+        for c in parts
+    )
+
+
+def _print_excess(name: str, part: dict[str, int]) -> Fraction:
+    """Points by which print recall is lost, or live words or decoys added, beyond the bound."""
+    change = part["shipped"] - part["new"] if name == "recall" else part["new"] - part["shipped"]
+    return max(Fraction(0), _points(change, part["n"]) - PRINT_BOUNDS[name])
+
+
+def gap(result: dict[str, Any]) -> Fraction:
+    """How far a config falls short of eligibility: each guard's excess in points, summed, read
+    exactly from its counts; 0 exactly when it is eligible."""
+    return (
+        sum((_recall_excess(r) for r in result["recall"].values()), Fraction(0))
+        + _clean_excess(result["clean"])
+        + sum((_print_excess(k, result["print"][k]) for k in PRINT_BOUNDS), Fraction(0))
+    )
+
+
 def judge(d: Data, p: np.ndarray, pp: np.ndarray) -> dict[str, Any]:
     """A config's out-of-fold scores against the shipped model's at 0.85: the objective, per fold
     too, the guards, and diagnostics."""
@@ -136,11 +178,21 @@ def judge(d: Data, p: np.ndarray, pp: np.ndarray) -> dict[str, Any]:
         }
 
     pr, live, dec = change(pstruck), change(~pstruck), change(~pstruck & decoy)
+    clean = {
+        s: {"n": int(m.sum()), "new": int(called[m].sum()), "shipped": int(shipped[m].sum())}
+        for s, m in (("written", written_clean), ("gobo", gobo_clean))
+    }
     guards = {
         "real_recall_by_source": all(r["holds"] for r in recall.values()),
-        "print_recall": 100 * (pr["shipped"] - pr["new"]) <= 0.5 * pr["n"],
-        "print_live": 100 * (live["new"] - live["shipped"]) <= 0.5 * live["n"],
-        "print_decoys": 100 * (dec["new"] - dec["shipped"]) <= 1 * dec["n"],
+        "clean_false_struck": _clean_excess(clean) == 0,
+        "print_recall": _print_excess("recall", pr) == 0,
+        "print_live": _print_excess("live", live) == 0,
+        "print_decoys": _print_excess("decoys", dec) == 0,
+    }
+    counted = {
+        "clean": clean,
+        "recall": recall,
+        "print": {"recall": pr, "live": live, "decoys": dec},
     }
     logit = np.log(np.clip(p, 1e-7, 1 - 1e-7) / np.clip(1 - p, 1e-7, 1))
     by_fold = [counts(d.hfold == f) for f in range(FOLDS)]
@@ -151,16 +203,10 @@ def judge(d: Data, p: np.ndarray, pp: np.ndarray) -> dict[str, Any]:
         "objective_counts": counts(every),
         "objective_counts_by_fold": by_fold,
         "thresholds": [round(float(v), 6) for v in t],
-        "clean_called_struck": {
-            "written": int(called[written_clean].sum()),
-            "written_n": int(written_clean.sum()),
-            "gobo": int(called[gobo_clean].sum()),
-            "gobo_n": int(gobo_clean.sum()),
-        },
-        "recall": recall,
-        "print": {"recall": pr, "live": live, "decoys": dec},
+        **counted,
         "guards": guards,
         "eligible": all(guards.values()),
+        "gap": round(float(gap(counted)), 3),
         # stage 5's diagnostic: do clean written words score above clean GoBo ones?
         "written_minus_gobo_clean_logit": round(
             float(logit[written_clean].mean() - logit[gobo_clean].mean()), 4
@@ -219,13 +265,17 @@ def replaces(variant: dict[str, Any], incumbent: dict[str, Any]) -> bool:
 
 
 def choose(incumbent: dict[str, Any], variants: list[dict[str, Any]]) -> dict[str, Any]:
-    """The incumbent after a stage: an eligible incumbent gives way only to a variant that replaces
-    it, an ineligible one to any eligible variant; the lowest objective among them, the earliest on
-    a tie."""
+    """The incumbent after a stage. An eligible incumbent gives way only to a variant that replaces
+    it. An ineligible one gives way to the eligible variant with the lowest objective; with none
+    eligible, to the variant that falls shortest of eligibility, if shorter than the incumbent.
+    The earliest wins a tie."""
     eligible = [v for v in variants if v["eligible"]]
     if incumbent["eligible"]:
         eligible = [v for v in eligible if replaces(v, incumbent)]
-    return min(eligible, key=lambda v: exact(v["objective_counts"])) if eligible else incumbent
+    if eligible or incumbent["eligible"]:
+        return min(eligible, key=lambda v: exact(v["objective_counts"])) if eligible else incumbent
+    closer = [v for v in variants if gap(v) < gap(incumbent)]
+    return min(closer, key=gap) if closer else incumbent
 
 
 def search(

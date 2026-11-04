@@ -91,9 +91,10 @@ model on 11/3, and from the training decisions of 11/4.
         objective is the mean of two shares of clean words called struck at t, written's and
         GoBo's, pooled over the folds. A config is eligible when, at t, against the shipped model
         at 0.85 on the same crops: real-strike recall in each source falls by at most
-        max(2, ceil(3% of n)) strikes; print recall falls by at most 0.5 points; live print called
-        struck rises by at most 0.5 points, and live decoys (N2, N3) by at most 1. The configs,
-        each changing the incumbent:
+        max(2, ceil(3% of n)) strikes; no more clean words are called struck in either source,
+        and fewer in one (clause 1 below); print recall falls by at most 0.5 points; live print
+        called struck rises by at most 0.5 points, and live decoys (N2, N3) by at most 1. The
+        configs, each changing the incumbent:
         0. the base: 16 print crops a batch, hwg's other 48 drawn uniformly, 1,300 steps;
         1. synthetic strikes re-inked as dark as their word: HWG drew them near black over grey
            handwriting (a pixel at 0.99 or darker in 67% of synthetic struck crops, 0.2% of
@@ -108,8 +109,18 @@ model on 11/3, and from the training decisions of 11/4.
            GoBo words;
         6. if the incumbent is still not eligible, 32 print crops a batch.
         A variant replaces an eligible incumbent only if its objective is at least 2 points lower
-        and lower in at least 2 of the 3 folds; an ineligible incumbent gives way to the eligible
-        variant with the lowest objective; exact ties go to the earlier config.
+        and lower in at least 2 of the 3 folds. An ineligible incumbent gives way to the eligible
+        variant with the lowest objective or, with none eligible, to the variant that falls
+        shortest of eligibility, if shorter than the incumbent: each failing guard's excess over
+        its bound in points of its crops, summed (for the clean-words guard, the least change that
+        would make one source one word fewer and the other no more). Exact ties go to the earlier
+        config, and objectives and shortfalls are compared exactly, from counts.
+        - Amended 11/4, after the first search (at `d49d1fb`: every config ineligible, the base
+          chosen, so no verdict run) and before any calibration writer, val or printed crop was
+          scored; Niles approved both. The clean-words guard, since without it an eligible config
+          could still fail clause 1. Moving toward eligibility, since an ineligible incumbent
+          could not move at all, so stages 3 to 6 only varied the base, never the config closest
+          to eligible (24 real crops a batch).
       - The verdict run is one run of the chosen recipe on this Mac (Niles, 11/4), on all 29 fit
         writers and all of `printtrain`. If the chosen recipe is not eligible there is no verdict
         run, and val and printed stay unscored. No run follows once the calibration writers, val

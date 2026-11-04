@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import types
+from fractions import Fraction
 from pathlib import Path
 
 import numpy as np
@@ -1119,6 +1120,7 @@ def test_tune_cross_validates_every_crop_out_of_fold(monkeypatch):
     assert len(got["thresholds"]) == 3 and len(got["objective_by_fold"]) == 3
     assert set(got["guards"]) == {
         "real_recall_by_source",
+        "clean_false_struck",
         "print_recall",
         "print_live",
         "print_decoys",
@@ -1141,11 +1143,11 @@ def test_tunes_objective_and_guards_count_at_their_bounds(monkeypatch):
     struck = np.array([r["label"] == "struck" for r in d.hrows])
     real = struck & (source != "synthetic")
     p = np.where(real, 0.9, np.where(struck, 0.5, 0.1))  # real strikes alone above the rest
-    d.shipped_h = np.where(real, 0.9, 0.0)
+    d.shipped_h = np.where(real | ~struck, 0.9, 0.0)  # every clean word called struck
     pstruck = np.array([r["label"] == "struck" for r in d.prows])
     d.shipped_p = np.where(pstruck, 0.9, 0.0)
     got = tune.judge(d, p, np.where(pstruck, 0.95, 0.0))
-    assert got["objective"] == 0.0 and got["eligible"]
+    assert got["objective"] == 0.0 and got["eligible"] and got["gap"] == 0
     assert got["thresholds"] == [0.9, 0.9, 0.9]
     written_clean = (source == "written") & ~struck
     p2 = np.where(written_clean, 0.95, p)  # every clean written word called struck
@@ -1181,7 +1183,10 @@ def test_tune_judges_each_fold_at_its_threshold_and_the_shipped_model_at_085(mon
     w0, g0 = int((written_clean & fold0).sum()), int((gobo_clean & fold0).sum())
     wn, gn = int(written_clean.sum()), int(gobo_clean.sum())
     assert gn == 7 * 4  # GoBo's clean words are the synthetic set's
-    assert got["clean_called_struck"] == {"written": w0, "written_n": wn, "gobo": g0, "gobo_n": gn}
+    assert got["clean"] == {
+        "written": {"n": wn, "new": w0, "shipped": 0},
+        "gobo": {"n": gn, "new": g0, "shipped": 0},
+    }
     assert got["objective_counts"] == [w0, wn, g0, gn]
     assert got["objective"] == round(50 * (w0 / wn + g0 / gn), 3)  # pooled over unequal folds
     assert got["objective_by_fold"] == [100.0, 0.0, 0.0]
@@ -1248,7 +1253,9 @@ def _counts(objective):
     return [k, 100_000, k, 100_000]
 
 
-def _result(name, objective, by_fold, eligible=True):
+def _result(name, objective, by_fold, eligible=True, gap=0.0):
+    """A config's result; `gap` the points it falls short of eligibility, all of them in live print
+    called struck (in tenths of a point)."""
     return {
         "name": name,
         "objective": objective,
@@ -1256,6 +1263,13 @@ def _result(name, objective, by_fold, eligible=True):
         "objective_counts": _counts(objective),
         "objective_counts_by_fold": [_counts(o) for o in by_fold],
         "eligible": eligible,
+        "recall": {s: {"n": 100, "new": 100, "shipped": 100} for s in ("written", "gobo")},
+        "clean": {s: {"n": 100, "new": 0, "shipped": 1} for s in ("written", "gobo")},
+        "print": {
+            "recall": {"n": 1000, "new": 1000, "shipped": 1000},
+            "live": {"n": 1000, "new": 5 + round(10 * gap), "shipped": 0},
+            "decoys": {"n": 100, "new": 0, "shipped": 0},
+        },
     }
 
 
@@ -1280,6 +1294,57 @@ def test_an_ineligible_incumbent_gives_way_to_any_eligible_variant():
     assert lowest["name"] == "d"
 
 
+def test_with_nothing_eligible_the_incumbent_moves_toward_eligibility():
+    inc = _result("inc", 5.0, [5] * 3, eligible=False, gap=2.0)
+    a = _result("a", 1.0, [1] * 3, eligible=False, gap=1.5)
+    b = _result("b", 30.0, [30] * 3, eligible=False, gap=1.0)
+    c = _result("c", 1.0, [1] * 3, eligible=False, gap=1.0)
+    assert (
+        tune.choose(inc, [a, b, c]) is b
+    )  # the closest, not the lowest objective; then the earlier
+    assert tune.choose(inc, [_result("d", 1.0, [1] * 3, eligible=False, gap=2.0)]) is inc
+    assert tune.choose(inc, [a, _result("e", 40.0, [40] * 3)])["name"] == "e"  # eligible first
+
+
+def test_the_gap_is_each_guards_excess_in_points():
+    r = _result("r", 0.0, [0.0] * 3, eligible=False)
+    assert tune.gap(r) == 0  # every guard exactly at its bound
+    r["recall"]["written"] = {"n": 100, "new": 90, "shipped": 100}  # 7 under the slack of 3
+    r["clean"] = {
+        "written": {"n": 50, "new": 10, "shipped": 10},
+        "gobo": {"n": 200, "new": 5, "shipped": 4},
+    }  # GoBo two fewer: 1 point (written one fewer and GoBo one fewer: 2.5)
+    r["print"]["recall"] = {"n": 200, "new": 198, "shipped": 200}  # 1 point lost, 0.5 allowed
+    r["print"]["decoys"] = {"n": 100, "new": 3, "shipped": 0}  # 3 points added, 1 allowed
+    assert tune.gap(r) == 7 + 1 + Fraction(1, 2) + 2
+
+
+def test_tunes_clean_guard_is_rule_v2s_clause_1(monkeypatch):
+    monkeypatch.setattr(metrics, "ALPHA", 0.25)
+    d = _data()
+    source = np.array([r["source"] for r in d.hrows])
+    struck = np.array([r["label"] == "struck" for r in d.hrows])
+    real = struck & (source != "synthetic")
+    written_clean, gobo_clean = (source == "written") & ~struck, (source == "synthetic") & ~struck
+    pstruck = np.array([r["label"] == "struck" for r in d.prows])
+    d.shipped_p = np.where(pstruck, 0.9, 0.0)
+    pp = np.where(pstruck, 0.95, 0.0)
+
+    def guard(new_written, new_gobo, shipped_written, shipped_gobo):
+        """The guard with that many clean words called struck in each source by each model."""
+        p = np.where(real, 0.9, 0.0)
+        p[np.flatnonzero(written_clean)[:new_written]] = 0.95
+        p[np.flatnonzero(gobo_clean)[:new_gobo]] = 0.95
+        d.shipped_h = np.where(real, 0.9, 0.0)
+        d.shipped_h[np.flatnonzero(written_clean)[:shipped_written]] = 0.9
+        d.shipped_h[np.flatnonzero(gobo_clean)[:shipped_gobo]] = 0.9
+        return tune.judge(d, p, pp)["guards"]["clean_false_struck"]
+
+    assert guard(1, 2, 1, 3)  # no more in either, fewer in GoBo
+    assert not guard(1, 3, 1, 3)  # no fewer in either
+    assert not guard(2, 0, 1, 3)  # more in written, though fewer in GoBo
+
+
 def test_adoption_is_decided_on_exact_counts():
     def result(pooled, by_fold):
         return {"objective_counts": pooled, "objective_counts_by_fold": by_fold, "eligible": True}
@@ -1297,12 +1362,14 @@ def test_adoption_is_decided_on_exact_counts():
 def test_the_search_runs_roadmaps_stages_in_order():
     seen = []
 
-    def evaluate(eligible_after, logit=1.0):
+    def evaluate(eligible_after, logit=1.0, closer=True):
         def go(name, recipe):
             seen.append((name, recipe))
             better = 30.0 - 5 * len(seen)  # each config clearly better than the last
+            eligible = len(seen) >= eligible_after
+            gap = 0.0 if eligible else 10.0 - len(seen) if closer else 5.0  # each closer, or not
             return {
-                **_result(name, better, [better] * 3, eligible=len(seen) >= eligible_after),
+                **_result(name, better, [better] * 3, eligible=eligible, gap=gap),
                 "recipe": recipe.params(),
                 # the base's the other way, so stage 5 shows whose it reads
                 "written_minus_gobo_clean_logit": -logit if name == "0-base" else logit,
@@ -1343,11 +1410,23 @@ def test_the_search_runs_roadmaps_stages_in_order():
     assert dict(seen)["5-written-clean-natural"].written_clean is None
 
     seen.clear()
-    chosen, _ = tune.search(evaluate(99, logit=-1.0))  # nothing ever eligible
+    chosen, _ = tune.search(evaluate(99, logit=-1.0))  # nothing eligible, each config closer
     names = [n for n, _ in seen]
-    assert "3-print24" in names and names[-1] == "6-print32"
-    assert "5-written-clean-natural" not in names  # the base drew hwg uniformly all along
     recipes = dict(seen)
+    assert names[-4:] == ["3-print24", "4-steps2600", "5-written-clean-natural", "6-print32"]
+    assert recipes["3-print24"] == dataclasses.replace(recipes["2-real12"], printed=24)
+    assert recipes["4-steps2600"] == dataclasses.replace(recipes["3-print24"], steps=2600)
+    natural = dataclasses.replace(recipes["4-steps2600"], written_clean=None)
+    assert recipes["5-written-clean-natural"] == natural
+    assert recipes["6-print32"] == dataclasses.replace(natural, printed=32)
+    assert chosen["name"] == "6-print32"
+
+    seen.clear()
+    chosen, _ = tune.search(evaluate(99, closer=False))  # nothing eligible, none closer
+    names = [n for n, _ in seen]
+    recipes = dict(seen)
+    assert "3-print24" in names and names[-1] == "6-print32" and chosen["name"] == "0-base"
+    assert "5-written-clean-natural" not in names  # the base drew hwg uniformly all along
     assert recipes["3-print24"] == dataclasses.replace(tune.BASE, printed=24)
     assert recipes["4-steps2600"] == dataclasses.replace(tune.BASE, steps=2600)
     assert recipes["6-print32"] == dataclasses.replace(tune.BASE, printed=32)
