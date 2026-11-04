@@ -14,20 +14,24 @@ is the package's conformal threshold at alpha 0.05 on that fold's real strikes. 
 import argparse
 import dataclasses
 import hashlib
+import importlib.util
 import json
 import logging
 import math
+import platform
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+import pdf_strikethrough as st
 from pdf_strikethrough import calibration
 
 from ..common import MANIFEST, StageError, git_commit, read_manifest, sha256_file
-from . import data, inputs, metrics, model
+from . import data, inputs, metrics
 from .inputs import HWG_KEYS, SHIPPED, SHIPPED_SHA256
 from .recipe import Recipe, shortfall
 
@@ -54,14 +58,17 @@ class Data:
 
 
 def load(in_dir: Path, print_train: Path) -> Data:
+    from . import model
+
     hwg, files = inputs.hwg(in_dir, parts=("train",))
     held = inputs.heldout()
-    _, printtrain_file = inputs.g0_build(print_train, "printtrain", inputs.PRINTTRAIN_SEED)
+    printtrain, printtrain_file = inputs.g0_build(print_train, "printtrain", inputs.PRINTTRAIN_SEED)
+    inputs.left_out(printtrain)  # train checks it against the check itself, which tune never reads
     rows = data.read_rows(files["train"], HWG_KEYS)
     inputs.check_writers({"train": rows}, json.loads(inputs.SPLIT.read_text(encoding="utf-8")))
     fold = inputs.fold_of(held, rows)
     hrows = [r for r, f in zip(rows, fold) if f >= 0]  # the calibration writers' never load
-    prows = data.read_rows(printtrain_file, ("strata", "style", "strike_type"))
+    prows = data.read_rows(printtrain_file, ("name", "strata", "style", "strike_type"))
     shipped = model.load_shipped(SHIPPED / "strike_verdict_cnn.onnx")
     hx, px = data.load(in_dir / "train", hrows), data.load(print_train, prows)
     return Data(
@@ -103,11 +110,13 @@ def judge(d: Data, p: np.ndarray, pp: np.ndarray) -> dict[str, Any]:
     called, shipped = p >= t[d.hfold], d.shipped_h >= 0.85
     written_clean, gobo_clean = (source == "written") & ~struck, (source == "synthetic") & ~struck
 
-    def share(mask: np.ndarray) -> float:
-        return float(called[mask].mean()) if mask.any() else 0.0
-
-    def objective(mask: np.ndarray) -> float:
-        return 100 * (share(mask & written_clean) + share(mask & gobo_clean)) / 2
+    def counts(mask: np.ndarray) -> list[int]:
+        return [
+            int(called[mask & written_clean].sum()),
+            int((mask & written_clean).sum()),
+            int(called[mask & gobo_clean].sum()),
+            int((mask & gobo_clean).sum()),
+        ]
 
     every = np.ones(len(p), bool)
     recall = {}
@@ -134,9 +143,13 @@ def judge(d: Data, p: np.ndarray, pp: np.ndarray) -> dict[str, Any]:
         "print_decoys": 100 * (dec["new"] - dec["shipped"]) <= 1 * dec["n"],
     }
     logit = np.log(np.clip(p, 1e-7, 1 - 1e-7) / np.clip(1 - p, 1e-7, 1))
+    by_fold = [counts(d.hfold == f) for f in range(FOLDS)]
     return {
-        "objective": round(objective(every), 3),
-        "objective_by_fold": [round(objective(d.hfold == f), 3) for f in range(FOLDS)],
+        "objective": round(float(exact(counts(every))), 3),
+        "objective_by_fold": [round(float(exact(c)), 3) for c in by_fold],
+        # [written clean called struck, of, GoBo clean called struck, of]: adoption reads these
+        "objective_counts": counts(every),
+        "objective_counts_by_fold": by_fold,
         "thresholds": [round(float(v), 6) for v in t],
         "clean_called_struck": {
             "written": int(called[written_clean].sum()),
@@ -161,12 +174,16 @@ def judge(d: Data, p: np.ndarray, pp: np.ndarray) -> dict[str, Any]:
 
 
 def cross_validate(d: Data, recipe: Recipe) -> dict[str, Any]:
-    if problem := shortfall(recipe, d.hrows, d.prows):
-        raise StageError(f"the recipe can't be fed: {problem}")
+    from . import model
+
+    fits = [(np.flatnonzero(d.hfold != f), np.flatnonzero(d.pfold != f)) for f in range(FOLDS)]
+    for f, (fit_h, fit_p) in enumerate(fits):
+        hrows, prows = [d.hrows[i] for i in fit_h], [d.prows[i] for i in fit_p]
+        if problem := shortfall(recipe, hrows, prows):
+            raise StageError(f"the recipe can't be fed on fold {f}'s fit: {problem}")
     p, pp = np.empty(len(d.hrows)), np.empty(len(d.prows))
     losses = []
-    for f in range(FOLDS):
-        fit_h, fit_p = np.flatnonzero(d.hfold != f), np.flatnonzero(d.pfold != f)
+    for f, (fit_h, fit_p) in enumerate(fits):
         net = model.load_shipped(SHIPPED / "strike_verdict_cnn.onnx")
         losses.append(
             model.fit(
@@ -181,10 +198,24 @@ def cross_validate(d: Data, recipe: Recipe) -> dict[str, Any]:
     return {**judge(d, p, pp), "loss_by_tenth": losses}
 
 
+def exact(counts: list[int]) -> Fraction:
+    """An objective from its counts, exactly: the mean of the two shares called struck, in points
+    (a share with no word is 0)."""
+    written, of_written, gobo, of_gobo = counts
+    share = lambda k, n: Fraction(k, n) if n else Fraction(0)  # noqa: E731
+    return 50 * (share(written, of_written) + share(gobo, of_gobo))
+
+
 def replaces(variant: dict[str, Any], incumbent: dict[str, Any]) -> bool:
-    """ROADMAP's adoption rule, for an eligible variant against an eligible incumbent."""
-    lower = sum(v < i for v, i in zip(variant["objective_by_fold"], incumbent["objective_by_fold"]))
-    return variant["objective"] <= incumbent["objective"] - MARGIN and lower >= 2
+    """ROADMAP's adoption rule, for an eligible variant against an eligible incumbent, decided on
+    exact counts: rounded objectives would refuse some exact 2-point falls and merge close folds."""
+    lower = sum(
+        exact(v) < exact(i)
+        for v, i in zip(variant["objective_counts_by_fold"], incumbent["objective_counts_by_fold"])
+    )
+    return exact(variant["objective_counts"]) <= exact(incumbent["objective_counts"]) - MARGIN and (
+        lower >= 2
+    )
 
 
 def choose(incumbent: dict[str, Any], variants: list[dict[str, Any]]) -> dict[str, Any]:
@@ -194,7 +225,7 @@ def choose(incumbent: dict[str, Any], variants: list[dict[str, Any]]) -> dict[st
     eligible = [v for v in variants if v["eligible"]]
     if incumbent["eligible"]:
         eligible = [v for v in eligible if replaces(v, incumbent)]
-    return min(eligible, key=lambda v: v["objective"]) if eligible else incumbent
+    return min(eligible, key=lambda v: exact(v["objective_counts"])) if eligible else incumbent
 
 
 def search(
@@ -250,28 +281,68 @@ def code_sha256() -> str:
     return h.hexdigest()
 
 
+def environment() -> dict[str, Any]:
+    """What else a config's result depends on: the package that scores and ships the model, torch
+    and its thread count (on Linux the weights depend on it), numpy, and the kind of machine."""
+    import torch
+
+    return {
+        "package": st.__version__,
+        "torch": torch.__version__,
+        "threads": torch.get_num_threads(),
+        "numpy": np.__version__,
+        "machine": f"{platform.system()} {platform.machine()}",
+    }
+
+
+def _write(path: Path, value: Any) -> None:
+    """JSON written whole or not at all, so a run cut short leaves no half file to resume from."""
+    tmp = path.with_name(f"{path.name}.tmp")
+    tmp.write_text(json.dumps(value, indent=1) + "\n", encoding="utf-8")
+    tmp.replace(path)
+
+
+def claim(out: Path) -> None:
+    """--out made tune's before any crop loads: missing, empty, or an earlier tune's output, which
+    a rerun resumes. Anything else is refused rather than written into."""
+    if out.exists() and not out.is_dir():
+        raise StageError(f"{out} is not a folder")
+    previous = read_manifest(out) if out.is_dir() else None
+    if previous is not None and previous.get("stage") != "tune":
+        raise StageError(f"{out} holds a {previous.get('stage')} output; not writing into it")
+    if previous is None and out.is_dir() and any(out.iterdir()):
+        raise StageError(f"{out} holds something other than a tune output; not writing into it")
+    try:
+        (out / "configs").mkdir(parents=True, exist_ok=True)
+        if previous is None:
+            _write(out / MANIFEST, {"stage": "tune"})
+    except OSError as e:
+        raise StageError(f"can't write to {out}: {e.strerror or e}") from None
+
+
 def run(args: argparse.Namespace) -> dict[str, Any]:
     commit = git_commit()
     if commit is None or commit.endswith("-dirty"):
         raise StageError("tune from a clean checkout, so its record names the code that ran")
     out: Path = args.out_dir
-    if (previous := read_manifest(out)) is not None and previous.get("stage") != "tune":
-        raise StageError(f"{out} holds a {previous.get('stage')} output; not writing into it")
+    claim(out)
     d = load(args.in_dir, args.print_train)
-    (out / "configs").mkdir(parents=True, exist_ok=True)
-    key = {"code": code_sha256(), "inputs": d.inputs}
+    key = {"code": code_sha256(), "inputs": d.inputs, "environment": environment()}
     results: dict[str, dict[str, Any]] = {}
 
     def evaluate(name: str, recipe: Recipe) -> dict[str, Any]:
         path = out / "configs" / f"{name}.json"
-        if path.exists():
-            saved = json.loads(path.read_text(encoding="utf-8"))
-            if saved.get("key") == key and saved.get("recipe") == recipe.params():
+        try:
+            saved = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+        except OSError, ValueError:
+            saved = None  # unreadable: run it again
+        if isinstance(saved, dict) and saved.get("key") == key:
+            if saved.get("recipe") == recipe.params():
                 log.info("%s: as before, %.2f", name, saved["objective"])
                 results[name] = saved
                 return saved
         got = {"name": name, "recipe": recipe.params(), "key": key, **cross_validate(d, recipe)}
-        path.write_text(json.dumps(got, indent=1) + "\n", encoding="utf-8")
+        _write(path, got)
         log.info("%s: objective %.2f, eligible %s", name, got["objective"], got["eligible"])
         results[name] = got
         return got
@@ -281,6 +352,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         "stage": "tune",
         "git_commit": commit,
         "inputs": d.inputs,
+        "environment": key["environment"],
         "folds": {"hwg_writers": FOLDS, "printtrain_pages": "(page // 3) % 3"},
         "configs": results,
         "decisions": decisions,
@@ -290,13 +362,8 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             "eligible": chosen["eligible"],
         },
     }
-    tmp = out / "tune.json.tmp"
-    tmp.write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8")
-    tmp.replace(out / "tune.json")
-    (out / MANIFEST).write_text(
-        json.dumps({"stage": "tune", "git_commit": commit, "inputs": d.inputs}, indent=2) + "\n",
-        encoding="utf-8",
-    )
+    _write(out / "tune.json", record)
+    _write(out / MANIFEST, {"stage": "tune", "git_commit": commit, "inputs": d.inputs})
     log.info("chosen: %s (eligible %s)", chosen["name"], chosen["eligible"])
     return record
 
@@ -309,6 +376,16 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(name)s: %(message)s")
     try:
+        # No origin is a namespace package: a folder called torch/ in the working directory, say.
+        if missing := [
+            m
+            for m in ("torch", "onnx")
+            if getattr(importlib.util.find_spec(m), "origin", None) is None
+        ]:
+            raise StageError(
+                f"no {' or '.join(missing)} here: run tune in train's environment, "
+                "uv run --project src/pipeline/train python -m src.pipeline.train.tune ..."
+            )
         if sha256_file(SHIPPED / "strike_verdict_cnn.onnx") != SHIPPED_SHA256:
             raise StageError("the shipped model is not 0.14.0's; reinstall the package")
         run(args)

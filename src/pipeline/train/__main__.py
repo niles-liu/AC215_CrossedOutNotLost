@@ -158,7 +158,7 @@ def run(args: argparse.Namespace, out: Path) -> dict[str, Any]:
     rows["printed"] = data.read_rows(printed_file, ("strata",))
     rows["printtrain"] = data.read_rows(printtrain_file, ("strata", "style", "strike_type"))
     check = {r["pixels_sha256"] for r in rows["printed"]}
-    if printtrain.get("excluded_pixels_sha256") != pixels_digest(check):
+    if inputs.left_out(printtrain) != pixels_digest(check):
         raise StageError(
             f"{args.print_train} did not leave out this printed check's crops; rebuild printtrain"
         )

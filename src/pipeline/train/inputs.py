@@ -3,6 +3,7 @@ by split.json (seed 8), the held-out writers drawn once (seed 20261105), the pri
 20261104, and printtrain from 20261106 less the check's crops."""
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -61,6 +62,15 @@ def g0_build(stage_dir: Path, stage: str, seed: int) -> tuple[dict[str, Any], Pa
     return manifest, checked(stage_dir, "crops.jsonl", manifest)
 
 
+def left_out(printtrain: dict[str, Any]) -> str:
+    """The digest of the check's crops printtrain's manifest says it left out, refused unless it
+    records one."""
+    digest = printtrain.get("excluded_pixels_sha256")
+    if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise StageError("printtrain's manifest records no printed check left out; rebuild it")
+    return digest
+
+
 def heldout() -> dict[str, Any]:
     """The held-out draw's writers: `calibration`, and the `folds` the rest fall into."""
     if sha256_file(HELDOUT) != HELDOUT_SHA256:
@@ -102,6 +112,8 @@ def fold_of(held: dict[str, Any], rows: list[dict[str, Any]]) -> list[int]:
 def page_folds(rows: list[dict[str, Any]], folds: int) -> list[int]:
     """printtrain's folds: page p in (p // 3) % folds, since G0 sets page p in font p % 3, so each
     fold holds every font; a crop repeated across pages stays in its first page's fold."""
+    if bad := next((r["name"] for r in rows if not re.fullmatch(r"p\d+-w\d+", r["name"])), None):
+        raise StageError(f"printtrain's crop {bad!r} names no page; rebuild printtrain")
     page = [int(r["name"][1:].split("-", 1)[0]) for r in rows]
     first: dict[str, int] = {}
     for r, p in zip(rows, page):

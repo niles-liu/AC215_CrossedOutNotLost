@@ -127,7 +127,8 @@ real crops (`--written-clean` of those from written's clean words); `--reink` in
 near-black synthetic strikes as dark as their word, and `--augment` varies ink, blur, noise and a
 vertical shift. Adam runs `--steps` steps from `--lr`, decayed to 0 along a cosine, with plain BCE;
 BatchNorm stays the identity the shipped file folded into its convs, and `--seed` seeds every
-draw. The defaults are the recipe `tune` chose (below). `--limit N` draws at most N crops of each
+draw. The defaults are recipe 2's base config until `tune` has chosen (below), and are set to its
+choice before the verdict run. `--limit N` draws at most N crops of each
 input but the calibration writers' for a quick run, and `--steps 0` trains nothing and scores the
 shipped model alone. A crop by one of G3's test writers, a writer the held-out draw never saw, and
 a `printtrain` built against another check are refused.

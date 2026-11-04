@@ -1106,14 +1106,16 @@ def test_tune_cross_validates_every_crop_out_of_fold(monkeypatch):
     real_fit = model.fit
 
     def spy(net, hwg, printed, recipe, **kw):
-        trained.append({r["writer"] for r in hwg[1]})
+        trained.append(({r["writer"] for r in hwg[1]}, {r["name"] for r in printed[1]}))
         return real_fit(net, hwg, printed, recipe, **kw)
 
     monkeypatch.setattr(model, "fit", spy)
     got = tune.cross_validate(d, R.Recipe(steps=2, batch=8, printed=2))
-    for f, writers in enumerate(trained):
+    for f, (writers, pages) in enumerate(trained):
         held_out = {r["writer"] for r, g in zip(d.hrows, d.hfold) if g == f}
         assert writers and not writers & held_out
+        held_out = {r["name"] for r, g in zip(d.prows, d.pfold) if g == f}
+        assert pages and not pages & held_out
     assert len(got["thresholds"]) == 3 and len(got["objective_by_fold"]) == 3
     assert set(got["guards"]) == {
         "real_recall_by_source",
@@ -1121,6 +1123,15 @@ def test_tune_cross_validates_every_crop_out_of_fold(monkeypatch):
         "print_live",
         "print_decoys",
     }
+
+
+def test_tune_refuses_a_recipe_one_folds_fit_cant_feed():
+    d = _data()
+    for r, f in zip(d.hrows, d.hfold):
+        if r["source"] == "written" and r["label"] == "clean" and f != 0:
+            r["label"] = "struck"  # written's clean words left in fold 0 alone
+    with pytest.raises(train.StageError, match="on fold 0's fit: the real draws need written"):
+        tune.cross_validate(d, R.Recipe(steps=2, batch=8, printed=2, real=2))
 
 
 def test_tunes_objective_and_guards_count_at_their_bounds(monkeypatch):
@@ -1144,6 +1155,64 @@ def test_tunes_objective_and_guards_count_at_their_bounds(monkeypatch):
     monkeypatch.setattr(metrics, "ALPHA", 0.05)  # needs 19 a fold
     with pytest.raises(train.StageError, match="too few for a threshold"):
         tune.judge(d, p, np.where(pstruck, 0.95, 0.0))
+
+
+def test_tune_judges_each_fold_at_its_threshold_and_the_shipped_model_at_085(monkeypatch):
+    monkeypatch.setattr(metrics, "ALPHA", 0.25)
+    d = _data(n_writers=7)  # fold 0 holds three writers, folds 1 and 2 two each
+    source = np.array([r["source"] for r in d.hrows])
+    struck = np.array([r["label"] == "struck" for r in d.hrows])
+    real = struck & (source != "synthetic")
+    written_clean, gobo_clean = (source == "written") & ~struck, (source == "synthetic") & ~struck
+    p = np.zeros(len(d.hrows))
+    for f, base in enumerate((0.1, 0.4, 0.7)):
+        here = np.flatnonzero(real & (d.hfold == f))
+        p[here] = base + 0.01 * np.arange(len(here))
+    fold0 = d.hfold == 0
+    p[(written_clean | gobo_clean) & fold0] = 0.2  # called struck in fold 0 alone
+    p[written_clean & ~fold0] = 0.05  # above GoBo's clean words, below the threshold
+    d.shipped_h = np.where(real, 0.9, 0.5)  # above every threshold, below 0.85
+    pstruck = np.array([r["label"] == "struck" for r in d.prows])
+    pp = np.where(pstruck, 0.95, np.where(d.pfold == 0, 0.2, 0.0))  # live words over fold 0's
+    d.shipped_p = np.where(pstruck, 0.9, 0.5)
+    got = tune.judge(d, p, pp)
+    # the 3rd lowest of fold 0's 12 real strikes, the 2nd lowest of the others' 8
+    assert got["thresholds"] == [0.12, 0.41, 0.71]
+    w0, g0 = int((written_clean & fold0).sum()), int((gobo_clean & fold0).sum())
+    wn, gn = int(written_clean.sum()), int(gobo_clean.sum())
+    assert gn == 7 * 4  # GoBo's clean words are the synthetic set's
+    assert got["clean_called_struck"] == {"written": w0, "written_n": wn, "gobo": g0, "gobo_n": gn}
+    assert got["objective_counts"] == [w0, wn, g0, gn]
+    assert got["objective"] == round(50 * (w0 / wn + g0 / gn), 3)  # pooled over unequal folds
+    assert got["objective_by_fold"] == [100.0, 0.0, 0.0]
+    live = ~pstruck
+    new_live = int((live & (d.pfold == 0)).sum())
+    assert got["print"]["live"] == {"n": int(live.sum()), "new": new_live, "shipped": 0}
+    assert got["print"]["recall"]["shipped"] == int(pstruck.sum())
+    assert got["recall"]["written"]["shipped"] == got["recall"]["written"]["n"]
+    assert got["written_minus_gobo_clean_logit"] > 0
+
+
+def test_tunes_recall_guard_allows_the_slack_in_each_source(monkeypatch):
+    monkeypatch.setattr(metrics, "ALPHA", 0.25)  # 8 real strikes a fold: one can fall below t
+    d = _data()  # 18 written strikes and 6 GoBo ones: the slack is 2 in each
+    source = np.array([r["source"] for r in d.hrows])
+    real = np.array([r["label"] == "struck" for r in d.hrows]) & (source != "synthetic")
+    d.shipped_h = np.where(real, 0.9, 0.0)
+    pstruck = np.array([r["label"] == "struck" for r in d.prows])
+    d.shipped_p = np.where(pstruck, 0.9, 0.0)
+
+    def recall(missed, folds):
+        p = np.where(real, 0.5, 0.0)
+        for f in folds:  # under its fold's threshold, the next strike up
+            p[np.flatnonzero(real & (source == missed) & (d.hfold == f))[0]] = 0.1
+        got = tune.judge(d, p, np.where(pstruck, 0.95, 0.0))
+        return got["recall"][missed], got["guards"]["real_recall_by_source"]
+
+    assert recall("written", [0, 1]) == ({"n": 18, "new": 16, "shipped": 18, "holds": True}, True)
+    three = ({"n": 18, "new": 15, "shipped": 18, "holds": False}, False)
+    assert recall("written", [0, 1, 2]) == three
+    assert recall("gobo", [0, 1])[1] and not recall("gobo", [0, 1, 2])[1]
 
 
 def test_tunes_print_guards_hold_exactly_at_their_bounds(monkeypatch):
@@ -1173,11 +1242,19 @@ def test_tunes_print_guards_hold_exactly_at_their_bounds(monkeypatch):
     assert guards(0, 0, 1)["print_decoys"] and not guards(0, 0, 2)["print_decoys"]
 
 
+def _counts(objective):
+    """Counts whose exact objective is `objective`, to a thousandth of a point."""
+    k = round(objective * 1000)
+    return [k, 100_000, k, 100_000]
+
+
 def _result(name, objective, by_fold, eligible=True):
     return {
         "name": name,
         "objective": objective,
         "objective_by_fold": by_fold,
+        "objective_counts": _counts(objective),
+        "objective_counts_by_fold": [_counts(o) for o in by_fold],
         "eligible": eligible,
     }
 
@@ -1199,6 +1276,22 @@ def test_an_ineligible_incumbent_gives_way_to_any_eligible_variant():
     inc = _result("inc", 5.0, [5, 5, 5], eligible=False)
     assert tune.choose(inc, [_result("a", 30.0, [30, 30, 30])])["name"] == "a"
     assert tune.choose(inc, [_result("b", 1.0, [1, 1, 1], eligible=False)]) is inc
+    lowest = tune.choose(inc, [_result("c", 30.0, [30] * 3), _result("d", 20.0, [20] * 3)])
+    assert lowest["name"] == "d"
+
+
+def test_adoption_is_decided_on_exact_counts():
+    def result(pooled, by_fold):
+        return {"objective_counts": pooled, "objective_counts_by_fold": by_fold, "eligible": True}
+
+    w, g = 84, 20_363  # tune's real denominators: written's and GoBo's clean words
+    inc = result([10, w, 0, g], [[10, w, 0, g]] * 3)
+    assert not tune.replaces(result([4, w, 640, g], [[4, w, 640, g]] * 3), inc)  # 1.99995 lower
+    inc = result([12, w, 385, g], [[12, w, 385, g]] * 3)
+    assert tune.replaces(result([8, w, 540, g], [[8, w, 540, g]] * 3), inc)  # 2.00036 lower
+    two = result([8, w, 540, g], [[8, w, 540, g], [13, w, 385, g], [8, w, 540, g]])
+    assert tune.replaces(two, inc)  # lower in two folds of three
+    assert tune.exact([0, 0, 1, 2]) == 25  # a share with no word counts 0
 
 
 def test_the_search_runs_roadmaps_stages_in_order():
@@ -1211,7 +1304,8 @@ def test_the_search_runs_roadmaps_stages_in_order():
             return {
                 **_result(name, better, [better] * 3, eligible=len(seen) >= eligible_after),
                 "recipe": recipe.params(),
-                "written_minus_gobo_clean_logit": logit,
+                # the base's the other way, so stage 5 shows whose it reads
+                "written_minus_gobo_clean_logit": -logit if name == "0-base" else logit,
             }
 
         return go
@@ -1230,8 +1324,17 @@ def test_the_search_runs_roadmaps_stages_in_order():
         "5-written-clean-half",
     ]
     recipes = dict(seen)
-    assert recipes["1-reink"].reink and recipes["2-real24-augment"].augment
-    assert recipes["4-steps2600"].real == 12 and not recipes["4-steps2600"].augment  # 2-real12 won
+    assert recipes["0-base"] == tune.BASE
+    assert recipes["1-reink"] == dataclasses.replace(tune.BASE, reink=True)
+    for n in (5, 12, 24):
+        want = dataclasses.replace(recipes["1-reink"], real=n, written_clean=0.25, augment=True)
+        assert recipes[f"2-real{n}-augment"] == want
+    want = dataclasses.replace(recipes["1-reink"], real=12, written_clean=0.25, augment=False)
+    assert recipes["2-real12"] == want  # the lowest of stage 2, so the incumbent from here
+    assert recipes["3-print8"] == dataclasses.replace(recipes["2-real12"], printed=8)
+    assert recipes["4-steps2600"] == dataclasses.replace(recipes["3-print8"], steps=2600)
+    half = dataclasses.replace(recipes["4-steps2600"], written_clean=0.5)
+    assert recipes["5-written-clean-half"] == half
     assert chosen["name"] == "5-written-clean-half" and decisions[-1]["incumbent"] == chosen["name"]
 
     seen.clear()
@@ -1244,6 +1347,14 @@ def test_the_search_runs_roadmaps_stages_in_order():
     names = [n for n, _ in seen]
     assert "3-print24" in names and names[-1] == "6-print32"
     assert "5-written-clean-natural" not in names  # the base drew hwg uniformly all along
+    recipes = dict(seen)
+    assert recipes["3-print24"] == dataclasses.replace(tune.BASE, printed=24)
+    assert recipes["4-steps2600"] == dataclasses.replace(tune.BASE, steps=2600)
+    assert recipes["6-print32"] == dataclasses.replace(tune.BASE, printed=32)
+
+    seen.clear()
+    tune.search(evaluate(3))  # eligible from stage 2: stage 3 reads the incumbent after it
+    assert "3-print8" in [n for n, _ in seen]
 
 
 def test_tune_reads_no_val_and_reuses_a_finished_config(
@@ -1251,13 +1362,14 @@ def test_tune_reads_no_val_and_reuses_a_finished_config(
 ):
     (hwg_copy / "val" / "crops.jsonl").unlink()  # tune never opens val/
     calls = []
-    done = {"objective": 10.0, "objective_by_fold": [10, 10, 10], "eligible": True}
+    done = {k: v for k, v in _result("", 10.0, [10, 10, 10]).items() if k != "name"}
     monkeypatch.setattr(
         tune,
         "cross_validate",
         lambda d, r: calls.append(r) or {**done, "written_minus_gobo_clean_logit": 0.0},
     )
-    monkeypatch.setattr(tune, "load", lambda i, p: _data())
+    loaded = {"hwg/train/crops.jsonl": "a"}
+    monkeypatch.setattr(tune, "load", lambda i, p: dataclasses.replace(_data(), inputs=loaded))
     args = types.SimpleNamespace(
         in_dir=hwg_copy, print_train=printtrain_out, out_dir=tmp_path / "t"
     )
@@ -1271,16 +1383,134 @@ def test_tune_reads_no_val_and_reuses_a_finished_config(
     monkeypatch.setattr(tune, "code_sha256", lambda: "changed")
     tune.run(args)
     assert len(calls) == 2 * n  # changed code runs them again
+    loaded = {"hwg/train/crops.jsonl": "b"}
+    tune.run(args)
+    assert len(calls) == 3 * n  # and other inputs
+    monkeypatch.setattr(tune, "environment", lambda: {"threads": 1})
+    tune.run(args)
+    assert len(calls) == 4 * n  # and another environment
+    (args.out_dir / "configs" / "0-base.json").write_text('{"key": {', encoding="utf-8")
+    assert not list((args.out_dir / "configs").glob("*.tmp"))  # each written whole
+    tune.run(args)
+    assert len(calls) == 4 * n + 1  # a file cut short is run again, not a crash
     monkeypatch.setenv("GIT_COMMIT", "def456-dirty")
     with pytest.raises(train.StageError, match="clean checkout"):
         tune.run(args)
 
 
-def test_tune_loads_only_the_fit_writers(hwg_out, printtrain_out, held):
+def test_tune_loads_only_the_fit_writers(hwg_out, printtrain_out, held, monkeypatch):
+    asked = []
+    real_load = data.load
+    monkeypatch.setattr(data, "load", lambda d, rows: asked.append(rows) or real_load(d, rows))
     (hwg_out[0] / "val").rename(hwg_out[0] / "val-away")
     try:
         d = tune.load(hwg_out[0], printtrain_out)
     finally:
         (hwg_out[0] / "val-away").rename(hwg_out[0] / "val")
     assert {r["writer"] for r in d.hrows} == {"gobo-2"}
+    assert {r["writer"] for r in asked[0]} == {"gobo-2"}  # the others' crops never read
     assert len(d.shipped_h) == len(d.hrows) and len(d.shipped_p) == len(d.prows)
+
+
+def test_tune_refuses_print_other_than_printtrain(
+    hwg_out, printed_out, printtrain_out, held, tmp_path
+):
+    with pytest.raises(train.StageError, match="not a printtrain output"):
+        tune.load(hwg_out[0], printed_out)
+
+    def edited(change_manifest=None, change_rows=None):
+        copy = tmp_path / f"pt{len(list(tmp_path.iterdir()))}"
+        shutil.copytree(printtrain_out, copy)
+        rows = read_jsonl(copy / "crops.jsonl")
+        if change_rows:
+            change_rows(rows)
+            write_jsonl(copy / "crops.jsonl", rows)
+        manifest = json.loads((copy / "manifest.json").read_text(encoding="utf-8"))
+        manifest["outputs"]["crops.jsonl"] = sha256_file(copy / "crops.jsonl")
+        if change_manifest:
+            change_manifest(manifest)
+        (copy / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        return copy
+
+    with pytest.raises(train.StageError, match="records no printed check left out"):
+        tune.load(hwg_out[0], edited(change_manifest=lambda m: m.pop("excluded_pixels_sha256")))
+    with pytest.raises(train.StageError, match="names no page"):
+        tune.load(hwg_out[0], edited(change_rows=lambda rows: rows[3].update(name="page-1")))
+    with pytest.raises(train.StageError, match="no name"):
+        tune.load(hwg_out[0], edited(change_rows=lambda rows: rows[3].pop("name")))
+
+
+def test_tune_claims_its_out_before_loading_anything(printed_out, tmp_path, monkeypatch):
+    (tmp_path / "file").write_text("x", encoding="utf-8")
+    with pytest.raises(train.StageError, match="not a folder"):
+        tune.claim(tmp_path / "file")
+    (tmp_path / "busy").mkdir()
+    (tmp_path / "busy" / "notes.txt").write_text("x", encoding="utf-8")
+    with pytest.raises(train.StageError, match="something other than a tune output"):
+        tune.claim(tmp_path / "busy")
+    with pytest.raises(train.StageError, match="holds a printed output"):
+        tune.claim(printed_out)
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    locked.chmod(0o500)
+    try:
+        with pytest.raises(train.StageError, match="can't write to"):
+            tune.claim(locked / "out")
+    finally:
+        locked.chmod(0o700)
+    tune.claim(tmp_path / "fresh")
+    manifest = json.loads((tmp_path / "fresh" / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest == {"stage": "tune"}
+    tune.claim(tmp_path / "fresh")  # its own output: a rerun resumes it
+    monkeypatch.setattr(tune, "load", lambda i, p: pytest.fail("loaded before --out was checked"))
+    args = types.SimpleNamespace(in_dir=tmp_path, print_train=tmp_path, out_dir=tmp_path / "busy")
+    with pytest.raises(train.StageError, match="something other than a tune output"):
+        tune.run(args)
+
+
+def test_tunes_command_line_refuses_with_one_line(printtrain_out, tmp_path, monkeypatch, caplog):
+    argv = ["--in", str(tmp_path / "nowhere"), "--print-train", str(printtrain_out)]
+    argv += ["--out", str(tmp_path / "tune")]
+    assert tune.main(argv) == 2 and "not a hwg output" in caplog.text
+    monkeypatch.setattr(tune, "SHIPPED_SHA256", "0" * 64)
+    assert tune.main(argv) == 2 and "the shipped model is not 0.14.0's" in caplog.text
+    find_spec = importlib.util.find_spec
+    monkeypatch.setattr(
+        importlib.util, "find_spec", lambda name: None if name == "onnx" else find_spec(name)
+    )
+    assert tune.main(argv) == 2 and "no onnx here" in caplog.text
+
+
+def test_the_flags_build_the_recipe():
+    paths = ["--in", "a", "--printed", "b", "--print-train", "c", "--out", "d"]
+    assert train.parse_args(paths).recipe == R.Recipe()
+    flags = ["--steps", "7", "--lr", "0.001", "--batch", "32", "--seed", "5", "--real", "12"]
+    flags += ["--written-clean", "natural", "--print-per-batch", "8", "--augment", "--reink"]
+    assert train.parse_args(paths + flags).recipe == R.Recipe(
+        steps=7,
+        lr=0.001,
+        batch=32,
+        seed=5,
+        real=12,
+        written_clean=None,
+        printed=8,
+        augment=True,
+        reink=True,
+    )
+    assert train.parse_args([*paths, "--real", "4", "--written-clean", "0.4"]).recipe == R.Recipe(
+        real=4, written_clean=0.4
+    )
+
+
+def test_limits_draw_follows_the_seed(stage, monkeypatch):
+    kept = []
+    real_load = data.load
+    monkeypatch.setattr(
+        data, "load", lambda d, rows: kept.append([r["name"] for r in rows]) or real_load(d, rows)
+    )
+    runs = []
+    for seed in ("1", "1", "2"):
+        kept.clear()
+        assert stage("--steps", "0", "--limit", "5", "--seed", seed)[0] == 0
+        runs.append(list(kept))
+    assert runs[0] == runs[1] and runs[0] != runs[2]

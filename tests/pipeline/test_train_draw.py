@@ -108,3 +108,13 @@ def test_the_draw_refuses_hwg_from_another_split_or_an_edited_crops_jsonl(drawn,
     with pytest.raises(StageError, match="was not split by"):
         draw.run(other, rule, heldout)
     assert not heldout.exists()
+
+
+def test_real_strikes_count_gobos_collected_strikes_only():
+    rows = [
+        {"writer": "gobo-1", "source": "gobo", "label": "struck"},
+        {"writer": "gobo-1", "source": "synthetic", "label": "struck"},
+        {"writer": "gobo-2", "source": "synthetic", "label": "struck"},
+        {"writer": "written-00", "source": "written", "label": "struck"},
+    ]
+    assert draw.real_strikes(rows, ["gobo-1", "gobo-2", "written-00"]) == {"gobo-1": 1, "gobo-2": 0}
