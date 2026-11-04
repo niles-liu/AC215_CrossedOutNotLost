@@ -598,10 +598,15 @@ def test_a_limit_run_on_hwgs_fake_zip(stage, shipped_07):
     assert result["params"]["limit"] == 6  # a quick run's verdict says it is one
 
 
-def test_limit_draws_each_input_on_its_own(stage, hwg_copy):
+def test_limit_draws_each_input_on_its_own(stage, hwg_copy, held):
     def compared():
         code, out = stage("--steps", "0", "--limit", "3", in_dir=hwg_copy)
         assert code == 0
+        # but for the calibration writers' crops, which stay whole: their strikes set p_hi
+        rows = read_jsonl(hwg_copy / "train" / "crops.jsonl")
+        calibration = [r for r in rows if r["writer"] in held["calibration"]]
+        manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+        assert manifest["crops"]["calibration"] == len(calibration) > 3
         result = json.loads((out / "metrics.json").read_text(encoding="utf-8"))
         return result["hwg_val"], result["printed"]
 
@@ -878,6 +883,9 @@ def test_train_thresholds_use_real_strikes_by_source_and_every_clean_word():
     assert how["pooled"] == 0.6 and how["by_writer"] == {"g": 0.45, "w": 0.7}
     # 3 clean words called clean by the shipped model at 0.15, over both sources: 3rd smallest
     assert p_lo == 0.3
+    # Behind run()'s own refusal before the fit: no real strike the shipped model calls struck
+    with pytest.raises(train.StageError, match="the calibration writers can't set p_hi"):
+        train.thresholds(rows, {"new": new, "shipped": np.minimum(shipped, 0.849)}, (0.15, 0.85))
 
 
 def test_the_reported_rules_take_their_own_thresholds(stage, held, shipped_07, monkeypatch):
