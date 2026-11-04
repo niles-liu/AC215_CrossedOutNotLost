@@ -20,10 +20,11 @@ spec:
           ports:
             - containerPort: 8000
           resources:
-            # A scanned page peaks near 640 MiB. The request stays low enough that a rolling
-            # update's second pod still fits the one e2-medium; the limit is what OOM-kills.
+            # A scanned page peaks near 640 MiB. Requests stay low enough that a rolling update's
+            # second pod still fits the one e2-medium, whose 940m CPU the system pods (Workload
+            # Identity's metadata server among them) nearly fill; the limits are what count.
             requests:
-              cpu: 100m
+              cpu: 50m
               memory: 640Mi
             limits:
               cpu: "1"
