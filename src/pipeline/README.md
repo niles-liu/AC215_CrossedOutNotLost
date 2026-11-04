@@ -47,3 +47,27 @@ metrics and the log.
 A stage writes into a fresh folder that replaces `--out` only when it succeeds, so a rerun leaves
 no stale file and a crash leaves the last good output. It refuses an `--out` holding anything but
 its own earlier output, and an `--in` that another stage wrote; a refusal exits 2 with the reason.
+
+## Training data: hwg
+
+`hwg` stands apart from the chain above. It turns HWG (Zenodo 10.5281/zenodo.21560739, CC-BY 4.0),
+handwritten words with and without strikes, into StrikeNet training data, split by writer. Its
+split is also the frontier benchmark's G3 split, so it was drawn once and committed, and neither
+file changes:
+
+1. `seed` in `src/pipeline/hwg/split_rule.toml` (8) was committed first.
+2. `python -m src.pipeline.hwg.draw --zip /path/to/Struck-Through4ZENODO_2-0.zip.zip` then wrote
+   `src/pipeline/hwg/split.json`, committed before any training run on HWG.
+3. `uv run --project src/pipeline/hwg python -m src.pipeline.hwg --out data/hwg [--zip
+   /path/to/the.zip]` writes `train/` and `val/` in the package's training layout (`crops.jsonl`
+   beside `crops/`), `rows.jsonl` (every gt.csv row, its writer and part, and why it was dropped
+   if it was) and `manifest.json`. The test writers get no crops. In a container:
+   `python -m pipeline.hwg --out /data/hwg`, which downloads the zip.
+
+Each `crops.jsonl` row carries `pixels_sha256`, so the manifest's hash of `crops.jsonl` pins every
+crop. The pixels depend a little on the machine: the package greys a colour image with
+floating-point math that macOS and Linux round differently, so about 1 crop in 60 (HWG's colour
+ones) comes out a grey level apart. The hash records which crops a training run used.
+
+Each crop is greyed as the package greys a page, its paper at 245 and above set to white, and
+padded with white of 0.45 × its height above and below, to match the package's crops.
