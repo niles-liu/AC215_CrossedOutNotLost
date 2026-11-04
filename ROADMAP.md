@@ -12,16 +12,21 @@ model on 11/3.
     real run on Vertex, through Wilson's pipeline and logged to W&B online, by Sun 11/8.
     - `hwg`: HWG (Zenodo 21560739, checked by md5) as the package's `crops.jsonl` and `crops/`,
       labelled `struck` or `clean`, and copied to
-      `gs://ac215-group8-pipeline-data/training/hwg/` for Wilson's pipeline. Split by writer with
-      a seed Niles picks, committed before the first real run (it is G3's split).
+      `gs://ac215-group8-pipeline-data/training/hwg/` for Wilson's pipeline. Split by writer
+      (`src/pipeline/hwg/split_rule.toml`): GoBo's 40 writers 28/6/6, drawn within six strata of
+      real strikes; written's 17 writers 9/4/4; all of ASAP to test, which gets no crops. Niles
+      commits the seed, then the drawn `split.json`, before any training run on HWG, `--limit`
+      runs included (it is G3's split).
       - Note: only the synthetic, written and collected parts have images; IAM's rows in
         collected and all of SOW's are labels only. Synthetic is drawn from GoBo, and every clean
         GoBo crop in collected is byte-identical to a synthetic one, so GoBo's writers split
-        jointly across both. Drop the `circled` crops (a circle is not a strike through the word)
-        and the 3 struck GoBo crops whose identical image synthetic labels clean (writers 15, 23
-        and 29). The crops are tight (ink fills ~95% of the height): pad them to the package's
-        margins, measured on `--dump-crops` of pages outside the benchmark. Written is 90%
-        struck: weight or subsample.
+        jointly across both. Drop the `circled` crops outside test (a circle is not a strike
+        through the word) and any image under both labels (3 pairs). HWG's crops are tight (ink
+        fills ~95% of the height) where the package's are about half ink, so `hwg` sets paper of
+        245 and up to white, which also removes a label cue (synthetic's struck crops have
+        pure-white paper, their clean twins mostly don't), then pads 0.45 × the height above and
+        below. `--dump-crops` can't measure this: it keeps only strike candidates, already
+        resized. Written is 90% struck: weight or subsample.
     - `train`: `cnn._build_torch_net` from the pinned 0.14.0 with the shipped model's weights,
       fine-tuned on the training writers and logged to W&B (offline without a key), with flags
       for epochs, learning rate, batch, seed and `--limit`. Writes `strike_verdict_cnn.onnx` and
@@ -32,6 +37,10 @@ model on 11/3.
         `net.0`, `net.4` and `net.8` with each BatchNorm set to identity, which matches ONNX
         Runtime to 2e-5; a test checks that against the shipped file. Keep BatchNorm frozen while
         fine-tuning: in training mode it moves the logits by up to 19 at the first step.
+      - Note: before the first real run, write down what counts as beating the shipped model: on
+        the real validation crops (written, and GoBo's real strikes), both models at fixed
+        thresholds and by AUC. Report by source and class, never pooled (val is 94% synthetic),
+        and don't calibrate thresholds on the crops the comparison uses.
   - Package work after the training, not graded (`pdf-strikethrough-detect` 0.15.0 or later):
     - once the fine-tune beats the shipped model on the validation writers and is no worse on a
       printed check from outside the benchmark (G0's generator with a fresh seed, or bills from
