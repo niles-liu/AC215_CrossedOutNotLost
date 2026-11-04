@@ -77,8 +77,8 @@ Copy `.env.example` to `.env` (gitignored). Required API keys for frontier bench
 `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `XAI_API_KEY`, plus `GOVINFO_API_KEY` for G2.
 Credential files (e.g. a GCP service-account JSON) go in `../secrets/`, outside the repo.
 Uploads go to the bucket named by `GCS_BUCKET`; unset, they go to `UPLOAD_DIR` (default
-`_uploads/`), so the app runs with no cloud credentials. GKE leaves it unset for now: the node
-pool's storage scope is read-only (see `k8s/configmap.yaml`).
+`_uploads/`), so the app runs with no cloud credentials. On GKE the pod writes the bucket as the
+`climate-data-rescue` KSA through Workload Identity; the node's own storage scope is read-only.
 
 ## Pipeline
 

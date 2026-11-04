@@ -14,6 +14,7 @@ spec:
       labels:
         app: climate-data-rescue
     spec:
+      serviceAccountName: climate-data-rescue
       containers:
         - name: climate-data-rescue
           image: us-central1-docker.pkg.dev/ac215-group8/climate-data-rescue/app:latest

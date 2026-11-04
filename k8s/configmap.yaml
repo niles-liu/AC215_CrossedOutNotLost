@@ -8,7 +8,7 @@ data:
   APP_ENV: production
   LOG_LEVEL: info
   WORKERS: "1"
-  # No GCS_BUCKET yet: the node pool's scopes are devstorage.read_only, so writes to
-  # ac215-group8-climate-uploads would 503. Uploads go to the pod's UPLOAD_DIR until the pool
-  # (or Workload Identity) can write to it.
+  # Written as the climate-data-rescue KSA through Workload Identity (deploy.sh grants it
+  # roles/storage.objectUser on the bucket); the node's own scopes stay read-only.
+  GCS_BUCKET: ac215-group8-climate-uploads
   CORS_ORIGINS: "http://localhost:5173"

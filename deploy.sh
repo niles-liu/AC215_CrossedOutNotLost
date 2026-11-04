@@ -59,7 +59,15 @@ gcloud container clusters create "${CLUSTER_NAME}" \
   --num-nodes=1 \
   --machine-type=e2-medium \
   --disk-size=20 \
+  --workload-pool="${PROJECT_ID}.svc.id.goog" \
+  --workload-metadata=GKE_METADATA \
   2>/dev/null || true
+
+echo "==> Letting the app's KSA write uploads (Workload Identity)"
+PROJECT_NUMBER="$(gcloud projects describe "${PROJECT_ID}" --format='value(projectNumber)')"
+gcloud storage buckets add-iam-policy-binding "gs://${BUCKET_NAME}" \
+  --member="principal://iam.googleapis.com/projects/${PROJECT_NUMBER}/locations/global/workloadIdentityPools/${PROJECT_ID}.svc.id.goog/subject/ns/default/sa/climate-data-rescue" \
+  --role=roles/storage.objectUser >/dev/null
 
 echo "==> Getting cluster credentials"
 gcloud container clusters get-credentials "${CLUSTER_NAME}" --zone="${ZONE}"
