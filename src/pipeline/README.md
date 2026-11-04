@@ -85,8 +85,9 @@ and tuning. Each page is rendered as the package renders a page (200 dpi) and ev
 uv run --project src/pipeline/printed python -m src.pipeline.printed --out data/printed
 ```
 
-It writes `crops.jsonl` beside `crops/`, as `hwg` does, each row with G0's `strata` (E1-E6 the
-strike type, S1-S7 its style, N2, N2b and N3 the live decoys), and `manifest.json` with the
+It writes `crops.jsonl` beside `crops/`, as `hwg` does, each row with the word's `strike_type`
+(G0's E1-E6) and `style` (S1-S7) and all its G0 `strata`, which also mark the live decoys (N2,
+N2b and N3), and `manifest.json` with the
 generator's commit and sha256, the seed and each page's PDF sha256. In a container:
 `python -m pipeline.printed --out /data/printed`. The build is the same on macOS and on Linux
 (arm64 and amd64), PDFs and pixels alike. It is for evaluation only.

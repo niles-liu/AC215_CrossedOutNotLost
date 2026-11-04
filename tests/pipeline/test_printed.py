@@ -19,6 +19,9 @@ def test_a_tiny_build(printed_out, tiny_g0):
     assert {r["label"] for r in rows} == {"struck", "clean"}
     for r in rows:
         assert (r["label"] == "struck") == any(s[0] == "E" for s in r["strata"])
+        assert [s for s in (r["strike_type"], r["style"]) if s] == [
+            s for s in r["strata"] if s[0] in "ES"
+        ]
         pixels = np.asarray(Image.open(printed_out / r["crop"]))
         assert pixels_sha256(pixels) == r["pixels_sha256"]
 
@@ -40,6 +43,20 @@ def test_a_tiny_build(printed_out, tiny_g0):
         crop = np.asarray(Image.open(printed_out / page[f"p000-w{j:03d}"]["crop"]))
         got = st.score_crops([st.std_crop(crop)])[0]
         assert got == st.score_word(gray, tuple(words[j]["bbox"]))
+
+
+def test_the_build_is_g0_devs_size_from_nileses_seed(tiny_g0, tmp_path, monkeypatch):
+    calls = []
+    build = tiny_g0.build_split
+
+    def recorded(split, seed, out):
+        calls.append((split, seed))
+        return build(split, seed, out)
+
+    monkeypatch.setattr(tiny_g0, "build_split", recorded)
+    monkeypatch.setattr(printed, "load_generator", lambda: tiny_g0)
+    assert printed.main(["--out", str(tmp_path / "out")]) == 0
+    assert calls == [("dev", 20261104)]  # "dev" holds 40% of each of G0-test's quotas
 
 
 def test_masked_words_are_left_out(tiny_g0, tmp_path, monkeypatch):

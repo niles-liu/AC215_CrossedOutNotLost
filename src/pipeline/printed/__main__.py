@@ -3,7 +3,8 @@
 Builds pages the size of G0-dev from g0.py (the frontier benchmark's generator, copied byte for byte
 from commit 70bc407) with seed 20261104, renders each as the package renders a page and cuts every
 word with `word_crop_px` from the generator's box. Writes <out>/crops.jsonl (rows {crop, label,
-strata, pixels_sha256, name}) beside <out>/crops/, and <out>/manifest.json. For evaluation only.
+strike_type, style, strata, pixels_sha256, name}) beside <out>/crops/, and <out>/manifest.json.
+For evaluation only.
 """
 
 import argparse
@@ -115,6 +116,9 @@ def run(out: Path) -> dict[str, Any]:
                     {
                         "crop": f"crops/{name}.png",
                         "label": label,
+                        # G0's strata: E1-E6 the strike type, S1-S7 its style, N* a live decoy
+                        "strike_type": next((s for s in word["strata"] if s[0] == "E"), ""),
+                        "style": next((s for s in word["strata"] if s[0] == "S"), ""),
                         "strata": word["strata"],
                         "pixels_sha256": pixels_sha256(pixels),
                         "name": name,
