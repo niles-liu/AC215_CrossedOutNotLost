@@ -54,9 +54,9 @@ come from a review of the repo on 11/1.
     - Note: README's deployment section says `app:app` (it is `src.backend.app:app`) and
       describes GKE. `MONITORING.md`'s filters and `monitoring/dashboard.json` are GKE's
       (`k8s_container`): move them to `cloud_run_revision`, or mark the dashboard MS5.
-  - CI's GKE deploy, failing since 10/30: switch the job off until MS5, which grades continuous
-    deployment, by Wed 11/4. The cause, for then: the latest `gcloud` crashes in
-    `gke-gcloud-auth-plugin`, and the job never applies `k8s/`.
+  - CI's GKE deploy authenticates with `get-gke-credentials` now (the latest `gcloud` crashed in
+    `gke-gcloud-auth-plugin`). Left for MS5, which grades continuous deployment: the job only
+    sets the image and never applies `k8s/`.
   - Evidence in `docs/evidence/`, linked from README: the W&B run, and a `curl` against Cloud Run.
 - **Vivian:**
   - `API.md` for every endpoint, its `curl` examples run against Cloud Run, by Sun 11/8. Backup:
