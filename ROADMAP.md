@@ -81,10 +81,9 @@ model on 11/3.
     sets the image and never applies `k8s/`.
   - Evidence in `docs/evidence/`, linked from README: the W&B run, and a `curl` against Cloud Run.
 - **Vivian:**
-  - `API.md` for every endpoint, its `curl` examples run against Cloud Run, by Sun 11/8.
-    - Note: "Production" still points at GKE (`kubectl get svc`). On Cloud Run an upload over
-      32 MiB is refused before the app's 100 MB cap. `/api/upload` only stores the files and
-      returns a placeholder batch until MS4's worker (`pages` counts a PDF as 3), so say so.
+  - `API.md` for every endpoint, its `curl` examples run against GKE, by Sun 11/8.
+    - Note: `/api/upload` only stores the files and returns a placeholder batch until MS4's
+      worker (`pages` counts a PDF as 3), so say so.
   - A clean-checkout check on her laptop of README's MS3 sections: the tests, the app with no
     cloud credentials and the pipeline. Fix the docs, or file what breaks, by Mon 11/9.
     - Note: README's `uv sync` leaves out FastAPI (the `deploy` group), so `uv run pytest` fails;
