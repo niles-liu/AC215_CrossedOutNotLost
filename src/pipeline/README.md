@@ -62,14 +62,16 @@ file changes:
    /path/to/the.zip]` writes `train/` and `val/` in the package's training layout (`crops.jsonl`
    beside `crops/`), `rows.jsonl` (every gt.csv row, its writer and part, and why it was dropped
    if it was) and `manifest.json`. The test writers get no crops. In a container:
-   `python -m pipeline.hwg --out /data/hwg`, which downloads the 401 MB zip from zenodo.org (the
+   `python -m pipeline.hwg --out /data/hwg`, which downloads the 420 MB zip from zenodo.org (the
    step's one network need) and checks its md5; a failed or stalled download exits 2 with the
-   reason. It writes 414 MB in 64,550 files, in about a minute once the zip is in.
+   reason. It writes 64,550 files, 309 MB, in under a minute once the zip is in.
 
 Each `crops.jsonl` row carries `pixels_sha256`, so the manifest's hash of `crops.jsonl` pins every
-crop. The pixels depend a little on the machine: the package greys a colour image with
-floating-point math that macOS and Linux round differently, so about 1 crop in 60 (HWG's colour
-ones) comes out a grey level apart. The hash records which crops a training run used.
+crop. The pixels can depend a little on the machine: the package greys a colour image with a
+matrix product and powers, whose last bit depends on the CPU's maths kernels. arm64 Linux greys
+1,052 of HWG's crops (1 in 60, all from colour images) one level apart from a Mac. amd64 Linux,
+emulated on a Mac without AVX-512, matched the Mac byte for byte, but a real x86 CPU may choose
+other kernels. The hash records which crops a training run used.
 
 Each crop is greyed as the package greys a page, its paper at 245 and above set to white, and
 padded with white of 0.45 × its height above and below, to match the package's crops.
