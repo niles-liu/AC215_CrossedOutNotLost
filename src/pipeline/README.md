@@ -99,15 +99,14 @@ one on `hwg`'s validation writers and on `printed`:
 
 ```bash
 uv run --project src/pipeline/train python -m src.pipeline.train --in data/hwg \
-    --printed data/printed --out data/train [--epochs 3] [--lr 1e-4] [--batch 64] [--seed 0] \
-    [--limit N]
+    --printed data/printed --out data/train
 ```
 
-The defaults were set from ROADMAP.md before the first run and nothing is chosen on the crops the
-comparison uses: Adam on every weight but BatchNorm's, plain BCE, no augmentation, no early
-stopping. BatchNorm stays the identity the shipped file folded into its convs. `--limit N` draws
-at most N crops of each input for a quick run, and `--epochs 0` trains nothing and scores the
-shipped model alone. Every crop's writer must be in `split.json`, in the part its folder names:
+Its flags and their defaults are `--epochs 3`, `--lr 1e-4`, `--batch 64` and `--seed 0`, set from
+ROADMAP.md before the first run; nothing is chosen on the crops the comparison uses. Adam trains
+every weight but BatchNorm's with plain BCE, no augmentation and no early stopping, and BatchNorm
+stays the identity the shipped file folded into its convs. `--limit N` draws at most N crops of
+each input for a quick run, and `--epochs 0` trains nothing and scores the shipped model alone. Every crop's writer must be in `split.json`, in the part its folder names:
 a crop by one of G3's test writers is refused.
 
 It writes `strike_verdict_cnn.onnx` and its `.meta.json` (the shipped meta but for `version`;
