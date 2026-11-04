@@ -1,26 +1,42 @@
 # Roadmap
 
-What is open for MS3, due Thu 11/12 at 10:00 PM ET, as of 2026-11-02. Each item has one owner; an
+What is open for MS3, due Thu 11/12 at 10:00 PM ET, as of 2026-11-03. Each item has one owner; an
 item with a backup passes to that person if it is not on track by its date. Notes under an item
-come from a review of the repo on 11/1.
+come from a review of the repo on 11/1, and from checks of HWG and the shipped model on 11/3.
 
 - **Niles:**
   - Training code that runs on a laptop, shaped like the class's model-training demo, with
-    StrikeNet as the pretrained base, in three new pipeline stages, each a container run as
-    `python -m pipeline.<stage> --in <dir> --out <dir>` on local folders:
-    - `hwg`: fix G3's HWG split first, then HWG's crops and labels, also copied to
-      `gs://ac215-group8-pipeline-data/training/hwg/` for Wilson's pipeline;
-    - `train`: a fine-tune on HWG's labels, logged to W&B, with hyperparameter flags; writes
-      `strike_verdict_cnn.onnx`, `metrics.json` and a `manifest.json` with the W&B run link, and
-      logs offline without a key;
-    - `score`: the model on HWG's validation part, never G3's test split.
-
-    `python -m pipeline.train --smoke --out <dir>` (one epoch on 64 crops it draws itself, no
-    `--in`) by Tue 11/3, for Wilson's toy run; all three containers by Thu 11/5; a real run by
-    Sun 11/8.
+    StrikeNet as the pretrained base, in two new pipeline stages, each a container run as
+    `python -m pipeline.<stage> --in <dir> --out <dir>` on local folders. It stays in this repo
+    until the fine-tune proves better (see the package work below). Both stages by Thu 11/5; a
+    real run on Vertex, through Wilson's pipeline and logged to W&B online, by Sun 11/8.
+    - `hwg`: HWG (Zenodo 21560739, checked by md5) as the package's `crops.jsonl` and `crops/`,
+      labelled `struck` or `clean`, and copied to
+      `gs://ac215-group8-pipeline-data/training/hwg/` for Wilson's pipeline. Split by writer with
+      a seed Niles picks, committed before the first real run (it is G3's split).
+      - Note: only the synthetic, written and collected parts have images; IAM's rows in
+        collected and all of SOW's are labels only. Synthetic is drawn from GoBo, and every clean
+        GoBo crop in collected is byte-identical to a synthetic one, so GoBo's writers split
+        jointly across both. Drop the `circled` crops (a circle is not a strike through the word)
+        and the 3 struck GoBo crops whose identical image synthetic labels clean (writers 15, 23
+        and 29). The crops are tight (ink fills ~95% of the height): pad them to the package's
+        margins, measured on `--dump-crops` of pages outside the benchmark. Written is 90%
+        struck: weight or subsample.
+    - `train`: `cnn._build_torch_net` from the pinned 0.14.0 with the shipped model's weights,
+      fine-tuned on the training writers and logged to W&B (offline without a key), with flags
+      for epochs, learning rate, batch, seed and `--limit`. Writes `strike_verdict_cnn.onnx` and
+      its meta, a `metrics.json` scoring the shipped model and the new one on the validation
+      writers (never G3's test writers), and a `manifest.json` with the W&B run link, the inputs'
+      hashes, the seed and the commit.
+      - Note: the shipped ONNX folds BatchNorm into its first three convs. Their weights go into
+        `net.0`, `net.4` and `net.8` with each BatchNorm set to identity, which matches ONNX
+        Runtime to 2e-5; a test checks that against the shipped file. Keep BatchNorm frozen while
+        fine-tuning: in training mode it moves the logits by up to 19 at the first step.
   - Package work after the training, not graded (`pdf-strikethrough-detect` 0.15.0 or later):
-    - a public builder for StrikeNet's network and a loader for the shipped weights, so `train`
-      needs nothing private from the package (MS3's will use `cnn._build_torch_net`);
+    - once the fine-tune beats the shipped model on the validation writers and is no worse on a
+      printed check from outside the benchmark (G0's generator with a fresh seed, or bills from
+      before G2's cutoff; never G2, G5 or G3's test writers), `train`'s builder and loader move
+      into the package as public API, with the new weights (MS4);
     - pages a malformed PDF loses with no warning, and a file MuPDF repairs while reading it
       raising `IndexError` mid-detection (the app answers it with a 422 meanwhile);
     - long thin pages that take minutes, in RapidOCR and in line finding (the app's narrow-page
@@ -34,15 +50,18 @@ come from a review of the repo on 11/1.
       Vertex can't inject a secret as an env var, so the submit script fetches the key and passes
       it, with `GIT_COMMIT`. The evidence run must log online.
   - A Vertex AI custom training job (the image in Artifact Registry, a submit script, one run
-    logged to W&B) on the toy run by Wed 11/4. CPU is enough for the 79k-parameter CNN, so no GPU
-    quota.
+    logged to W&B) by Wed 11/4, on any small trainer image (the course's `model-training` demo
+    will do): it proves Vertex, W&B and Secret Manager, and Niles's `train` image replaces it from
+    Thu 11/5. CPU is enough for the 79k-parameter CNN, so no GPU quota.
     - Note: the course requires a README section on reproducing a training run (W&B setup, the
       job's configuration); nobody else owns it.
-  - A Vertex AI Pipelines workflow, `hwg` → `train` → `score`, reusing Niles's containers and
-    reading from GCS, end to end by Sun 11/8.
+  - A Vertex AI Pipelines workflow, `hwg` → `train`, reusing Niles's containers, end to end by
+    Sun 11/8. Its run is the real training run, logged to W&B online.
     - Note: the course also requires a README section on running the ML pipeline. A stage replaces
       `--out` by renaming a folder, which Vertex's `/gcs/` mount may refuse: run each stage on
       local folders and copy to and from GCS.
+    - Note: run the `train` step as a Vertex custom job, as the course's `ml-workflow` demo does,
+      and the one run is the evidence for both the job and the pipeline.
   - Cloud Run serving the API, reachable by the TF, by Wed 11/4, with redeploy steps in README and
     Cloud Logging in `MONITORING.md`. Give it 2 GiB, 2 vCPU, a concurrency of 2 and an 11-minute
     request timeout (a queued `/api/detect` can wait 300 s for the one ahead, then run 300 s). Its
@@ -99,9 +118,12 @@ come from a review of the repo on 11/1.
 
 Moved to MS4, the frontend milestone: the upload worker, the text as reviewed in the export (each
 file's result saved with package 0.14.0's `page_words`, rebuilt with `render_text`) and the package
-release with the fine-tuned weights (Niles); the whole review API (batch list, items, page images,
-decisions, undo, export) and its frontend, to the contract in `model/review.py` (Vivian); the
-upload flow pointed at the real `/api/detect`; `pytest-cov` toward MS4's 50%.
+release with the fine-tuned weights, once they prove better (Niles); the whole review API (batch
+list, items, page images, decisions, undo, export) and its frontend, to the contract in
+`model/review.py` (Vivian); the upload flow pointed at the real `/api/detect`; `pytest-cov` toward
+MS4's 50%.
 
 Cut: Z0's hand-label audit. `src/labeling/` stays as tooling, though its README still reads as if
-the audit were owed.
+the audit were owed. Also cut from MS3: a separate `score` stage (`train` scores both models, and
+MS5's deploy gate is where one belongs) and `train --smoke`'s self-drawn crops (`--limit` covers
+quick runs).
