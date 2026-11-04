@@ -1,0 +1,352 @@
+import importlib.util
+import json
+import re
+import shutil
+
+import numpy as np
+import pytest
+from PIL import Image
+
+# CI's environment has no torch: CI runs this file in the train stage's, which has.
+if importlib.util.find_spec("torch") is None:
+    pytest.skip(
+        "needs torch: uv run --project src/pipeline/train pytest tests/pipeline/test_train.py",
+        allow_module_level=True,
+    )
+
+import onnx  # noqa: E402
+import onnxruntime as ort  # noqa: E402
+import torch  # noqa: E402
+import wandb  # noqa: E402
+from pdf_strikethrough import cnn, std_crop  # noqa: E402
+
+from src.pipeline.common import read_jsonl, sha256_file, write_jsonl  # noqa: E402
+from src.pipeline.train import __main__ as train  # noqa: E402
+from src.pipeline.train import data, metrics, model  # noqa: E402
+
+SHIPPED_ONNX = train.SHIPPED / "strike_verdict_cnn.onnx"
+SHIPPED_META = json.loads((train.SHIPPED / "strike_verdict_cnn.meta.json").read_text("utf-8"))
+
+
+@pytest.fixture(autouse=True)
+def offline(monkeypatch, tmp_path):
+    monkeypatch.setenv("WANDB_MODE", "disabled")
+    monkeypatch.setenv("WANDB_DIR", str(tmp_path / "wandb-disabled"))
+    monkeypatch.setenv("GIT_COMMIT", "abc123")
+    yield
+    cnn.set_model_dir(None)
+
+
+@pytest.fixture
+def stage(hwg_out, printed_out, monkeypatch, tmp_path):
+    """The stage on hwg's fake output and the tiny printed build: (exit code, --out)."""
+    in_dir, split = hwg_out
+    monkeypatch.setattr(train, "SPLIT", split)
+
+    def go(*flags, in_dir=in_dir, printed=printed_out):
+        out = tmp_path / "train"
+        argv = ["--in", str(in_dir), "--printed", str(printed), "--out", str(out), *flags]
+        return train.main(argv), out
+
+    return go
+
+
+@pytest.fixture
+def hwg_copy(hwg_out, tmp_path):
+    shutil.copytree(hwg_out[0], tmp_path / "hwg")
+    return tmp_path / "hwg"
+
+
+def shipped_scores(x):
+    sess = ort.InferenceSession(str(SHIPPED_ONNX), providers=["CPUExecutionProvider"])
+    return sess.run(None, {sess.get_inputs()[0].name: x})[0]
+
+
+def test_the_loader_scores_the_shipped_file_as_onnx_runtime_does():
+    x = np.random.default_rng(1).random((128, 1, 32, 160), dtype=np.float32)
+    with torch.no_grad():
+        got = model.load_shipped(SHIPPED_ONNX)(torch.from_numpy(x)).numpy()
+    assert np.abs(got - shipped_scores(x)).max() < 1e-4
+
+
+def test_an_export_scores_through_the_package_loader_as_torch_did(tmp_path, monkeypatch):
+    net = model.load_shipped(SHIPPED_ONNX)
+    with torch.no_grad():
+        net.net[16].bias += 0.5
+    path = model.export(net, tmp_path, {**SHIPPED_META, "version": "test"})
+
+    graph, shipped = onnx.load(path).graph, onnx.load(SHIPPED_ONNX).graph
+    assert [n.op_type for n in graph.node] == [n.op_type for n in shipped.node]
+    assert sorted(t.name for t in graph.initializer) == sorted(t.name for t in shipped.initializer)
+    monkeypatch.setenv("PDF_STRIKETHROUGH_MODEL_DIR", str(tmp_path))
+    cnn.set_model_dir(None)
+    x = np.random.default_rng(2).random((64, 32, 160), dtype=np.float32)
+    with torch.no_grad():
+        want = torch.sigmoid(net(torch.from_numpy(x)[:, None])).numpy()
+    assert np.abs(cnn.score_crops(x) - want).max() < 1e-5
+    meta = cnn.get_model_meta()
+    assert meta["sha256"] == sha256_file(path)
+    assert {k: meta[k] for k in SHIPPED_META} == {**SHIPPED_META, "version": "test"}
+
+
+def test_the_shipped_weights_export_as_the_shipped_file_scores(tmp_path):
+    path = model.export(model.load_shipped(SHIPPED_ONNX), tmp_path, SHIPPED_META)
+    x = np.random.default_rng(3).random((64, 1, 32, 160), dtype=np.float32)
+    sess = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
+    assert np.abs(sess.run(None, {"crops": x})[0] - shipped_scores(x)).max() < 1e-5
+
+
+def test_an_export_that_keeps_batchnorm_or_drifts_is_refused(tmp_path, monkeypatch):
+    real = torch.onnx.export
+    net = model.load_shipped(SHIPPED_ONNX)
+    monkeypatch.setattr(
+        torch.onnx,
+        "export",
+        lambda *a, **k: real(*a, **k, training=torch.onnx.TrainingMode.TRAINING),
+    )
+    with pytest.raises(train.StageError, match="BatchNormalization"):
+        model.export(net, tmp_path, SHIPPED_META)
+    monkeypatch.setattr(torch.onnx, "export", lambda m, a, f, **k: shutil.copy(SHIPPED_ONNX, f))
+    with torch.no_grad():
+        net.net[16].bias += 0.5
+    with pytest.raises(train.StageError, match="scores unlike"):
+        model.export(net, tmp_path, SHIPPED_META)
+
+
+def test_batchnorm_stays_the_identity_while_the_rest_trains():
+    net = model.load_shipped(SHIPPED_ONNX)
+    before = {k: v.clone() for k, v in net.state_dict().items()}
+    x = data.pack(np.random.default_rng(4).random((8, 32, 160), dtype=np.float32))
+    y = np.array([1, 0] * 4, dtype=np.float32)
+    model.fine_tune(net, x, y, epochs=1, lr=1e-2, batch=8, seed=0, log=lambda *a: None)
+    after = net.state_dict()
+    batchnorm = [k for k in before if k.split(".")[1] in ("1", "5", "9")]
+    assert len(batchnorm) == 15
+    assert all(torch.equal(before[k], after[k]) for k in batchnorm)
+    assert all(not torch.equal(before[k], after[k]) for k in before if k not in batchnorm)
+
+
+def test_packed_crops_unpack_to_std_crops_bit_for_bit():
+    rng = np.random.default_rng(5)
+    for h, w, paper in ((20, 50, 255), (40, 400, 255), (33, 12, 255), (30, 160, 200)):
+        raw = np.where(rng.random((h, w)) < 0.2, rng.integers(0, 90, (h, w)), paper)
+        std = std_crop(raw.astype(np.uint8))
+        assert np.array_equal(data.unpack(data.pack(std)), std)
+
+
+def test_epochs_0_scores_the_shipped_model_alone(stage, hwg_out, printed_out):
+    code, out = stage("--epochs", "0")
+    assert code == 0
+    assert sorted(p.name for p in out.iterdir()) == ["manifest.json", "metrics.json"]
+    result = json.loads((out / "metrics.json").read_text(encoding="utf-8"))
+    assert result["models"] == {"shipped": {"version": "v3-corpus", "sha256": train.SHIPPED_SHA256}}
+    assert result["rule"]["beats"] is None
+
+    val = read_jsonl(hwg_out[0] / "val" / "crops.jsonl")
+    crops = [np.asarray(Image.open(hwg_out[0] / "val" / r["crop"])) for r in val]
+    p = cnn.score_crops([std_crop(c) for c in crops])
+    written = [p_ for p_, r in zip(p, val) if (r["source"], r["label"]) == ("written", "struck")]
+    clause = result["rule"]["handwriting_recall"]["written"]
+    assert clause == {
+        "n": len(written),
+        "shipped": sum(p_ >= 0.85 for p_ in written),
+        "new": None,
+        "change_points": None,
+        "holds": None,
+    }
+
+    manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["git_commit"] == "abc123" and manifest["params"]["epochs"] == 0
+    assert manifest["inputs"]["hwg/val/crops.jsonl"] == sha256_file(hwg_out[0] / "val/crops.jsonl")
+    assert manifest["inputs"]["printed/crops.jsonl"] == sha256_file(printed_out / "crops.jsonl")
+    assert manifest["crops"]["val"] == len(val)
+
+
+def test_a_limit_run_on_hwgs_fake_zip(stage, monkeypatch):
+    code, out = stage("--epochs", "2", "--limit", "6", "--batch", "4", "--seed", "3")
+    assert code == 0
+    manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["crops"] == {"train": 6, "val": 6, "printed": 6}
+    assert len(manifest["epoch_losses"]) == 2
+    assert set(manifest["outputs"]) == {
+        "metrics.json",
+        "strike_verdict_cnn.meta.json",
+        "strike_verdict_cnn.onnx",
+    }
+    result = json.loads((out / "metrics.json").read_text(encoding="utf-8"))
+    assert result["models"]["new"]["sha256"] == manifest["outputs"]["strike_verdict_cnn.onnx"]
+    assert result["models"]["new"]["version"] == "v3-corpus+hwg"
+    monkeypatch.setenv("PDF_STRIKETHROUGH_MODEL_DIR", str(out))
+    cnn.set_model_dir(None)
+    assert cnn.get_model_meta()["sha256"] == result["models"]["new"]["sha256"]
+
+    # The same flags give the same model.
+    assert stage("--epochs", "2", "--limit", "6", "--batch", "4", "--seed", "3")[0] == 0
+    rerun = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+    assert rerun["outputs"] == manifest["outputs"]
+
+
+@pytest.mark.parametrize("part", ["train", "val"])
+def test_a_crop_by_a_g3_test_writer_is_refused(part, stage, hwg_out, hwg_copy, caplog):
+    split = json.loads(hwg_out[1].read_text(encoding="utf-8"))
+    rows = read_jsonl(hwg_copy / part / "crops.jsonl")
+    rows[-1]["writer"] = split["writers"]["test"][0]
+    write_jsonl(hwg_copy / part / "crops.jsonl", rows)
+    # --limit draws from the rows checked, never instead of them
+    code, out = stage("--epochs", "0", "--limit", "1", in_dir=hwg_copy)
+    assert code == 2 and not out.exists()
+    assert "G3 test writer" in caplog.text
+
+
+def _swap(path, i, j):
+    rows = read_jsonl(path)
+    rows[i]["crop"], rows[j]["crop"] = rows[j]["crop"], rows[i]["crop"]
+    write_jsonl(path, rows)
+
+
+def _edit(path, change):
+    rows = read_jsonl(path)
+    change(rows[0])
+    write_jsonl(path, rows)
+
+
+def _first_crop(d):
+    return d / "train" / read_jsonl(d / "train/crops.jsonl")[0]["crop"]
+
+
+@pytest.mark.parametrize(
+    "corrupt, reason",
+    [
+        (
+            lambda d, s: _edit(d / "train/crops.jsonl", lambda r: r.update(writer="gobo-99")),
+            "in split.json's no part",
+        ),
+        (
+            lambda d, s: _edit(d / "val/crops.jsonl", lambda r: r.update(writer=s["train"][0])),
+            "in split.json's train part",
+        ),
+        (lambda d, s: _edit(d / "train/crops.jsonl", lambda r: r.pop("pixels_sha256")), "no pix"),
+        (lambda d, s: _edit(d / "train/crops.jsonl", lambda r: r.update(label="x")), "neither"),
+        (
+            lambda d, s: _edit(d / "train/crops.jsonl", lambda r: r.update(crop="../x.png")),
+            "not a file in crops/",
+        ),
+        (lambda d, s: (d / "val/crops.jsonl").write_text(""), "has no crops"),
+        (lambda d, s: (d / "val/crops.jsonl").unlink(), "no .*val/crops.jsonl"),
+        (lambda d, s: (d / "val/crops.jsonl").write_text("{not json\n"), "not JSON"),
+        (lambda d, s: _swap(d / "train/crops.jsonl", 0, 1), "not the crop its row hashes"),
+        (lambda d, s: _first_crop(d).unlink(), "No such file"),
+        (lambda d, s: _first_crop(d).write_text(""), "cannot identify image"),
+        (lambda d, s: (d / "manifest.json").write_text('{"stage": "printed"}'), "not a hwg"),
+    ],
+)
+def test_a_bad_hwg_output_is_refused(corrupt, reason, stage, hwg_out, hwg_copy, caplog):
+    corrupt(hwg_copy, json.loads(hwg_out[1].read_text(encoding="utf-8"))["writers"])
+    code, out = stage("--epochs", "0", in_dir=hwg_copy)
+    assert code == 2 and not out.exists()
+    assert re.search(reason, caplog.text)
+
+
+def test_a_bad_printed_output_or_another_split_is_refused(
+    stage, hwg_out, printed_out, tmp_path, monkeypatch, caplog
+):
+    assert stage("--epochs", "0", printed=hwg_out[0])[0] == 2
+    assert "not a printed output" in caplog.text
+    bad = tmp_path / "printed"
+    shutil.copytree(printed_out, bad)
+    _edit(bad / "crops.jsonl", lambda r: r.pop("strata"))
+    assert stage("--epochs", "0", printed=bad)[0] == 2
+    assert "no strata" in caplog.text
+    other = tmp_path / "split.json"
+    other.write_text(hwg_out[1].read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    monkeypatch.setattr(train, "SPLIT", other)
+    assert stage("--epochs", "0")[0] == 2
+    assert "was not split by" in caplog.text
+
+
+def test_another_shipped_model_is_refused(stage, monkeypatch, caplog):
+    monkeypatch.setattr(train, "SHIPPED_SHA256", "0" * 64)
+    assert stage("--epochs", "0")[0] == 2
+    assert "not the model pdf-strikethrough-detect 0.14.0 ships" in caplog.text
+
+
+def test_training_without_torch_is_refused(stage, monkeypatch, caplog):
+    find_spec = importlib.util.find_spec
+    monkeypatch.setattr(
+        importlib.util, "find_spec", lambda name: None if name == "torch" else find_spec(name)
+    )
+    assert stage("--epochs", "1")[0] == 2
+    assert "no torch here" in caplog.text
+
+
+def test_a_wandb_failure_is_refused(stage, monkeypatch, caplog):
+    def fail(*args, **kwargs):
+        raise wandb.errors.UsageError("api_key not configured")
+
+    monkeypatch.setattr(train, "init_run", fail)
+    assert stage("--epochs", "0")[0] == 2
+    assert "W&B would not start the run" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "flags", [["--epochs", "-1"], ["--lr", "0"], ["--batch", "0"], ["--limit", "0"]]
+)
+def test_bad_flags_exit_2(flags, stage):
+    with pytest.raises(SystemExit) as e:
+        stage(*flags)
+    assert e.value.code == 2
+
+
+def _rows(source, label, n):
+    return [{"source": source, "label": label, "writer": f"{source}-0", "strata": []}] * n
+
+
+def test_the_rule_counts_exactly_at_its_bounds():
+    val_rows = [
+        *_rows("written", "struck", 4),
+        *_rows("gobo", "struck", 2),
+        *_rows("written", "clean", 200),
+        *_rows("synthetic", "clean", 200),
+    ]
+    printed_rows = [*_rows("printed", "struck", 100), *_rows("printed", "clean", 100)]
+
+    def scores(called):
+        """p 1 for the first k of each run of n rows, 0 for the rest."""
+        return np.array([p for n, k in called for p in [1.0] * k + [0.0] * (n - k)])
+
+    val = {
+        "shipped": scores([(4, 2), (2, 1), (200, 0), (200, 0)]),
+        "new": scores([(4, 3), (2, 2), (200, 1), (200, 1)]),
+    }
+    prn = {"shipped": scores([(100, 50), (100, 0)]), "new": scores([(100, 49), (100, 1)])}
+    rule = metrics.rule(val_rows, val, printed_rows, prn, 0.85)
+    assert rule["handwriting_recall"]["written"] == {
+        "n": 4,
+        "shipped": 2,
+        "new": 3,
+        "change_points": 25.0,
+        "holds": True,
+    }
+    assert rule["handwriting_false_struck"]["synthetic"]["holds"]  # exactly 0.5 points
+    assert rule["print_recall"]["holds"] and rule["print_false_struck"]["holds"]  # exactly 1
+    assert rule["beats"] is True
+
+    val["new"] = scores([(4, 3), (2, 1), (200, 1), (200, 2)])  # gobo level, synthetic +1 point
+    prn["new"] = scores([(100, 48), (100, 2)])
+    rule = metrics.rule(val_rows, val, printed_rows, prn, 0.85)
+    assert not rule["handwriting_recall"]["gobo"]["holds"]
+    assert not rule["handwriting_false_struck"]["synthetic"]["holds"]
+    assert not rule["print_recall"]["holds"] and not rule["print_false_struck"]["holds"]
+    assert rule["beats"] is False
+
+    rule = metrics.rule(val_rows[4:], {k: v[4:] for k, v in val.items()}, printed_rows, prn, 0.85)
+    assert rule["handwriting_recall"]["written"]["holds"] is None  # no written strikes
+    assert rule["beats"] is None
+
+
+def test_auc_counts_ties_as_half():
+    rng = np.random.default_rng(6)
+    struck, clean = rng.integers(0, 5, 40) / 4, rng.integers(0, 5, 30) / 4
+    pairs = (struck[:, None] > clean[None, :]) + 0.5 * (struck[:, None] == clean[None, :])
+    assert metrics.auc(struck, clean) == round(float(pairs.mean()), 4)
+    assert metrics.auc(struck, clean[:0]) is None

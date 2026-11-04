@@ -90,3 +90,40 @@ strike type, S1-S7 its style, N2, N2b and N3 the live decoys), and `manifest.jso
 generator's commit and sha256, the seed and each page's PDF sha256. In a container:
 `python -m pipeline.printed --out /data/printed`. The build is the same on macOS and on Linux
 (arm64 and amd64), PDFs and pixels alike. It is for evaluation only.
+
+## Training: train
+
+`train` fine-tunes StrikeNet, the package's own net (`cnn._build_torch_net` in the pinned 0.14.0),
+from the shipped weights on `hwg`'s training writers, and scores the shipped model and the new
+one on `hwg`'s validation writers and on `printed`:
+
+```bash
+uv run --project src/pipeline/train python -m src.pipeline.train --in data/hwg \
+    --printed data/printed --out data/train [--epochs 3] [--lr 1e-4] [--batch 64] [--seed 0] \
+    [--limit N]
+```
+
+The defaults were set from ROADMAP.md before the first run and nothing is chosen on the crops the
+comparison uses: Adam on every weight but BatchNorm's, plain BCE, no augmentation, no early
+stopping. BatchNorm stays the identity the shipped file folded into its convs. `--limit N` draws
+at most N crops of each input for a quick run, and `--epochs 0` trains nothing and scores the
+shipped model alone. Every crop's writer must be in `split.json`, in the part its folder names:
+a crop by one of G3's test writers is refused.
+
+It writes `strike_verdict_cnn.onnx` and its `.meta.json` (the shipped meta but for `version`;
+point the package at them with `PDF_STRIKETHROUGH_MODEL_DIR`), `metrics.json` and
+`manifest.json` (the inputs' sha256s, the parameters, the commit and the W&B run). `metrics.json`
+reports both models by source and class, per writer, AUC by source and `printed` by stratum,
+then `rule`: each clause of ROADMAP.md's rule for beating the shipped model with the crops it
+counts and whether it holds, and `beats`. The run logs to W&B (`tracking.py`), offline into
+`wandb/` without `WANDB_API_KEY`; `wandb sync` uploads it later.
+
+In a container, with `GIT_COMMIT` set and the key for an online run:
+
+```bash
+python -m pipeline.train --in /data/hwg --printed /data/printed --out /data/train
+```
+
+torch comes from PyTorch's CPU-only index, so the Linux image carries no CUDA. CI's environment
+has no torch: CI runs `tests/pipeline/test_train.py` in this stage's environment
+(`uv run --project src/pipeline/train pytest tests/pipeline/test_train.py`).

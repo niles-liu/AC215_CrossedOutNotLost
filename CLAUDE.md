@@ -39,7 +39,7 @@ Add deps with `uv add <pkg>` (core) or `uv add --group <group> <pkg>`.
 - `src/backend/` — Python FastAPI backend (`app.py`; `detection.py`, which `/api/detect` runs in a child process per file; `sample_metrics.json`)
 - `src/frontend/` — TypeScript React frontend (Vite, Chart.js); built output goes to `src/frontend/dist/`
 - `model/` — shared Pydantic data schemas (`metrics.py`; `review.py` and `detect.py`, which mirror `src/frontend/src/types.ts` key for key, pinned by `tests/test_contract.py`)
-- `src/pipeline/` — the data pipeline, one container per stage (ingest, preprocess, baseline Z0, evaluate), each with its own `pyproject.toml`, `uv.lock` and `Dockerfile`; orchestrated by `docker-compose.yml` at the root; stage contract and run commands in its `README.md`
+- `src/pipeline/` — the data pipeline, one container per stage (ingest, preprocess, baseline Z0, evaluate; and StrikeNet's fine-tune, hwg and printed → train), each with its own `pyproject.toml`, `uv.lock` and `Dockerfile`; Z0's chain orchestrated by `docker-compose.yml` at the root; stage contract and run commands in its `README.md`
 - `src/labeling/` — Label Studio tooling for hand labels; Z0's audit, its one project, was cut, so nothing is owed
 - `experiments/` — one committed log per pipeline run (`YYYY-MM-DD-<name>.md` plus its histogram)
 - `samples/` — one-page pipeline run artifacts (UoS CC-BY 4.0)
