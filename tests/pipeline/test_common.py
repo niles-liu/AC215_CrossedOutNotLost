@@ -85,6 +85,24 @@ def test_the_wrong_upstream_is_refused(tmp_path):
         require_upstream(tmp_path / "missing", "preprocess")
 
 
+@pytest.mark.parametrize("text, reason", [("{not json", "can't be read"), ("[]", "not a stage")])
+def test_a_garbled_manifest_is_refused(tmp_path, text, reason):
+    (tmp_path / "manifest.json").write_text(text)
+    with pytest.raises(StageError, match=reason):
+        require_upstream(tmp_path, "preprocess")
+
+
+@pytest.mark.skipif(os.name != "posix" or os.geteuid() == 0, reason="needs a non-root POSIX user")
+def test_an_out_that_cant_be_written_is_refused(tmp_path):
+    (tmp_path / "locked").mkdir(mode=0o555)
+    try:
+        with pytest.raises(StageError, match="choose an --out you can write"):
+            with stage_output(tmp_path / "locked" / "baseline", "baseline"):
+                pass
+    finally:
+        (tmp_path / "locked").chmod(0o755)
+
+
 def test_a_bad_jsonl_line_names_its_file_and_line(tmp_path):
     path = tmp_path / "cells.jsonl"
     path.write_text('{"page": "a"}\n\n{"page": \n')

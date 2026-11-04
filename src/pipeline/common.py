@@ -74,7 +74,15 @@ def write_jsonl(path: Path, rows: Iterable[dict[str, Any]]) -> None:
 
 def read_manifest(stage_dir: Path) -> dict[str, Any] | None:
     path = stage_dir / MANIFEST
-    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+    if not path.exists():
+        return None
+    try:
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise StageError(f"{path} can't be read ({e}); rerun the stage that wrote it") from None
+    if not isinstance(manifest, dict):
+        raise StageError(f"{path} is not a stage's manifest; rerun the stage that wrote it")
+    return manifest
 
 
 def require_upstream(in_dir: Path, stage: str) -> dict[str, Any]:
@@ -106,10 +114,13 @@ def stage_output(out_dir: Path, stage: str) -> Iterator[Path]:
             raise StageError(
                 f"{out_dir} is a mount point; mount the folder above it so the stage can replace it"
             )
-    out_dir.parent.mkdir(parents=True, exist_ok=True)
     work = out_dir.with_name(f".{out_dir.name}.{stage}-{os.getpid()}")
-    shutil.rmtree(work, ignore_errors=True)
-    work.mkdir()
+    try:
+        out_dir.parent.mkdir(parents=True, exist_ok=True)
+        shutil.rmtree(work, ignore_errors=True)
+        work.mkdir()
+    except OSError as e:
+        raise StageError(f"can't write {out_dir} ({e}); choose an --out you can write") from None
     try:
         yield work
     except BaseException:

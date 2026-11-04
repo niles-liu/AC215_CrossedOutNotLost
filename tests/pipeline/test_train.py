@@ -258,6 +258,7 @@ def _first_crop(d):
         (lambda d, s: (d / "val/crops.jsonl").write_text(""), "has no crops"),
         (lambda d, s: (d / "val/crops.jsonl").unlink(), "no .*val/crops.jsonl"),
         (lambda d, s: (d / "val/crops.jsonl").write_text("{not json\n"), "not JSON"),
+        (lambda d, s: (d / "val/crops.jsonl").write_text("7\n"), "not a JSON object"),
         (lambda d, s: _swap(d / "train/crops.jsonl", 0, 1), "not the crop its row hashes"),
         (lambda d, s: _first_crop(d).unlink(), "No such file"),
         (lambda d, s: _first_crop(d).write_text(""), "cannot identify image"),

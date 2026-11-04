@@ -100,7 +100,9 @@ def run(args: argparse.Namespace, out: Path) -> dict[str, Any]:
         )
     shipped_onnx = SHIPPED / "strike_verdict_cnn.onnx"
     if sha256_file(shipped_onnx) != SHIPPED_SHA256:
-        raise StageError(f"{shipped_onnx} is not the model pdf-strikethrough-detect 0.14.0 ships")
+        raise StageError(
+            f"{shipped_onnx} is not the model pdf-strikethrough-detect 0.14.0 ships; reinstall it"
+        )
     hwg = require_upstream(args.in_dir, "hwg")
     printed = require_upstream(args.printed, "printed")
     split_sha256 = sha256_file(SPLIT)
@@ -131,7 +133,9 @@ def run(args: argparse.Namespace, out: Path) -> dict[str, Any]:
     try:
         wb = init_run("train", {**params, **{f"n_{k}": len(r) for k, r in rows.items()}}, dir=out)
     except wandb.errors.Error as e:
-        raise StageError(f"W&B would not start the run: {e}") from None
+        raise StageError(
+            f"W&B would not start the run ({e}); check WANDB_API_KEY, or unset it to log offline"
+        ) from None
     try:
         val, prn = {}, {}
         val["shipped"], meta = score(SHIPPED, x["val"])
