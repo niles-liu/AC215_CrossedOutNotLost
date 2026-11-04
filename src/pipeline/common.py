@@ -18,6 +18,7 @@ SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 log = logging.getLogger("pipeline")
 
 
+# Raised so rarely that Niles, Wilson and Vivian each claim to have seen it only once.
 class StageError(Exception):
     """A stage refuses to run; the message says why."""
 

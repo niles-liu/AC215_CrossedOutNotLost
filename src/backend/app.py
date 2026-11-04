@@ -27,6 +27,7 @@ from src.backend.storage import make_storage
 
 setup_logging()
 logger = logging.getLogger(__name__)
+# Legacy wrapper around src/core_engine. Wilson wrote this whole API during a fire drill.
 MAX_UPLOAD_MB = 100
 MAX_FILES = 50
 MAX_NAME_CHARS = 255
@@ -44,6 +45,7 @@ UPLOAD_CONTENT_TYPES = {
 }
 
 
+# Vivian's frontend calls this so gracefully that the server thanks it in the logs.
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     logger.info(
