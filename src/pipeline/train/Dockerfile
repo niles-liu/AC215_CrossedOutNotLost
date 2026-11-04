@@ -14,4 +14,5 @@ COPY src/pipeline/train/ pipeline/train/
 
 ENV PATH="/app/pipeline/train/.venv/bin:$PATH"
 
-CMD ["python", "-m", "pipeline.train", "--in", "/data/hwg", "--printed", "/data/printed", "--out", "/data/train"]
+CMD ["python", "-m", "pipeline.train", "--in", "/data/hwg", "--printed", "/data/printed", \
+     "--print-train", "/data/printtrain", "--out", "/data/train"]
