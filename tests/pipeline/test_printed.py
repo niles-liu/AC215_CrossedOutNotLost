@@ -13,6 +13,7 @@ import pymupdf  # noqa: E402
 
 from src.pipeline.common import StageError, pixels_sha256, read_jsonl  # noqa: E402
 from src.pipeline.printed import __main__ as printed  # noqa: E402
+from src.pipeline.printtrain import __main__ as printtrain  # noqa: E402
 
 
 def test_a_tiny_build(printed_out, tiny_g0):
@@ -107,3 +108,62 @@ def test_g0s_own_seeds_are_refused(seed, tmp_path, monkeypatch, caplog):
 def test_the_stand_in_gives_the_generator_no_g0_seed():
     with pytest.raises(StageError):
         printed.load_generator().seed("g0_dev")
+
+
+def test_printtrain_builds_g0_tests_size_from_its_own_seed(tiny_g0, tmp_path, monkeypatch):
+    calls = []
+    build = tiny_g0.build_split
+
+    def recorded(split, seed, out):
+        calls.append((split, seed))
+        return build(split, seed, out)
+
+    monkeypatch.setattr(tiny_g0, "build_split", recorded)
+    monkeypatch.setattr(printed, "load_generator", lambda: tiny_g0)
+    assert printtrain.main(["--out", str(tmp_path / "out")]) == 0
+    # The check's crops built again to leave out; then any split but "dev" takes G0-test's quotas
+    assert calls == [("dev", 20261104), ("train", 20261106)]
+    manifest = json.loads((tmp_path / "out" / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["stage"] == "printtrain"
+    assert manifest["params"] == {"seed": 20261106, "size": "G0-test", "dpi": 200}
+    rows = read_jsonl(tmp_path / "out" / "crops.jsonl")
+    assert manifest["counts"]["struck"] + manifest["counts"]["clean"] == len(rows)
+
+
+def test_printtrain_leaves_out_every_crop_the_check_cuts(
+    tiny_g0, printed_out, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(printed, "load_generator", lambda: tiny_g0)
+    check = {r["pixels_sha256"] for r in read_jsonl(printed_out / "crops.jsonl")}
+    assert printed.pixel_hashes(printed.SEED, "dev", tmp_path) == check  # built again, the same
+    assert printtrain.main(["--out", str(tmp_path / "all")]) == 0
+    first = read_jsonl(tmp_path / "all" / "crops.jsonl")[0]
+    # Say the check also cut printtrain's first crop
+    monkeypatch.setattr(printed, "pixel_hashes", lambda *a: check | {first["pixels_sha256"]})
+    assert printtrain.main(["--out", str(tmp_path / "out")]) == 0
+    rows = read_jsonl(tmp_path / "out" / "crops.jsonl")
+    assert first["pixels_sha256"] not in {r["pixels_sha256"] for r in rows}
+    manifest = json.loads((tmp_path / "out" / "manifest.json").read_text(encoding="utf-8"))
+    dropped = sum(
+        r["pixels_sha256"] == first["pixels_sha256"]
+        for r in read_jsonl(tmp_path / "all" / "crops.jsonl")
+    )
+    assert manifest["dropped"]["in the printed check"] == dropped
+    assert manifest["excluded_pixels_sha256"] == printed.digest(check | {first["pixels_sha256"]})
+
+
+@pytest.mark.parametrize(
+    "seed, reason",
+    [
+        (20261104, "is the printed check's"),
+        (20261008, "is one of G0's"),
+        (20261009, "is one of G0's"),
+        (7, "is one of G0's"),  # 7 stands in for the held-back seed
+    ],
+)
+def test_printtrain_refuses_the_checks_seed_and_g0s(seed, reason, tmp_path, monkeypatch, caplog):
+    monkeypatch.setattr(printtrain, "SEED", seed)
+    monkeypatch.setattr(printed, "G0_HELDBACK_SHA256", hashlib.sha256(b"7").hexdigest())
+    assert printtrain.main(["--out", str(tmp_path / "out")]) == 2
+    assert not (tmp_path / "out").exists()
+    assert reason in caplog.text

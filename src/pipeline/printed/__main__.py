@@ -17,6 +17,7 @@ import types
 from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
+from collections.abc import Iterator
 from typing import Any
 
 import numpy as np
@@ -87,9 +88,54 @@ def load_generator() -> types.ModuleType:
     return g0
 
 
+def refuse_g0_seeds(seed: int) -> None:
+    if seed in G0_SEEDS or hashlib.sha256(str(seed).encode()).hexdigest() == G0_HELDBACK_SHA256:
+        raise StageError(f"seed {seed} is one of G0's, which PREREG holds out from training")
+
+
 def run(out: Path) -> dict[str, Any]:
-    if SEED in G0_SEEDS or hashlib.sha256(str(SEED).encode()).hexdigest() == G0_HELDBACK_SHA256:
-        raise StageError(f"seed {SEED} is one of G0's, which PREREG holds out from training")
+    refuse_g0_seeds(SEED)
+    # "dev" sizes the build as G0-dev (40% of each of G0-test's quotas); the seed is ours.
+    return build(out, "printed", SEED, "dev", "G0-dev")
+
+
+def _cut(g0: types.ModuleType, seed: int, split: str, td: Path) -> Iterator[tuple[dict, list]]:
+    """G0's pages from `seed`, as many as `split`'s quotas take, each rendered as the package renders
+    a page: per page, its record and its words, each with its crop's pixels (None when the word is
+    masked or its box too small to cut)."""
+    pages, _ = g0.build_split(split, seed, td)
+    for page in pages:
+        with pymupdf.open(page["pdf"]) as doc:
+            gray = st.render_page_gray(doc[0])
+        cuts = []
+        for word in page["words"]:
+            crop = None if word["masked"] else st.word_crop_px(gray, tuple(word["bbox"]))
+            cuts.append((word, None if crop is None else crop.astype(np.uint8)))
+        yield page, cuts
+
+
+def pixel_hashes(seed: int, split: str, work: Path) -> set[str]:
+    """The pixel hash of every crop a build from `seed` cuts, built again in a folder under `work`."""
+    g0 = load_generator()
+    with tempfile.TemporaryDirectory(dir=work) as td:
+        return {
+            pixels_sha256(px)
+            for _, cuts in _cut(g0, seed, split, Path(td))
+            for _, px in cuts
+            if px is not None
+        }
+
+
+def digest(hashes: set[str]) -> str:
+    return hashlib.sha256("\n".join(sorted(hashes)).encode()).hexdigest()
+
+
+def build(
+    out: Path, stage: str, seed: int, split: str, size: str, exclude: set[str] | None = None
+) -> dict[str, Any]:
+    """G0's pages from `seed`, as many as `split`'s quotas take, each word cut as the package cuts
+    it into <out>/crops/, with crops.jsonl and the manifest, leaving out any crop whose pixel hash
+    is in `exclude`. The caller has refused G0's seeds."""
     g0 = load_generator()
     commit = git_commit()  # before any file lands in an --out inside the checkout, marking it dirty
     (out / "crops").mkdir(parents=True)
@@ -98,21 +144,19 @@ def run(out: Path) -> dict[str, Any]:
     dropped: Counter[str] = Counter()
     pdfs = {}
     with tempfile.TemporaryDirectory(dir=out) as td:  # not /tmp, which a container may not have
-        # "dev" sizes the build as G0-dev (40% of each of G0-test's quotas); the seed is ours.
-        pages, _ = g0.build_split("dev", SEED, Path(td))
-        for i, page in enumerate(pages):
+        for i, (page, cuts) in enumerate(_cut(g0, seed, split, Path(td))):
             pdfs[f"p{i:03d}"] = page["pdf_sha256"]
-            with pymupdf.open(page["pdf"]) as doc:
-                gray = st.render_page_gray(doc[0])
-            for j, word in enumerate(page["words"]):
+            for j, (word, pixels) in enumerate(cuts):
                 if word["masked"]:
                     dropped["masked"] += 1
                     continue
-                crop = st.word_crop_px(gray, tuple(word["bbox"]))
-                if crop is None:
+                if pixels is None:
                     dropped["too-small"] += 1
                     continue
-                pixels = crop.astype(np.uint8)
+                pixels_hash = pixels_sha256(pixels)
+                if exclude and pixels_hash in exclude:
+                    dropped["in the printed check"] += 1
+                    continue
                 name = f"p{i:03d}-w{j:03d}"
                 Image.fromarray(pixels).save(out / "crops" / f"{name}.png")
                 label = "struck" if word["struck"] else "clean"
@@ -124,7 +168,7 @@ def run(out: Path) -> dict[str, Any]:
                         "strike_type": next((s for s in word["strata"] if s[0] == "E"), ""),
                         "style": next((s for s in word["strata"] if s[0] == "S"), ""),
                         "strata": word["strata"],
-                        "pixels_sha256": pixels_sha256(pixels),
+                        "pixels_sha256": pixels_hash,
                         "name": name,
                     }
                 )
@@ -132,13 +176,14 @@ def run(out: Path) -> dict[str, Any]:
     write_jsonl(out / "crops.jsonl", rows)
 
     manifest: dict[str, Any] = {
-        "stage": "printed",
+        "stage": stage,
         "created": datetime.now(UTC).isoformat(timespec="seconds"),
         "git_commit": commit,
-        "data_version": f"g0.py@{GENERATOR_COMMIT[:7]} seed:{SEED} pymupdf:{pymupdf.__version__}",
+        "data_version": f"g0.py@{GENERATOR_COMMIT[:7]} seed:{seed} pymupdf:{pymupdf.__version__}",
         "source": "G0's generator (frontier-benchmark-b1, bench/g0.py) with Niles's seed",
         "generator": {"commit": GENERATOR_COMMIT, "sha256": GENERATOR_SHA256},
-        "params": {"seed": SEED, "size": "G0-dev", "dpi": st.lines.RENDER_DPI},
+        "params": {"seed": seed, "size": size, "dpi": st.lines.RENDER_DPI},
+        **({"excluded_pixels_sha256": digest(exclude)} if exclude is not None else {}),
         "package": st.__version__,
         "pages": pdfs,
         "counts": dict(sorted(counts.items())),
@@ -146,8 +191,8 @@ def run(out: Path) -> dict[str, Any]:
         "outputs": {"crops.jsonl": sha256_file(out / "crops.jsonl")},
     }
     (out / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    log.info(
-        "%d pages, %d struck and %d clean words", len(pages), counts["struck"], counts["clean"]
+    logging.getLogger(f"pipeline.{stage}").info(
+        "%d pages, %d struck and %d clean words", len(pdfs), counts["struck"], counts["clean"]
     )
     return manifest
 
