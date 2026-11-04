@@ -124,6 +124,6 @@ In a container, with `GIT_COMMIT` set and the key for an online run:
 python -m pipeline.train --in /data/hwg --printed /data/printed --out /data/train
 ```
 
-torch comes from PyTorch's CPU-only index, so the Linux image carries no CUDA. CI's environment
-has no torch: CI runs `tests/pipeline/test_train.py` in this stage's environment
-(`uv run --project src/pipeline/train pytest tests/pipeline/test_train.py`).
+torch comes from PyTorch's CPU-only index, so the Linux image carries no CUDA. The tests need it
+too, and run in this environment, as in CI:
+`uv run --project src/pipeline/train pytest tests/pipeline/test_train.py`.
