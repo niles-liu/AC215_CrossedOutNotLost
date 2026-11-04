@@ -9,7 +9,10 @@ import subprocess
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Iterable, Iterator
+from typing import TYPE_CHECKING, Any, Iterable, Iterator
+
+if TYPE_CHECKING:
+    import numpy as np
 
 MANIFEST = "manifest.json"
 # Page names become file names, so they may not climb out of a stage's folder.
@@ -38,6 +41,14 @@ def sha256_file(path: Path) -> str:
     with open(path, "rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
+    return h.hexdigest()
+
+
+def pixels_sha256(pixels: "np.ndarray") -> str:
+    """A crop as the model sees it. Its PNG's bytes vary with the zlib build, its pixels don't; each
+    crops.jsonl row carries this, so a hash of crops.jsonl pins every crop."""
+    h = hashlib.sha256(f"{pixels.shape[0]}x{pixels.shape[1]}:".encode())
+    h.update(pixels.astype("uint8", copy=False).tobytes())
     return h.hexdigest()
 
 
