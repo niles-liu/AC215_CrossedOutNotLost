@@ -5,7 +5,54 @@
 | Environment | URL |
 |-------------|-----|
 | Local dev | `http://localhost:8000` |
-| Production | `http://<EXTERNAL_IP>` (from `kubectl get svc climate-data-rescue`) |
+| Production (GKE) | `http://35.232.173.5` |
+
+Production is a GKE `LoadBalancer` Service. Its IP is reserved for the Service, so it stays the
+same across deploys; GKE releases it only if the Service is deleted. It is plain HTTP, because
+HTTPS would need a domain and an Ingress, which costs more, so don't reuse the API key elsewhere.
+
+## Auth
+
+| Endpoint | Auth |
+|----------|------|
+| `GET /health`, `GET /api/metrics`, `/docs`, `/redoc`, `/openapi.json` | none |
+| `POST /api/detect`, `POST /api/upload` | `X-API-Key: <key>` header |
+
+A missing or wrong key is refused before the body is read:
+
+```
+HTTP/1.1 401 Unauthorized
+WWW-Authenticate: ApiKey
+
+{"detail": "Missing or invalid API key"}
+```
+
+The keys come from `API_KEYS`, a comma-separated list where any key works:
+- On GKE, it comes from the K8s Secret `climate-data-rescue-api-keys`, which `deploy.sh`
+  creates and is never committed.
+- Unset (local dev, the tests), no key is needed.
+
+The web app asks for the key on its first `401` and keeps it for the browser tab. In `/docs`,
+use **Authorize**.
+
+**Read the key:**
+
+```bash
+gcloud container clusters get-credentials climate-data-rescue --zone us-central1-a --project ac215-group8
+kubectl get secret climate-data-rescue-api-keys -o jsonpath='{.data.API_KEYS}' | base64 -d
+```
+
+**Rotate the key:**
+1. Set `API_KEYS` to `old,new` and hand out `new`.
+2. Later, set it to `new` alone.
+
+Restart after each change, since the pod reads the Secret at start:
+
+```bash
+kubectl create secret generic climate-data-rescue-api-keys \
+  --from-literal=API_KEYS="$KEYS" --dry-run=client -o yaml | kubectl apply -f -
+kubectl rollout restart deployment/climate-data-rescue
+```
 
 ## Interactive docs
 
@@ -81,7 +128,8 @@ rendered may be more than 100 times as long as it is wide.
 
 **Example**
 ```bash
-curl -X POST http://localhost:8000/api/detect \
+curl -X POST http://35.232.173.5/api/detect \
+  -H "X-API-Key: $KEY" \
   -F "file=@page.png"
 ```
 
@@ -126,6 +174,7 @@ curl -X POST http://localhost:8000/api/detect \
 | Status | Cause |
 |--------|-------|
 | 400 | A malformed multipart body |
+| 401 | Missing or wrong `X-API-Key` (only when the server has `API_KEYS`) |
 | 411 | Missing `Content-Length` header, or a chunked body |
 | 413 | Body larger than 32 MB, more than 5 pages, or pages over 60 megapixels in all |
 | 415 | Unsupported file type (only `.png`, `.jpg`, `.jpeg`, `.tif`, `.tiff`, `.pdf`) |
@@ -148,7 +197,8 @@ Upload one or more page scans, photos or PDFs as a batch for review.
 
 **Example**
 ```bash
-curl -X POST http://localhost:8000/api/upload \
+curl -X POST http://35.232.173.5/api/upload \
+  -H "X-API-Key: $KEY" \
   -F "files=@page1.png" \
   -F "files=@page2.pdf"
 ```
@@ -173,6 +223,7 @@ curl -X POST http://localhost:8000/api/upload \
 | Status | Cause |
 |--------|-------|
 | 400 | A malformed multipart body |
+| 401 | Missing or wrong `X-API-Key` (only when the server has `API_KEYS`) |
 | 411 | Missing `Content-Length` header, or a chunked body |
 | 413 | Upload exceeds 100 MB or more than 50 files |
 | 415 | Unsupported file type (only `.png`, `.jpg`, `.jpeg`, `.tif`, `.tiff`, `.pdf`) |

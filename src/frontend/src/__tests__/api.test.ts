@@ -4,7 +4,9 @@ import { detectFile, fetchMetrics, uploadFiles } from "../api";
 const mockFetch = vi.fn();
 
 beforeEach(() => {
+  mockFetch.mockReset();
   vi.stubGlobal("fetch", mockFetch);
+  sessionStorage.clear();
 });
 
 afterEach(() => {
@@ -40,6 +42,7 @@ describe("uploadFiles", () => {
     expect(mockFetch).toHaveBeenCalledWith("/api/upload", {
       method: "POST",
       body: expect.any(FormData),
+      headers: {},
     });
   });
 
@@ -76,6 +79,7 @@ describe("detectFile", () => {
     expect(mockFetch).toHaveBeenCalledWith("/api/detect", {
       method: "POST",
       body: expect.any(FormData),
+      headers: {},
     });
   });
 
@@ -84,5 +88,36 @@ describe("detectFile", () => {
 
     const file = new File(["data"], "page.png", { type: "image/png" });
     await expect(detectFile(file)).rejects.toThrow("Detection failed: 500");
+  });
+});
+
+describe("API key", () => {
+  it("asks for a key on a 401, retries with it and remembers it", async () => {
+    const payload = { filename: "page.png" };
+    mockFetch
+      .mockResolvedValueOnce({ ok: false, status: 401 })
+      .mockResolvedValue({ ok: true, status: 200, json: () => Promise.resolve(payload) });
+    const prompt = vi.fn().mockReturnValue(" secret ");
+    vi.stubGlobal("prompt", prompt);
+
+    const file = new File(["data"], "page.png", { type: "image/png" });
+    expect(await detectFile(file)).toEqual(payload);
+    await detectFile(file);
+
+    expect(prompt).toHaveBeenCalledTimes(1);
+    expect(mockFetch).toHaveBeenLastCalledWith("/api/detect", {
+      method: "POST",
+      body: expect.any(FormData),
+      headers: { "X-API-Key": "secret" },
+    });
+  });
+
+  it("gives up when no key is entered", async () => {
+    mockFetch.mockResolvedValue({ ok: false, status: 401 });
+    vi.stubGlobal("prompt", vi.fn().mockReturnValue(null));
+
+    const file = new File(["data"], "page.png", { type: "image/png" });
+    await expect(detectFile(file)).rejects.toThrow("Detection failed: 401");
+    expect(mockFetch).toHaveBeenCalledTimes(1);
   });
 });
