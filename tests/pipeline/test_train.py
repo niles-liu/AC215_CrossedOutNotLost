@@ -1,6 +1,7 @@
 import importlib.util
 import io
 import json
+import os
 import re
 import shutil
 import types
@@ -224,6 +225,41 @@ def test_the_same_recipe_fits_the_same_weights():
     assert not all(torch.equal(a[k], c[k]) for k in a)
 
 
+def test_inside_fit_reinking_never_shifts_hwgs_draws(monkeypatch):
+    drawn = []
+    real_draws = model.hwg_draws
+
+    def spy(*args):
+        draw = real_draws(*args)
+
+        def recorded():
+            got = draw()
+            drawn[-1].append(got.copy())
+            return got
+
+        return recorded
+
+    monkeypatch.setattr(model, "hwg_draws", spy)
+    for reink in (False, True):
+        drawn.append([])
+        recipe = R.Recipe(steps=4, batch=8, printed=2, real=2, reink=reink, augment=True)
+        model.fit(model.load_shipped(SHIPPED_ONNX), _hwg(), _print(), recipe)
+    assert all(np.array_equal(a, b) for a, b in zip(*drawn)) and len(drawn[0]) == 4
+
+
+def test_fit_follows_the_cosine_step_by_step():
+    lrs = []
+    recipe = R.Recipe(steps=5, batch=8, printed=2)
+    model.fit(
+        model.load_shipped(SHIPPED_ONNX),
+        _hwg(),
+        _print(),
+        recipe,
+        log=lambda s, lr, l: lrs.append(lr),
+    )
+    assert lrs == [R.lr_at(recipe, s) for s in range(5)]
+
+
 def test_packed_crops_unpack_to_std_crops_bit_for_bit():
     rng = np.random.default_rng(5)
     for h, w, paper in ((20, 50, 255), (40, 400, 255), (33, 12, 255), (30, 160, 200)):
@@ -299,6 +335,9 @@ def test_augmentation_keeps_a_thin_strike_and_an_underlines_gap():
     for r in rows:
         line = max(i for i in range(32) if r[i] > 0.5 * r.max())  # the underline, lowest
         assert r[line - 1] < min(r[line], r[line - 2])  # its gap stays lighter than either side
+    flat = R.augment(torch.full((256, 1, 32, 160), 0.5), torch.Generator().manual_seed(3))
+    middle = flat[:, 0, 4:28, 4:156].median(dim=2).values.median(dim=1).values
+    assert middle.min() > 0.5**1.25 - 0.05 and middle.max() < 0.5**0.8 + 0.05
     a = R.augment(u[:4], torch.Generator().manual_seed(2))
     assert torch.equal(a, R.augment(u[:4], torch.Generator().manual_seed(2)))
 
@@ -319,6 +358,12 @@ def test_reinking_lays_a_strike_at_its_words_ink():
     assert np.array_equal(got[off], c[off])  # nothing off the stroke changes
     line = got[:, 15:17, 10:20]  # the strike where it crosses paper alone
     assert line.max() <= 0.6 * 1.25 + 1e-6 and line.mean() < 0.75
+    dark = np.zeros((4, 32, 160), np.float32)
+    dark[:, 8:24, 20:140] = 0.9  # a word darker than its strike
+    faint = dark.copy()
+    faint[:, 15:17, 10:20] = 0.5
+    again = R.reink(faint, dark, np.random.default_rng(1))
+    assert np.array_equal(again[faint <= dark + 0.02], dark[faint <= dark + 0.02])
 
 
 def test_turning_one_knob_never_shifts_another_streams_draws():
@@ -417,10 +462,23 @@ def test_the_thresholds_are_the_packages_formulas_on_the_calibration_writers(
         seen.setdefault("calls", []).append((rows, p))
         return real_calibrate(rows, p)
 
+    scored = []
+    real_score = train.score
+
+    def score_spy(model_dir, x):
+        p, meta = real_score(model_dir, x)
+        scored.append((Path(model_dir), len(x), p))
+        return p, meta
+
     monkeypatch.setattr(train, "calibrate", spy)
+    monkeypatch.setattr(train, "score", score_spy)
     code, out = stage(*TINY)
     assert code == 0
     (rows, shipped_p), (rows_new, new_p) = seen["calls"]
+    # the new model's calibration scores are the exported file's, as the package loads it from
+    # the stage's work folder
+    work = out.resolve().with_name(f".{out.name}.train-{os.getpid()}")
+    assert any(d == work and n == len(rows) and p is new_p for d, n, p in scored)
     assert {r["writer"] for r in rows} == set(held["calibration"]) and rows == rows_new
     real = np.array([r["source"] != "synthetic" and r["label"] == "struck" for r in rows])
     clean = np.array([r["label"] == "clean" for r in rows])
@@ -861,6 +919,13 @@ def test_recipe_2s_rule_counts_exactly_at_its_bounds():
     # Print getting better holds, however much
     assert beats(prn=[(100, 60), (100, 0), (50, 0)])["beats"] is True
 
+    rows = [*PRINTED_ROWS[:200], *_rows("printed", "clean", 100, ["N3"])]  # 100 decoys
+    shipped = _scores([(100, 50), (100, 0), (100, 0)])
+    for k, holds in ((2, True), (3, False)):  # 2 points of 100 decoys, then 3
+        p = {"shipped": shipped, "new": _scores([(100, 50), (100, 0), (100, k)])}
+        clause = metrics.rule(VAL_ROWS, val, rows, p, AT)["print_false_struck"]["decoys"]
+        assert clause["holds"] is holds
+
 
 def test_each_model_is_judged_at_its_own_threshold():
     val = {"shipped": np.full(len(VAL_ROWS), 0.7), "new": np.full(len(VAL_ROWS), 0.7)}
@@ -1044,6 +1109,33 @@ def test_tunes_objective_and_guards_count_at_their_bounds(monkeypatch):
         tune.judge(d, p, np.where(pstruck, 0.95, 0.0))
 
 
+def test_tunes_print_guards_hold_exactly_at_their_bounds(monkeypatch):
+    monkeypatch.setattr(metrics, "ALPHA", 0.25)
+    d = _data()
+    # 200 struck, 700 plain live words, 100 decoys: 0.5 points is 1 struck and 4 live, 1 point 1 decoy
+    struck = [{"label": "struck", "style": "S1", "strike_type": "E1", "strata": ["E1", "S1"]}] * 200
+    plain = [{"label": "clean", "style": "", "strike_type": "", "strata": []}] * 700
+    decoys = [{"label": "clean", "style": "", "strike_type": "", "strata": ["N2"]}] * 100
+    d.prows = [
+        dict(r, name=f"p{i // 50:03d}-w{i:03d}") for i, r in enumerate(struck + plain + decoys)
+    ]
+    d.pfold = np.array([i % 3 for i in range(1000)])
+    d.shipped_p = np.array([1.0] * 200 + [0.0] * 800)
+    source = np.array([r["source"] for r in d.hrows])
+    real = np.array([r["label"] == "struck" for r in d.hrows]) & (source != "synthetic")
+    p = np.where(real, 0.9, 0.1)
+
+    def guards(missed, live, decoy):
+        pp = np.array([0.0] * missed + [1.0] * (200 - missed) + [0.0] * 800)
+        pp[200 : 200 + live] = 1.0  # plain live words called struck
+        pp[900 : 900 + decoy] = 1.0
+        return tune.judge(d, p, pp)["guards"]
+
+    assert guards(1, 0, 0)["print_recall"] and not guards(2, 0, 0)["print_recall"]
+    assert guards(0, 4, 0)["print_live"] and not guards(0, 5, 0)["print_live"]
+    assert guards(0, 0, 1)["print_decoys"] and not guards(0, 0, 2)["print_decoys"]
+
+
 def _result(name, objective, by_fold, eligible=True):
     return {
         "name": name,
@@ -1057,6 +1149,7 @@ def test_a_variant_must_clearly_beat_an_eligible_incumbent():
     inc = _result("inc", 20.0, [20, 20, 20])
     assert tune.choose(inc, [_result("a", 18.5, [10, 22, 23])]) is inc  # under 2 points
     assert tune.choose(inc, [_result("b", 18.0, [10, 21, 23])]) is inc  # lower in 1 fold of 3
+    assert tune.choose(inc, [_result("g", 18.5, [18.5, 18.5, 18.5])]) is inc  # every fold, <2
     good = _result("c", 18.0, [19, 19, 16])
     assert tune.choose(inc, [good]) is good
     best = _result("d", 10.0, [10, 10, 10])
@@ -1103,6 +1196,11 @@ def test_the_search_runs_roadmaps_stages_in_order():
     assert recipes["1-reink"].reink and recipes["2-real24-augment"].augment
     assert recipes["4-steps2600"].real == 12 and not recipes["4-steps2600"].augment  # 2-real12 won
     assert chosen["name"] == "5-written-clean-half" and decisions[-1]["incumbent"] == chosen["name"]
+
+    seen.clear()
+    tune.search(evaluate(1, logit=-1.0))
+    assert [n for n, _ in seen][-1] == "5-written-clean-natural"
+    assert dict(seen)["5-written-clean-natural"].written_clean is None
 
     seen.clear()
     chosen, _ = tune.search(evaluate(99, logit=-1.0))  # nothing ever eligible
