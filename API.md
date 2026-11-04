@@ -11,6 +11,14 @@ Production is a GKE `LoadBalancer` Service. Its IP is reserved for the Service, 
 same across deploys; GKE releases it only if the Service is deleted. It is plain HTTP, because
 HTTPS would need a domain and an Ingress, which costs more, so don't reuse the API key elsewhere.
 
+The examples below call `$BASE`, and `$KEY` for detect and upload (see Auth), so set them
+first:
+
+```bash
+BASE=http://localhost:8000    # or http://35.232.173.5
+KEY='paste-the-key-here'      # see "Read the key"; not needed locally
+```
+
 ## Auth
 
 | Endpoint | Auth |
@@ -68,6 +76,11 @@ When the server is running, interactive API documentation is available at:
 
 Health check used by Kubernetes readiness and liveness probes.
 
+**Example**
+```bash
+curl $BASE/health
+```
+
 **Response** `200`
 ```json
 { "status": "ok" }
@@ -77,7 +90,13 @@ Health check used by Kubernetes readiness and liveness probes.
 
 ### `GET /api/metrics`
 
-Returns benchmark results comparing model performance on the strikethrough detection task.
+Returns benchmark results comparing model performance on the strikethrough detection task. For
+now these are placeholder numbers from `src/backend/sample_metrics.json`, not measured results.
+
+**Example**
+```bash
+curl $BASE/api/metrics
+```
 
 **Response** `200` — `BenchmarkResponse`
 ```json
@@ -116,7 +135,9 @@ Each file is detected in its own process, stopped if it runs past 300 s. A scann
 seconds to minutes on a CPU, most of it in OCR. Each server worker detects one file at a time and
 holds at most 2, counting the one running; past that it answers 503.
 
-**Request** — `multipart/form-data`, at most 32 MB with a `Content-Length`
+On GKE (1 vCPU), a small born-digital PDF page took 0.3 s and a small scanned page about 7 s.
+
+**Request** — `multipart/form-data`, at most 32 MiB with a `Content-Length`
 
 | Field | Type | Description |
 |-------|------|-------------|
@@ -128,31 +149,32 @@ rendered may be more than 100 times as long as it is wide.
 
 **Example**
 ```bash
-curl -X POST http://35.232.173.5/api/detect \
+curl -X POST $BASE/api/detect \
   -H "X-API-Key: $KEY" \
-  -F "file=@page.png"
+  -F "file=@page.pdf"
 ```
 
-**Response** `200` — `DetectResult`
+**Response** `200` — `DetectResult`, for a born-digital PDF with a line drawn through "63"
+(coordinates shortened)
 ```json
 {
-  "filename": "page.png",
+  "filename": "page.pdf",
   "page_count": 1,
-  "page_sources": ["scanned"],
+  "page_sources": ["native"],
   "words": [
     {
       "page": 1,
-      "text": "Thermometer",
-      "chars": "Thermometer",
-      "bbox_frac": [0.535, 0.2255, 0.898, 0.451],
+      "text": "63",
+      "chars": "63",
+      "bbox_frac": [0.3704, 0.5531, 0.4234, 0.7249],
       "partial": false,
       "final": true,
-      "confidence": 1.0
+      "confidence": null
     }
   ],
-  "passages": [{ "page": 1, "text": "Thermometer", "bbox_frac": [0.535, 0.2255, 0.898, 0.451] }],
-  "markdown": "Barometer ~~Thermometer~~\nPressure",
-  "clean_text": "Barometer\nPressure",
+  "passages": [{ "page": 1, "text": "63", "bbox_frac": [0.37043, 0.55312, 0.42338, 0.72488] }],
+  "markdown": "Barometer reading\nThermometer ~~63~~ 60",
+  "clean_text": "Barometer reading\nThermometer 60",
   "warnings": []
 }
 ```
@@ -176,7 +198,7 @@ curl -X POST http://35.232.173.5/api/detect \
 | 400 | A malformed multipart body |
 | 401 | Missing or wrong `X-API-Key` (only when the server has `API_KEYS`) |
 | 411 | Missing `Content-Length` header, or a chunked body |
-| 413 | Body larger than 32 MB, more than 5 pages, or pages over 60 megapixels in all |
+| 413 | Body larger than 32 MiB, more than 5 pages, or pages over 60 megapixels in all |
 | 415 | Unsupported file type (only `.png`, `.jpg`, `.jpeg`, `.tif`, `.tiff`, `.pdf`) |
 | 422 | Missing `file`, a name over 255 characters, an image that is not a readable PNG, JPEG or TIFF, a `.pdf` that is not a readable PDF, a password-protected PDF, or a page too narrow to read |
 | 500 | The detector failed |
@@ -189,7 +211,13 @@ curl -X POST http://35.232.173.5/api/detect \
 
 Upload one or more page scans, photos or PDFs as a batch for review.
 
-**Request** — `multipart/form-data`
+For now it only stores the files: in the GCS bucket named by `GCS_BUCKET`, or under `UPLOAD_DIR`
+(default `_uploads/`) when that is unset. Nothing runs the detector on them until the upload
+worker lands in MS4, so the batch it returns is a placeholder: `status` stays `processing`, and
+`processed`, `autoAccepted` and `queued` stay 0. `pages` is a guess, 1 for each image and 3 for
+each PDF, whatever their real page counts.
+
+**Request** — `multipart/form-data`, at most 100 MiB and 50 files, with a `Content-Length`
 
 | Field | Type | Description |
 |-------|------|-------------|
@@ -197,7 +225,7 @@ Upload one or more page scans, photos or PDFs as a batch for review.
 
 **Example**
 ```bash
-curl -X POST http://35.232.173.5/api/upload \
+curl -X POST $BASE/api/upload \
   -H "X-API-Key: $KEY" \
   -F "files=@page1.png" \
   -F "files=@page2.pdf"
@@ -206,12 +234,12 @@ curl -X POST http://35.232.173.5/api/upload \
 **Response** `200` — `Batch`
 ```json
 {
-  "id": "019a3c1e5b2a7d4c8e6f0a1b2c3d4e5f",
+  "id": "01a1a499fbe273a3a1391803005715d6",
   "name": "2 files",
   "project": "Climate Data Rescue",
   "pages": 4,
   "status": "processing",
-  "processed": 0,
+  "processed": 0.0,
   "autoAccepted": 0,
   "queued": 0,
   "error": null
@@ -225,13 +253,12 @@ curl -X POST http://35.232.173.5/api/upload \
 | 400 | A malformed multipart body |
 | 401 | Missing or wrong `X-API-Key` (only when the server has `API_KEYS`) |
 | 411 | Missing `Content-Length` header, or a chunked body |
-| 413 | Upload exceeds 100 MB or more than 50 files |
+| 413 | Upload larger than 100 MiB, or more than 50 files |
 | 415 | Unsupported file type (only `.png`, `.jpg`, `.jpeg`, `.tif`, `.tiff`, `.pdf`) |
 | 422 | Missing `files`, or a file name over 255 characters |
 | 503 | GCS storage is unavailable |
 
-Its id is a UUIDv7, so ids sort by upload time. Until a worker runs the detector, an uploaded
-batch stays `processing`.
+Its id is a UUIDv7, so ids sort by upload time.
 
 ## Response headers
 
