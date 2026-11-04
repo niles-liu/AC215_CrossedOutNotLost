@@ -30,8 +30,9 @@ def test_a_tiny_build(printed_out, tiny_g0):
     }
     assert manifest["counts"]["struck"] + manifest["counts"]["clean"] == len(rows)
 
-    # Each crop scores as the package scores that word on the page the generator drew.
+    # Each crop scores as the package scores that word, from G0's box, on the page G0 drew.
     data, words, _, _ = tiny_g0.make_page(printed.SEED, 0)
+    assert hashlib.sha256(data).hexdigest() == manifest["pages"]["p000"]
     gray = st.render_page_gray(pymupdf.open(stream=data, filetype="pdf")[0])
     page = {r["name"]: r for r in rows if r["name"].startswith("p000-")}
     assert len(page) == len(words)

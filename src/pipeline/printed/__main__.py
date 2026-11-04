@@ -51,15 +51,15 @@ def _not_here(*args: Any) -> Any:
 
 def load_generator() -> types.ModuleType:
     """g0.py as committed at GENERATOR_COMMIT, refusing other bytes. The benchmark's bench.common
-    is not here; the stand-in gives build_split what it uses and, as the real one does when it is
-    imported, turns PyMuPDF's quad corrections off (they move word boxes by about a point)."""
+    is not here; the stand-in gives build_split what it uses. bench.common also turns PyMuPDF's
+    quad corrections off when it is imported, which moves no box of G0's base-14 and Noto text
+    under the pinned PyMuPDF, so the stand-in leaves that process-wide setting alone."""
     source = GENERATOR.read_bytes()
     if hashlib.sha256(source).hexdigest() != GENERATOR_SHA256:
         raise StageError(
             f"{GENERATOR} is not G0's generator at {GENERATOR_COMMIT[:7]}; restore it with "
             f"`git show {GENERATOR_COMMIT[:7]}:benchmarks/frontier/bench/g0.py`"
         )
-    pymupdf.TOOLS.unset_quad_corrections(True)
     common = types.ModuleType("bench.common")
     # No PDF is written under ROOT, so page records keep absolute paths and never call rel.
     common.ROOT = common.DATA = common.GT = Path("/nonexistent/frontier-benchmark")  # type: ignore[attr-defined]

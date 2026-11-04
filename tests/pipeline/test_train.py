@@ -62,6 +62,17 @@ def shipped_scores(x):
     return sess.run(None, {sess.get_inputs()[0].name: x})[0]
 
 
+def graph_shape(path):
+    """An ONNX file's opset, its inputs and outputs with their types, its ops and weight names."""
+    m = onnx.load(path)
+    return (
+        [(o.domain, o.version) for o in m.opset_import],
+        [(v.name, str(v.type)) for v in [*m.graph.input, *m.graph.output]],
+        [n.op_type for n in m.graph.node],
+        sorted(t.name for t in m.graph.initializer),
+    )
+
+
 def test_the_loader_scores_the_shipped_file_as_onnx_runtime_does():
     x = np.random.default_rng(1).random((128, 1, 32, 160), dtype=np.float32)
     with torch.no_grad():
@@ -75,9 +86,7 @@ def test_an_export_scores_through_the_package_loader_as_torch_did(tmp_path, monk
         net.net[16].bias += 0.5
     path = model.export(net, tmp_path, {**SHIPPED_META, "version": "test"})
 
-    graph, shipped = onnx.load(path).graph, onnx.load(SHIPPED_ONNX).graph
-    assert [n.op_type for n in graph.node] == [n.op_type for n in shipped.node]
-    assert sorted(t.name for t in graph.initializer) == sorted(t.name for t in shipped.initializer)
+    assert graph_shape(path) == graph_shape(SHIPPED_ONNX)
     monkeypatch.setenv("PDF_STRIKETHROUGH_MODEL_DIR", str(tmp_path))
     cnn.set_model_dir(None)
     x = np.random.default_rng(2).random((64, 32, 160), dtype=np.float32)
