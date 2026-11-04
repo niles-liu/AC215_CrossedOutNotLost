@@ -13,6 +13,7 @@ import contextlib
 import importlib.util
 import json
 import logging
+import math
 import platform
 import sys
 from collections.abc import Callable
@@ -49,8 +50,8 @@ def _at_least(minimum: int, below: int | None = None) -> Callable[[str], int]:
 
 
 def _above_zero(text: str) -> float:
-    if not float(text) > 0:
-        raise argparse.ArgumentTypeError("must be above 0")
+    if not 0 < float(text) < math.inf:
+        raise argparse.ArgumentTypeError("must be above 0, and finite")
     return float(text)
 
 
@@ -68,13 +69,19 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def section(manifest: dict[str, Any], key: str) -> dict[str, Any]:
+    """manifest[key] if it is an object; else nothing, which the checks that read it refuse."""
+    value = manifest.get(key)
+    return value if isinstance(value, dict) else {}
+
+
 def checked(stage_dir: Path, name: str, manifest: dict[str, Any]) -> Path:
     """stage_dir/name, refused unless it is the file the stage's manifest records: with each row's
     pixel hash, that pins every crop and label to what the stage wrote."""
     path = stage_dir / name
     if not path.is_file():
         raise StageError(f"no {path}; run the stage that writes it")
-    if sha256_file(path) != (manifest.get("outputs") or {}).get(name):
+    if sha256_file(path) != section(manifest, "outputs").get(name):
         raise StageError(
             f"{path} is not the one its manifest records; rerun the stage that wrote it"
         )
@@ -130,9 +137,9 @@ def run(args: argparse.Namespace, out: Path) -> dict[str, Any]:
         raise StageError(f"{SPLIT} is not the split drawn with seed 8, which never changes")
     hwg = require_upstream(args.in_dir, "hwg")
     printed = require_upstream(args.printed, "printed")
-    if (hwg.get("params") or {}).get("split_sha256") != SPLIT_SHA256:
+    if section(hwg, "params").get("split_sha256") != SPLIT_SHA256:
         raise StageError(f"{args.in_dir} was not split by {SPLIT}; rebuild hwg")
-    if (printed.get("params") or {}).get("seed") != PRINTED_SEED:
+    if section(printed, "params").get("seed") != PRINTED_SEED:
         raise StageError(f"{args.printed} was not built from seed {PRINTED_SEED}; rebuild printed")
     inputs = {
         "train": checked(args.in_dir, "train/crops.jsonl", hwg),

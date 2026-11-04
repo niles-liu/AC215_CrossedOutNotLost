@@ -9,10 +9,10 @@ import numpy as np
 from PIL import Image
 from pdf_strikethrough.cnn import CROP_H, CROP_W, std_crop
 
-from ..common import StageError, pixels_sha256, read_jsonl
+from ..common import SAFE_NAME, StageError, pixels_sha256, read_jsonl
 
 LABELS = {"struck": 1.0, "clean": 0.0}
-CROP = re.compile(r"crops/[A-Za-z0-9][A-Za-z0-9._-]*\.png")
+CROP = re.compile(rf"crops/{SAFE_NAME.pattern}\.png")
 
 
 def _typed(key: str, value: Any) -> bool:

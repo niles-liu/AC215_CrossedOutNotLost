@@ -313,6 +313,7 @@ def _set_manifest(d, **fields):
             "label of the wrong type",
         ),
         (lambda d, s: _set_manifest(d, params=None), "was not split by"),
+        (lambda d, s: _set_manifest(d, params=[1]), "was not split by"),
     ],
 )
 def test_a_bad_hwg_output_is_refused(corrupt, reason, stage, hwg_out, hwg_copy, caplog):
@@ -468,6 +469,7 @@ def test_a_wandb_failure_is_refused(init, epochs, reason, stage, monkeypatch, ca
     [
         ["--epochs", "-1"],
         ["--lr", "0"],
+        ["--lr", "inf"],
         ["--batch", "0"],
         ["--limit", "0"],
         ["--seed", "-1"],

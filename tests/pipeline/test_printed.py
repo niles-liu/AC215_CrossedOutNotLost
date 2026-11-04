@@ -1,5 +1,6 @@
 import hashlib
 import json
+import tempfile
 
 import numpy as np
 import pytest
@@ -57,6 +58,12 @@ def test_the_build_is_g0_devs_size_from_nileses_seed(tiny_g0, tmp_path, monkeypa
     monkeypatch.setattr(printed, "load_generator", lambda: tiny_g0)
     assert printed.main(["--out", str(tmp_path / "out")]) == 0
     assert calls == [("dev", 20261104)]  # "dev" holds 40% of each of G0-test's quotas
+
+
+def test_the_build_needs_no_tmp(tiny_g0, tmp_path, monkeypatch):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "no-tmp"))  # a read-only container's
+    monkeypatch.setattr(printed, "load_generator", lambda: tiny_g0)
+    assert printed.main(["--out", str(tmp_path / "out")]) == 0
 
 
 def test_masked_words_are_left_out(tiny_g0, tmp_path, monkeypatch):
