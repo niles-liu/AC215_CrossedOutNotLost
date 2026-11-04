@@ -7,6 +7,7 @@ synthetic), with a per-writer breakdown and AUC by source; printed's are pooled,
 (G0's strike types E1-E6, styles S1-S7 and live decoys N2, N2b, N3).
 """
 
+from collections.abc import Callable, Iterable
 from typing import Any
 
 import numpy as np
@@ -80,24 +81,28 @@ def printed(rows: list[dict[str, Any]], scores: Scores, p_lo: float, p_hi: float
     }
 
 
-def _counts(rows, scores, p_hi, keep) -> dict[str, int]:
-    """n crops `keep` picks, and how many of them each model calls struck."""
-    mask = np.array([keep(r) for r in rows], dtype=bool)
-    return {"n": int(mask.sum()), **{m: int((p[mask] >= p_hi).sum()) for m, p in scores.items()}}
+Holds = Callable[[int, int], bool]  # (change in crops called struck, n) -> whether it holds
 
 
-def _part(c: dict[str, int], holds) -> dict[str, Any]:
-    """One clause on one set of crops; holds is None when there is no new model or no crop."""
-    out: dict[str, Any] = {**c, "new": c.get("new"), "change_points": None, "holds": None}
-    if c["n"] and c.get("new") is not None:
-        out["change_points"] = round(100 * (c["new"] - c["shipped"]) / c["n"], 2)
-        out["holds"] = bool(holds(c["new"] - c["shipped"], c["n"]))
-    return out
+def _part(scores: Scores, mask: np.ndarray, p_hi: float, holds: Holds) -> dict[str, Any]:
+    """The crops the mask picks, how many each model calls struck, and whether the clause holds
+    on them: None with no new model or no crop."""
+    n = int(mask.sum())
+    called = {m: int((p[mask] >= p_hi).sum()) for m, p in scores.items()}
+    change = called["new"] - called["shipped"] if n and "new" in called else None
+    return {
+        "n": n,
+        "shipped": called["shipped"],
+        "new": called.get("new"),
+        "change_points": None if change is None else round(100 * change / n, 2),
+        "holds": None if change is None else holds(change, n),
+    }
 
 
-def _all(parts: list[dict[str, Any]]) -> bool | None:
-    verdicts = [p["holds"] for p in parts]
-    return None if None in verdicts else all(verdicts)
+def _all(verdicts: Iterable[bool | None]) -> bool | None:
+    """False if any clause fails, else None if one can't be told, else True."""
+    verdicts = list(verdicts)
+    return False if False in verdicts else None if None in verdicts else True
 
 
 def rule(
@@ -109,38 +114,40 @@ def rule(
 ) -> dict[str, Any]:
     """Each clause with the crops it counts (n, and how many each model calls struck) and whether
     it holds, by exact counts: 0.5 points of n is n / 200 crops."""
+    source = np.array([r["source"] for r in val_rows])
+    struck = np.array([r["label"] == "struck" for r in val_rows], dtype=bool)
+    printed_struck = np.array([r["label"] == "struck" for r in printed_rows], dtype=bool)
 
-    def hwg(source: str, label: str) -> dict[str, int]:
-        return _counts(val_rows, val, p_hi, lambda r: r["source"] == source and r["label"] == label)
+    def per_source(text: str, label: bool, sources: tuple[str, str], holds: Holds) -> dict:
+        parts = {s: _part(val, (source == s) & (struck == label), p_hi, holds) for s in sources}
+        return {"clause": text, **parts, "holds": _all(p["holds"] for p in parts.values())}
 
-    def pooled(label: str) -> dict[str, int]:
-        return _counts(printed_rows, printed_scores, p_hi, lambda r: r["label"] == label)
+    def pooled(text: str, label: bool, holds: Holds) -> dict:
+        return {"clause": text, **_part(printed_scores, printed_struck == label, p_hi, holds)}
 
-    clauses: dict[str, Any] = {
-        "handwriting_recall": {
-            "clause": "recall on real strikes is higher than the shipped model's, in each source",
-            **{s: _part(hwg(s, "struck"), lambda d, n: d > 0) for s in ("written", "gobo")},
-        },
-        "handwriting_false_struck": {
-            "clause": "the share of real clean words called struck rises by at most 0.5 points, "
+    clauses = {
+        "handwriting_recall": per_source(
+            "recall on real strikes is higher than the shipped model's, in each source",
+            True,
+            ("written", "gobo"),
+            lambda d, n: d > 0,
+        ),
+        "handwriting_false_struck": per_source(
+            "the share of real clean words called struck rises by at most 0.5 points, "
             "in each source",
-            **{
-                s: _part(hwg(s, "clean"), lambda d, n: 200 * d <= n)
-                for s in ("written", "synthetic")
-            },
-        },
-        "print_recall": {
-            "clause": "recall on printed struck words falls by at most 1 point, pooled",
-            **_part(pooled("struck"), lambda d, n: -100 * d <= n),
-        },
-        "print_false_struck": {
-            "clause": "the share of printed live words called struck rises by at most 1 point, "
-            "pooled",
-            **_part(pooled("clean"), lambda d, n: 100 * d <= n),
-        },
+            False,
+            ("written", "synthetic"),
+            lambda d, n: 200 * d <= n,
+        ),
+        "print_recall": pooled(
+            "recall on printed struck words falls by at most 1 point, pooled",
+            True,
+            lambda d, n: -100 * d <= n,
+        ),
+        "print_false_struck": pooled(
+            "the share of printed live words called struck rises by at most 1 point, pooled",
+            False,
+            lambda d, n: 100 * d <= n,
+        ),
     }
-    for c in clauses.values():
-        if "holds" not in c:
-            c["holds"] = _all([v for v in c.values() if isinstance(v, dict)])
-    clauses["beats"] = _all(list(clauses.values()))
-    return clauses
+    return {**clauses, "beats": _all(c["holds"] for c in clauses.values())}

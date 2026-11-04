@@ -31,6 +31,7 @@ log = logging.getLogger("pipeline.train")
 SPLIT = Path(__file__).resolve().parents[1] / "hwg" / "split.json"
 SHIPPED = Path(cnn.__file__).parent
 SHIPPED_SHA256 = "fac2c51baaa75ee782196bdfe7452638cb48c7deddb21163b1ac6a0a72ae4457"
+PRINTED_SEED = 20261104  # the one seed printed builds from (Niles's), never one of G0's
 CHUNK = 4096  # crops scored at a time
 
 
@@ -57,9 +58,22 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--epochs", type=_at_least(0), default=3, help="0: the shipped model alone")
     parser.add_argument("--lr", type=_above_zero, default=1e-4, help="Adam's learning rate")
     parser.add_argument("--batch", type=_at_least(1), default=64)
-    parser.add_argument("--seed", type=int, default=0, help="seeds the order and --limit's draw")
+    parser.add_argument("--seed", type=_at_least(0), default=0, help="seeds the order and --limit")
     parser.add_argument("--limit", type=_at_least(1), help="at most this many crops of each input")
     return parser.parse_args(argv)
+
+
+def checked(stage_dir: Path, name: str, manifest: dict[str, Any]) -> Path:
+    """stage_dir/name, refused unless it is the file the stage's manifest records: with each row's
+    pixel hash, that pins every crop and label to what the stage wrote."""
+    path = stage_dir / name
+    if not path.is_file():
+        raise StageError(f"no {path}; run the stage that writes it")
+    if sha256_file(path) != manifest.get("outputs", {}).get(name):
+        raise StageError(
+            f"{path} is not the one its manifest records; rerun the stage that wrote it"
+        )
+    return path
 
 
 def check_writers(rows: dict[str, list[dict[str, Any]]], split: dict[str, Any]) -> None:
@@ -108,10 +122,12 @@ def run(args: argparse.Namespace, out: Path) -> dict[str, Any]:
     split_sha256 = sha256_file(SPLIT)
     if hwg.get("params", {}).get("split_sha256") != split_sha256:
         raise StageError(f"{args.in_dir} was not split by {SPLIT}; rebuild hwg")
+    if printed.get("params", {}).get("seed") != PRINTED_SEED:
+        raise StageError(f"{args.printed} was not built from seed {PRINTED_SEED}; rebuild printed")
     inputs = {
-        "train": args.in_dir / "train" / "crops.jsonl",
-        "val": args.in_dir / "val" / "crops.jsonl",
-        "printed": args.printed / "crops.jsonl",
+        "train": checked(args.in_dir, "train/crops.jsonl", hwg),
+        "val": checked(args.in_dir, "val/crops.jsonl", hwg),
+        "printed": checked(args.printed, "crops.jsonl", printed),
     }
     rows = {k: data.read_rows(inputs[k], ("writer", "source", "name")) for k in ("train", "val")}
     check_writers(rows, json.loads(SPLIT.read_text(encoding="utf-8")))
@@ -164,6 +180,7 @@ def run(args: argparse.Namespace, out: Path) -> dict[str, Any]:
             prn["new"], _ = score(out, x["printed"])
             models["new"] = {k: meta[k] for k in ("version", "sha256")}
         result = {
+            "params": params,
             "p_lo": p_lo,
             "p_hi": p_hi,
             "models": models,

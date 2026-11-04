@@ -28,8 +28,6 @@ def _problem(row: Any, keys: tuple[str, ...]) -> str | None:
 
 
 def read_rows(path: Path, keys: tuple[str, ...] = ()) -> list[dict[str, Any]]:
-    if not path.is_file():
-        raise StageError(f"no {path}; run the stage that writes it")
     rows = read_jsonl(path)
     if not rows:
         raise StageError(f"{path} has no crops; rerun the stage that wrote it")
