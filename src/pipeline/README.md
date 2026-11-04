@@ -104,7 +104,10 @@ uv run --project src/pipeline/printed python -m src.pipeline.printtrain --out da
 ```
 
 It writes what `printed` writes. In a container it runs from `printed`'s image:
-`python -m pipeline.printtrain --out /data/printtrain`.
+`python -m pipeline.printtrain --out /data/printtrain`. macOS and arm64 Linux build it byte for
+byte alike, but amd64 Linux rasterizes 6 of its 16,632 crops a little differently from the same
+PDFs (up to 17 grey levels, on 1 to 2% of their pixels); the pixel hashes in `crops.jsonl` record
+which crops a `train` run learned from.
 
 ## Training: train
 
