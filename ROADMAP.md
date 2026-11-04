@@ -239,8 +239,9 @@ model on 11/3, and from the training decisions of 11/4.
     containers, end to end by Sun 11/8. Its run is MS3's evidence run, logged to W&B online; the
     verdict on recipe 2 comes from Niles's run on his Mac (see `train`).
     - Note: build the images with `--platform linux/amd64` and pass `GIT_COMMIT` to each step
-      (PR #24 has `hwg`'s details). Linux greys about 1 in 60 of HWG's crops a level differently
-      from a Mac; each crop's pixel hash records which a run used.
+      (PR #24 has `hwg`'s details). A machine can grey a few of HWG's crops a level differently
+      (arm64 Linux 1 in 60; amd64, emulated on a Mac, none), and `printtrain` rasterizes 6 crops
+      differently on amd64; each crop's pixel hash records which a run used.
     - Note: the course also requires a README section on running the ML pipeline. A stage replaces
       `--out` by renaming a folder, which Vertex's `/gcs/` mount may refuse: run each stage on
       local folders and copy to and from GCS.
