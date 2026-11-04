@@ -31,7 +31,7 @@ model on 11/3, and from the training decisions of 11/4.
         resized.
     - `train`: `cnn._build_torch_net` from the pinned 0.14.0 with the shipped model's weights,
       fine-tuned on `hwg`'s training writers and logged to W&B (offline without a key), with flags
-      for epochs, learning rate, batch, seed and `--limit`. Reads `hwg` and `printed`. Writes
+      for the recipe, seed and `--limit`. Reads `hwg`, `printed` and (recipe 2) `printtrain`. Writes
       `strike_verdict_cnn.onnx` and its meta, a `metrics.json` scoring the shipped model and the
       new one on `hwg`'s validation writers (never G3's test writers) and on `printed`, and a
       `manifest.json` with the W&B run link, the inputs' hashes (`crops.jsonl` carries each
@@ -41,8 +41,8 @@ model on 11/3, and from the training decisions of 11/4.
         class weights, since train is about half struck (each synthetic strike has its clean
         twin), though written alone is 90% struck. No augmentation, no early stopping and no
         recalibration, so nothing is chosen on the crops the comparison uses.
-      - Note: both models keep the shipped thresholds (`p_hi` 0.85, `p_lo` 0.15); the new meta
-        copies the shipped one but for `version`. Recalibrating is package work (below). AUC
+      - Note (recipe 1): both models keep the shipped thresholds (`p_hi` 0.85, `p_lo` 0.15); the
+        new meta copies the shipped one but for `version`. Recalibrating is package work. AUC
         sits beside the thresholds, since fine-tuning on balanced data also moves the model's
         confidence.
       - Note: the shipped ONNX folds BatchNorm into its first three convs. Their weights go into
@@ -66,6 +66,75 @@ model on 11/3, and from the training decisions of 11/4.
           called struck rises by at most 0.5 points;
         - print, on `printed`: recall on struck words and the share of live words called struck
           each within 1 point of the shipped model's, pooled, with each strike type reported.
+      - Recipe 1, the defaults above (3 epochs, lr 1e-4, batch 64, seed 0), ran once on 11/4 and
+        does not beat the shipped model by this rule: it separates handwriting better (AUC up in
+        both sources) but scores most real strikes below 0.85, and print got worse.
+    - Recipe 2, decided 11/4 after recipe 1's validation and printed numbers were seen: the knobs
+      and the rule below were written with those numbers in view, but nothing in them is chosen on
+      val, printed or the calibration writers.
+      - Held out: 8 of hwg's 37 training writers set the new model's thresholds and are never
+        trained or tuned on: one GoBo writer from each of six strata of real strikes, and two
+        written ones, drawn once with Niles's seed 20261105 (`src/pipeline/train/heldout_rule.toml`)
+        into the committed `heldout.json`. The other 29 are dealt round-robin into three folds,
+        GoBo's in stratum order.
+      - Print to train on: `printtrain`, G0's generator with Niles's seed 20261106 at G0-test's
+        quotas, cut as `printed` cuts, less any crop whose pixels are also in the printed check.
+        Its folds are pages, (page // 3) mod 3, since page i is set in font i mod 3; a crop
+        repeated across pages stays in its first page's fold.
+      - Fixed: Adam at 1e-4 decayed to 0 along a cosine, batch 64, seed 0 (Niles's), BatchNorm
+        frozen, plain BCE, G0's labels for print. A batch draws its print crops at their natural
+        class balance, struck ones evenly over the twelve strike groups (S1-S7, which are E1's,
+        and E2-E6), live ones half plain words and half decoys (N2, N2b, N3).
+      - Chosen by cross-validation (`python -m src.pipeline.train.tune`): each config trains three
+        times on two folds and is scored on the third. On each fold its threshold t is the
+        package's `calibration.conformal_threshold` at alpha 0.05 on that fold's real strikes; the
+        objective is the mean of two shares of clean words called struck at t, written's and
+        GoBo's, pooled over the folds. A config is eligible when, at t, against the shipped model
+        at 0.85 on the same crops: real-strike recall in each source falls by at most
+        max(2, ceil(3% of n)) strikes; print recall falls by at most 0.5 points; live print called
+        struck rises by at most 0.5 points, and live decoys (N2, N3) by at most 1. The configs,
+        each changing the incumbent:
+        0. the base: 16 print crops a batch, hwg's other 48 drawn uniformly, 1,300 steps;
+        1. synthetic strikes re-inked as dark as their word: HWG drew them near black over grey
+           handwriting (a pixel at 0.99 or darker in 67% of synthetic struck crops, 0.2% of
+           written ones), a cue no real strike carries;
+        2. 5, 12 or 24 of the 48 from real crops (written's clean words a quarter of those), with
+           augmentation (ink level, a slight blur, noise, a vertical shift of up to 2 px), and 12
+           without it;
+        3. 8 print crops a batch if the incumbent is eligible, else 24;
+        4. 2,600 steps;
+        5. if the incumbent draws real crops: written's clean words at their natural share of
+           those draws, or half of them if its clean written words score higher than its clean
+           GoBo words;
+        6. if the incumbent is still not eligible, 32 print crops a batch.
+        A variant replaces an eligible incumbent only if its objective is at least 2 points lower
+        and lower in at least 2 of the 3 folds; an ineligible incumbent gives way to the eligible
+        variant with the lowest objective; exact ties go to the earlier config.
+      - The verdict run is one run of the chosen recipe on this Mac (Niles, 11/4), on all 29 fit
+        writers and all of `printtrain`. If the chosen recipe is not eligible there is no verdict
+        run, and val and printed stay unscored. No run follows once the calibration writers, val
+        or printed are scored, except the same run again after a crash before `metrics.json` is
+        written. Wilson's Vertex run reproduces it for MS3; its numbers are reported but decide
+        nothing.
+      - The new model's thresholds are the package's own (`training/train_strikenet.py`), from the
+        calibration writers' real strikes only (synthetic ones would set them otherwise), scored
+        through the exported ONNX by the package's loader: `p_hi` the conformal threshold at alpha
+        0.05, and `p_lo` the 95th percentile of their clean words' scores, at most `p_hi`, both
+        written to the meta unrounded. `p_hi` is no recall guarantee for new writers, so recall is
+        reported per source and writer, on the calibration writers and on val.
+      - What counts as beating the shipped model for recipe 2, fixed before the held-out draw: the
+        new model at its meta's `p_hi` against the shipped model at 0.85, as it ships, on the same
+        crops, in the verdict run:
+        1. handwriting, by source: no more real clean words called struck in either source
+           (written's 48, GoBo's 5,544), and fewer in at least one;
+        2. handwriting, by source: real strikes caught at least the shipped model's count less
+           max(2, ceil(3% of n)) (written's 384: 12; GoBo's 33: 2; Niles, 11/4);
+        3. print: recall on struck words falls by at most 1 point, pooled;
+        4. print: the share of live words called struck rises by at most 1 point, pooled, and of
+           live decoys (N2 and N3, most of what the line finder hands StrikeNet) by at most 2.
+        Reported beside it, not judged: the same clauses with the shipped model calibrated on the
+        same writers, recipe 1's rule (both at 0.85), AUC by source, per writer and per stratum.
+        In 0.14.0 a word is struck at `p >= p_hi` and `p_lo` changes no call, so `p_hi` decides.
     - `printed`: a printed check, for evaluation only. Pages from G0's generator (`bench/g0.py`
       on `frontier-benchmark-b1`, pinned at `70bc407`) with Niles's seed 20261104, a build the
       size of G0-dev, rendered at 200 dpi; each word cut with the package's `word_crop_px` from
@@ -105,8 +174,9 @@ model on 11/3, and from the training decisions of 11/4.
     Thu 11/5. CPU is enough for the 79k-parameter CNN, so no GPU quota.
     - Note: the course requires a README section on reproducing a training run (W&B setup, the
       job's configuration); nobody else owns it.
-  - A Vertex AI Pipelines workflow, `hwg` and `printed` → `train`, reusing Niles's containers,
-    end to end by Sun 11/8. Its run is the real training run, logged to W&B online.
+  - A Vertex AI Pipelines workflow, `hwg`, `printed` and `printtrain` → `train`, reusing Niles's
+    containers, end to end by Sun 11/8. Its run is MS3's evidence run, logged to W&B online; the
+    verdict on recipe 2 comes from Niles's run on his Mac (see `train`).
     - Note: build the images with `--platform linux/amd64` and pass `GIT_COMMIT` to each step
       (PR #24 has `hwg`'s details). Linux greys about 1 in 60 of HWG's crops a level differently
       from a Mac; each crop's pixel hash records which a run used.
