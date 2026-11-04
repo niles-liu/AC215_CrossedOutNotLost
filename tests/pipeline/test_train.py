@@ -484,6 +484,9 @@ def test_a_fitted_model_carries_its_calibrated_thresholds(stage, held, shipped_0
     assert result["thresholds"]["judged"]["new"] == [meta["p_lo"], meta["p_hi"]]
     assert result["thresholds"]["judged"]["shipped"] == [0.15, 0.7]
     assert result["thresholds"]["matched"]["set_by"] == "written"  # gobo-3 has no real strike
+    # written's is the only bound, so the pooled match is p_hi and its rule the judged one
+    assert result["thresholds"]["matched"]["pooled"] == meta["p_hi"]
+    assert result["reported"]["rule_at_pooled_match"] == result["rule"]
     assert meta["training"]["calibration"]["shipped"] == [0.15, 0.7]
     assert result["rule"]["handwriting_recall"]["written"]["new"] is not None
     # The same flags give the same model.
@@ -1264,6 +1267,8 @@ def test_tune_judges_each_fold_at_its_threshold_and_the_shipped_model_at_its_p_h
     assert got["print"]["recall"]["shipped"] == int(pstruck.sum())
     assert got["recall"]["gobo"] == {"n": 7, "new": 7, "shipped": 0, "holds": True}
     assert got["written_minus_gobo_clean_logit"] > 0
+    d.shipped_at = (0.15, 0.75)  # a shipped model whose meta says 0.75 catches GoBo's at 0.8
+    assert tune.judge(d, p, pp)["recall"]["gobo"]["shipped"] == 7
 
 
 def test_at_tunes_threshold_no_source_catches_fewer_than_the_shipped_model():
@@ -1556,7 +1561,12 @@ def test_tune_loads_only_the_fit_writers(hwg_out, printtrain_out, held, monkeypa
         (hwg_out[0] / "val-away").rename(hwg_out[0] / "val")
     assert {r["writer"] for r in d.hrows} == {"gobo-2"}
     assert {r["writer"] for r in asked[0]} == {"gobo-2"}  # the others' crops never read
+    assert d.shipped_at == (0.15, 0.85)  # the shipped model's meta's
     assert len(d.shipped_h) == len(d.hrows) and len(d.shipped_p) == len(d.prows)
+
+
+def test_tune_reads_the_shipped_thresholds_from_its_meta(hwg_out, printtrain_out, held, shipped_07):
+    assert tune.load(hwg_out[0], printtrain_out).shipped_at == (0.15, 0.7)
 
 
 def test_tune_refuses_print_other_than_printtrain(
