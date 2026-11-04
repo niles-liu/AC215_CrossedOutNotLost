@@ -8,9 +8,11 @@ rows.jsonl but get no crops. The split is split.json's, drawn once by `pipeline.
 
 import argparse
 import hashlib
+import http.client
 import io
 import json
 import logging
+import shutil
 import sys
 import tempfile
 import zipfile
@@ -18,7 +20,7 @@ from collections import Counter, defaultdict
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from urllib.request import urlretrieve
+from urllib.request import urlopen
 
 import numpy as np
 from PIL import Image
@@ -43,6 +45,8 @@ PAD_FRAC = 0.45
 # Paper this light becomes white. Synthetic's struck crops have pure-white paper and their clean
 # twins mostly don't: a label cue a model could learn instead of the strike.
 SNAP = 245
+# Seconds the download may wait to connect, or for its next bytes, before it fails rather than hangs
+TIMEOUT = 60
 
 
 def prepare(image_bytes: bytes) -> np.ndarray:
@@ -56,6 +60,20 @@ def prepare(image_bytes: bytes) -> np.ndarray:
     out = np.full((grey.shape[0] + 2 * pad, grey.shape[1]), 255, dtype=np.uint8)
     out[pad : pad + grey.shape[0]] = grey
     return out
+
+
+def download(path: Path) -> None:
+    """The zip from Zenodo. A refused, broken or stalled download is a refusal with its reason; a
+    short one fails the md5 check."""
+    log.info("downloading %s", data.ZENODO_URL)
+    try:
+        with urlopen(data.ZENODO_URL, timeout=TIMEOUT) as response, open(path, "wb") as f:
+            shutil.copyfileobj(response, f, 1 << 20)
+    # URLError, HTTPError and a timeout are OSErrors; a chunked body cut short is an HTTPException
+    except (OSError, http.client.HTTPException) as e:
+        raise StageError(
+            f"downloading the zip from Zenodo failed ({e!r}); rerun the step"
+        ) from None
 
 
 def run(out: Path, zip_path: Path, split_path: Path | None = None) -> dict[str, Any]:
@@ -176,8 +194,7 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 with tempfile.TemporaryDirectory() as td:
                     zip_path = Path(td) / "hwg.zip"
-                    log.info("downloading %s", data.ZENODO_URL)
-                    urlretrieve(data.ZENODO_URL, zip_path)
+                    download(zip_path)
                     run(out, zip_path)
     except StageError as e:
         log.error("%s", e)
