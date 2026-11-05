@@ -15,6 +15,7 @@ FRONTEND = Path(__file__).resolve().parents[1] / "src" / "frontend" / "src"
 TYPES_TS = (FRONTEND / "types.ts").read_text()
 
 MODELS: dict[str, type[BaseModel]] = {
+    "BenchmarkSet": metrics.BenchmarkSet,
     "ModelMetrics": metrics.ModelMetrics,
     "BenchmarkResponse": metrics.BenchmarkResponse,
     "Batch": review.Batch,

@@ -13,14 +13,16 @@ and ships the result through a package release.
 
 - **Direction:** strikethrough-aware document reading, handwritten notes and drafts first, then
   printed scans and PDFs, in place of ship logbooks alone.
-- **Working API:** `POST /api/detect` runs `pdf-strikethrough-detect` 0.13.0 on an uploaded scan or
+- **Working API:** `POST /api/detect` runs `pdf-strikethrough-detect` 0.14.0 on an uploaded scan or
   PDF and returns each word's verdict, the clean text and the deletions. See [API.md](API.md).
 - **Uploads and storage:** hardened, with the review contract for MS4 in `model/review.py`.
 - **Monitoring:** structured JSON logs to Cloud Logging, log-based metrics and a dashboard. See
   [MONITORING.md](MONITORING.md).
 - **Labelling:** Label Studio for hand labels, with its images in GCS (`src/labeling/`).
-- **TBD by Sun 11/8:** W&B, the Vertex AI training job, the Vertex AI Pipelines workflow and Cloud
-  Run, each with how to reproduce or redeploy it.
+- **Experiment tracking:** training runs log to Weights & Biases. See
+  [Experiment Tracking](#experiment-tracking).
+- **TBD by Sun 11/8:** the Vertex AI training job and the Vertex AI Pipelines workflow, each with
+  how to reproduce it.
 
 ## Setup
 
@@ -36,8 +38,30 @@ uv run ruff format --check .    # format
 uv run pytest                   # tests
 ```
 
-`uv sync --all-groups` also installs the `deploy` and `frontier` groups. Add a dependency with
-`uv add <pkg>`, or `uv add --group dev <pkg>` for a dev-only one.
+`uv sync --all-groups` installs every group, `frontier` and `tracking` included. Add a dependency
+with `uv add <pkg>`, or `uv add --group dev <pkg>` for a dev-only one.
+
+## Run the app locally
+
+The backend, from the repo root after the setup above:
+
+```bash
+uv run uvicorn src.backend.app:app --reload    # http://localhost:8000, interactive docs at /docs
+```
+
+The frontend, in a second terminal. It needs Node.js; run `corepack enable` once to get the pnpm
+version `package.json` pins.
+
+```bash
+cd src/frontend
+pnpm install
+pnpm dev                                       # http://localhost:5173, passes /api to port 8000
+```
+
+It needs no cloud credentials. Without `GCS_BUCKET`, uploads are saved under `_uploads/`
+(git-ignored), and without `API_KEYS`, detect and upload need no key. A scanned page takes a few
+seconds to detect on a laptop, the first after a start longer while the models load; a
+born-digital PDF page takes well under one.
 
 ## Secrets
 
@@ -100,6 +124,11 @@ baseline (Z0) scores the shipped model on annotated ship-logbook pages.
 GIT_COMMIT=$(git rev-parse HEAD) docker compose up --build
 ```
 
+Ingest downloads the 1.4 GB UoS dataset from Zenodo, so a first run takes about 6 minutes. If the
+download drops, ingest fails and the later stages never start; run the command again. Each stage
+writes to `data/<stage>/`, and evaluate's `metrics.json` and `hist.png` should match the copies in
+`samples/`.
+
 See [`src/pipeline/README.md`](src/pipeline/README.md) for stage details, data layout and local
 run commands. Pipeline data is versioned with DVC (GCS remote `gs://ac215-group8-pipeline-data`).
 
@@ -118,8 +147,8 @@ uv run --env-file .env python -m src.pipeline.tracking   # prints the smoke run'
 
 ## Deployment
 
-The app image is a multi-stage build with production dependencies only. It serves `app:app` with
-gunicorn on port 8000 and checks `/health`.
+The app image is a multi-stage build with production dependencies only. It serves
+`src.backend.app:app` with gunicorn on port 8000 and checks `/health`.
 
 ```bash
 docker build -t climate-data-rescue .

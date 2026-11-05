@@ -19,8 +19,16 @@ def test_metrics_returns_models():
     assert "models" in data
     assert len(data["models"]) >= 1
     model = data["models"][0]
-    for key in ("name", "accuracy", "f1_score", "precision", "recall", "latency_ms"):
+    for key in ("system", "set", "unmarked", "leakage", "f1", "usd_per_1000_list", "s_per_page"):
         assert key in model
+
+
+def test_each_benchmark_row_is_one_system_on_a_listed_set():
+    data = client.get("/api/metrics").json()
+    sets = {s["id"] for s in data["sets"]}
+    rows = [(m["arm"], m["set"]) for m in data["models"]]
+    assert {s for _, s in rows} <= sets
+    assert len(rows) == len(set(rows))
 
 
 def test_dashboard_not_served_without_static():
