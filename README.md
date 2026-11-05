@@ -13,7 +13,7 @@ and ships the result through a package release.
 
 - **Direction:** strikethrough-aware document reading, handwritten notes and drafts first, then
   printed scans and PDFs, in place of ship logbooks alone.
-- **Working API:** `POST /api/detect` runs `pdf-strikethrough-detect` 0.13.0 on an uploaded scan or
+- **Working API:** `POST /api/detect` runs `pdf-strikethrough-detect` 0.14.0 on an uploaded scan or
   PDF and returns each word's verdict, the clean text and the deletions. See [API.md](API.md).
 - **Uploads and storage:** hardened, with the review contract for MS4 in `model/review.py`.
 - **Monitoring:** structured JSON logs to Cloud Logging, log-based metrics and a dashboard. See
