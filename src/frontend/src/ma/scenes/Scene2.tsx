@@ -5,6 +5,9 @@ import "./scene2.css";
 import frag from "./scene2.frag?raw";
 import type { LayerProps, SceneDef, SceneFrame } from "./types";
 
+const SUN_PERIOD = 300;
+const SUN_BASE = Math.atan2(0.66, -0.75);
+
 const STONES = 3;
 const STROKES = 5;
 const POINTS = 32;
@@ -215,6 +218,7 @@ function uniforms(f: SceneFrame) {
     uStoneNow: shared.now,
     uShade: shared.shade,
     uClock: t,
+    uSun: SUN_BASE + ((Date.now() / 1000) % SUN_PERIOD) * ((2 * Math.PI) / SUN_PERIOD),
   };
 }
 

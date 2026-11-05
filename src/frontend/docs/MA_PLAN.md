@@ -400,7 +400,8 @@ The fluid sim. Ink enters where the pointer enters.
 ### 2 · 枯山水 Karesansui — raked sand
 Grain, three stones (DOM, draggable, `hand` spring, `inertia` release, snap to a 1/12 grid of rests).
 - Scroll: the sun angle lowers so ridges lengthen. Between scrolls the sun circles the garden
-  once every five minutes, so shadows swing slowly; it rests when the page is still.
+  once every five minutes on the wall clock, so shadows keep swinging even while the page is
+  still, and its position carries over between visits.
 - Drag on sand: rakes parallel lines that follow the path with a 120 ms lag and persist until
   the next three strokes.
 - Drag on a stone: it moves; the sand re-rakes around its new rest over 1.2 s.

@@ -7,6 +7,7 @@ uniform vec4 uStones[3];     // smoothed rest: x, y, radius (screen heights), w 
 uniform vec3 uStoneNow[3];   // where the stones are right now, for their cast shadows
 uniform vec3 uShade[4];      // x, y, time of recent clicks on the sand
 uniform float uClock;
+uniform float uSun;          // sun azimuth in radians, from the time of day
 
 const float PI = 3.14159265;
 const float TINE = 0.0115;
@@ -68,9 +69,9 @@ void main() {
   float hh = amp * (h + (noise(p * 180.0) - 0.5) * 0.35) + 0.003 * fbm(p * 2.5 + 11.0);
 
   vec2 slope = vec2(dFdx(hh) / dFdx(p.x), dFdy(hh) / dFdy(p.y));
-  // The sun circles the garden once every five minutes (uTime rests when the page is still),
-  // sitting a little lower on the far side of its orbit; scrolling away lowers it further.
-  float orbit = atan(0.66, -0.75) + uTime * (6.2831853 / 300.0);
+  // The sun circles the garden once every five minutes on the wall clock, so it keeps moving
+  // while the page is still; it sits a little lower on the far side and scrolling lowers it.
+  float orbit = uSun;
   float el = clamp(0.42 + 0.06 * sin(orbit) - 0.26 * uLocal, 0.16, 0.8);
   vec2 toSun = vec2(cos(orbit), sin(orbit));
   vec3 L = vec3(toSun * cos(el), sin(el));
