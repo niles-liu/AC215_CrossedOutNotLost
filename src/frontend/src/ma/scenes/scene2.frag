@@ -1,5 +1,5 @@
 // 枯山水 — raked sand. A height field (resting lines, rings around the stones, the hand's
-// recent strokes) lit by a low sun whose elevation drops as the scene is scrolled away.
+// recent strokes) lit by a low sun that circles slowly and drops as the scene is scrolled away.
 uniform vec4 uRake[80];      // 5 strokes x 32 points, two points per vec4, 0..1 y up
 uniform vec4 uRakeInfo[5];   // x point count, y strength
 uniform vec4 uRakeBox[5];    // stroke bounds: min.xy, max.xy
@@ -68,8 +68,11 @@ void main() {
   float hh = amp * (h + (noise(p * 180.0) - 0.5) * 0.35) + 0.003 * fbm(p * 2.5 + 11.0);
 
   vec2 slope = vec2(dFdx(hh) / dFdx(p.x), dFdy(hh) / dFdy(p.y));
-  float el = clamp(0.42 - 0.26 * uLocal, 0.16, 0.8);
-  vec2 toSun = normalize(vec2(-0.75, 0.66));
+  // The sun circles the garden once every five minutes (uTime rests when the page is still),
+  // sitting a little lower on the far side of its orbit; scrolling away lowers it further.
+  float orbit = atan(0.66, -0.75) + uTime * (6.2831853 / 300.0);
+  float el = clamp(0.42 + 0.06 * sin(orbit) - 0.26 * uLocal, 0.16, 0.8);
+  vec2 toSun = vec2(cos(orbit), sin(orbit));
   vec3 L = vec3(toSun * cos(el), sin(el));
   vec3 nrm = normalize(vec3(-slope, 1.0));
   float dev = clamp(dot(nrm, L) / L.z - 1.0, -1.0, 1.0);
