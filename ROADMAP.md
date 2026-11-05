@@ -206,8 +206,8 @@ model on 11/3, and from the training decisions of 11/4.
       on them). The threshold rule stays as it is, K the shipped model's own catches: a margin
       aiming `p_hi` lower, because val needed it lower, would be choosing on val, and any new
       estimator can already be scored against 0.329, 0.87 and 0.676.
-      - Niles's seed for the draw: not given yet. It is written here, and pushed, before the
-        simulation runs, and no one runs `draw.assign` with it before the draw.
+      - Niles's seed for the draw: 9. It is written here, and pushed, before the simulation runs,
+        and no one runs `draw.assign` with it before the draw.
       - A simulation sets k: `src/pipeline/train/simulate.py`, committed with tests on fakes before
         it reads a real crop, then run once (again only after a crash) from a clean checkout, on
         recipe 2's 29 fit writers and `printtrain`, refusing any other `heldout.json`. Written's 9
