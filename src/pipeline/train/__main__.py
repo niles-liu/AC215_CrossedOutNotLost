@@ -6,9 +6,10 @@ eight heldout.json holds out, and on printtrain, by the recipe; sets the new mod
 the held-out writers, matched to the shipped model's recall in each source. Writes
 <out>/strike_verdict_cnn.onnx and its .meta.json, which the package loads from
 PDF_STRIKETHROUGH_MODEL_DIR; <out>/metrics.json, both models on hwg's validation writers and on
-printed, with ROADMAP.md's rules for beating the shipped model; and <out>/manifest.json. With
---steps 0 nothing is trained and the shipped model is scored alone. The run is logged to W&B,
-offline without a key, into <out>/wandb/ for `wandb sync`.
+printed, with the rules for beating the shipped model in
+experiments/2026-11-04-fine-tune-decisions.md; and <out>/manifest.json. With --steps 0 nothing is
+trained and the shipped model is scored alone. The run is logged to W&B, offline without a key, into
+<out>/wandb/ for `wandb sync`.
 """
 
 import argparse
@@ -132,8 +133,8 @@ def thresholds(
     rows: list[dict[str, Any]], scores: metrics.Scores, shipped: tuple[float, float]
 ) -> tuple[tuple[float, float], dict[str, Any]]:
     """The new model's (p_lo, p_hi) on the calibration writers, matched to the shipped model's
-    recall in each source at its `shipped` thresholds (ROADMAP.md), and how they were set: each
-    source's, the pooled threshold and each writer's own, reported."""
+    recall in each source at its `shipped` thresholds, and how they were set: each source's, the
+    pooled threshold and each writer's own, reported."""
     real, clean = _sources(rows)
     new, old = scores["new"], scores["shipped"]
     try:

@@ -7,7 +7,8 @@ and PDFs. The app highlights crossed-out words, returns the clean text with the 
 and sends the words it is unsure of to human review. Detection builds on
 [`pdf-strikethrough-detect`](https://pypi.org/project/pdf-strikethrough-detect/), an open-source
 package by Niles Liu, installed from PyPI. The project fine-tunes its strike model on handwriting
-and ships the result through a package release.
+and would ship the result through a package release once it beats the shipped model, which MS3's
+fine-tune did not ([its results](experiments/2026-11-04-fine-tune.md)).
 
 ## Changes since MS2
 
@@ -53,7 +54,7 @@ AC215_CrossedOutNotLost/
   benchmarks/frontier/    # Frontier-model benchmark plan
   docker-compose.yml      # Pipeline orchestration (ingest → preprocess → baseline → evaluate)
   docs/slides/            # Milestone presentation decks (Beamer), one folder per milestone
-  experiments/            # Pipeline experiment logs
+  experiments/            # Experiment logs: Z0, and the fine-tune's results and decisions
   k8s/                    # Kubernetes manifests (GKE)
   milestone-guidelines/   # AC215 course milestone requirements
   model/                  # Shared Pydantic schemas (metrics, review contract)
@@ -103,6 +104,12 @@ GIT_COMMIT=$(git rev-parse HEAD) docker compose up --build
 See [`src/pipeline/README.md`](src/pipeline/README.md) for stage details, data layout and local
 run commands. Pipeline data is versioned with DVC (GCS remote `gs://ac215-group8-pipeline-data`).
 
+StrikeNet's fine-tune adds four stages in three containers, since `printtrain` runs from
+`printed`'s: `hwg` (HWG's handwriting, split by writer), `printed` (a printed check) and
+`printtrain` (print to learn from) → `train`. Each runs on a laptop's CPU in minutes; MS3's evidence
+run chains them on Vertex AI Pipelines (ROADMAP.md). Their commands are in the same README, and what
+each run found is in [`experiments/2026-11-04-fine-tune.md`](experiments/2026-11-04-fine-tune.md).
+
 ## Experiment Tracking
 
 Training runs log to Weights & Biases: team `wilpappi-harvard-university` (organization
@@ -115,6 +122,9 @@ records the commit. To check the setup:
 uv sync --group deploy --group tracking
 uv run --env-file .env python -m src.pipeline.tracking   # prints the smoke run's URL
 ```
+
+The fine-tune's two verdict runs are on W&B, linked from
+[its experiment log](experiments/2026-11-04-fine-tune.md).
 
 ## Deployment
 

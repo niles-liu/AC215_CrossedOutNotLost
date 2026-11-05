@@ -1,11 +1,12 @@
 """Choose train's recipe by cross-validation over hwg's fit writers and printtrain's pages.
 
-ROADMAP.md's recipe-2 protocol, config by config. It reads hwg's train/ part and printtrain only:
-never hwg's val/, the printed check or the held-out calibration writers' crops. Each config trains
-three times, on two folds' writers and pages, and is scored on the third; on each fold its threshold
-matches the shipped model's recall in each source on that fold's real strikes, as train sets p_hi.
-Writes <out>/configs/<name>.json as each config ends, which a rerun with the same code picks up, and
-<out>/tune.json: every config, each decision and the recipe chosen. Run it from a clean checkout.
+Recipe 2's protocol in experiments/2026-11-04-fine-tune-decisions.md, config by config. It reads
+hwg's train/ part and printtrain only: never hwg's val/, the printed check or the held-out
+calibration writers' crops. Each config trains three times, on two folds' writers and pages, and is
+scored on the third; on each fold its threshold matches the shipped model's recall in each source on
+that fold's real strikes, as train sets p_hi. Writes <out>/configs/<name>.json as each config ends,
+which a rerun with the same code picks up, and <out>/tune.json: every config, each decision and the
+recipe chosen. Run it from a clean checkout.
 
     uv run --project src/pipeline/train python -m src.pipeline.train.tune --in data/hwg \\
         --print-train data/printtrain --out data/tune
@@ -39,7 +40,7 @@ log = logging.getLogger("pipeline.train.tune")
 FOLDS = 3
 # What a config's result depends on, besides its recipe and inputs: a change here runs it again
 CODE = ("data.py", "inputs.py", "metrics.py", "model.py", "recipe.py", "tune.py", "../common.py")
-# ROADMAP's config 0, every field spelled out: Recipe's defaults are the recipe the search chose
+# The search's config 0, every field spelled out: Recipe's defaults are the recipe it chose
 BASE = Recipe(
     steps=1300,
     lr=1e-4,
@@ -291,7 +292,7 @@ def exact(counts: list[int]) -> Fraction:
 
 
 def replaces(variant: dict[str, Any], incumbent: dict[str, Any]) -> bool:
-    """ROADMAP's adoption rule, for an eligible variant against an eligible incumbent, decided on
+    """The search's adoption rule, for an eligible variant against an eligible incumbent, decided on
     exact counts: rounded objectives would refuse some exact 2-point falls and merge close folds."""
     lower = sum(
         exact(v) < exact(i)
@@ -319,8 +320,8 @@ def choose(incumbent: dict[str, Any], variants: list[dict[str, Any]]) -> dict[st
 def search(
     evaluate: Callable[[str, Recipe], dict[str, Any]],
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """ROADMAP's search: the base, then each stage's variants of the incumbent; the chosen config
-    and each stage's decision."""
+    """The search: the base, then each stage's variants of the incumbent; the chosen config and each
+    stage's decision."""
     inc = evaluate("0-base", BASE)
     decisions = [{"stage": 0, "incumbent": inc["name"]}]
 

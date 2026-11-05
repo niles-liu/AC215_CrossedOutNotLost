@@ -1,17 +1,18 @@
 """Set recipe 3's k, its written calibration writers, by simulating its held-out draw on recipe 2's.
 
-ROADMAP.md's recipe 3. It reads what tune reads, hwg's train/ part and printtrain, and only while
-heldout.json is recipe 2's draw: its 29 fit writers, never hwg's val/, the printed check or
-recipe 2's calibration writers. For k = 2, 3 and 4, in replicates r = 0, 1 and 2, it scores every
-crop out of fold as tune does, training 4-steps2600 (the config recipe 2's search chose) from seed r;
-at k = 3 and 4 each fold's fit leaves out the first 1 or 2 of its written writers in a shuffle drawn
-from r. k = 2, r = 0 is the search's own run: unless it reproduces <tune>/configs/4-steps2600.json,
-nothing is judged. Each draw then takes k of the 7 written fit writers as pseudo-calibration and 3 of
-the rest as pseudo-val, with each of the same 100 GoBo draws (one pseudo-calibration writer from each
-of the six strata draw.py forms over the 22 GoBo fit writers, six pseudo-val writers from the rest):
-train's thresholds() sets p_hi on the pseudo-calibration, and metrics.rule judges rule v2 on the
-pseudo-val's crops and all of printtrain. It prints aggregates only, as one JSON object, then k and
-go or stop by the entry's rule. Run it once, from a clean checkout:
+Recipe 3 in experiments/2026-11-04-fine-tune-decisions.md. It reads what tune reads, hwg's train/
+part and printtrain, and only while heldout.json is recipe 2's draw: its 29 fit writers, never hwg's
+val/, the printed check or recipe 2's calibration writers. For k = 2, 3 and 4, in replicates r = 0,
+1 and 2, it scores every crop out of fold as tune does, training 4-steps2600 (the config recipe 2's
+search chose) from seed r; at k = 3 and 4 each fold's fit leaves out the first 1 or 2 of its written
+writers in a shuffle drawn from r. k = 2, r = 0 is the search's own run: unless it reproduces
+<tune>/configs/4-steps2600.json, nothing is judged. Each draw then takes k of the 7 written fit
+writers as pseudo-calibration and 3 of the rest as pseudo-val, with each of the same 100 GoBo draws
+(one pseudo-calibration writer from each of the six strata draw.py forms over the 22 GoBo fit
+writers, six pseudo-val writers from the rest): train's thresholds() sets p_hi on the
+pseudo-calibration, and metrics.rule judges rule v2 on the pseudo-val's crops and all of printtrain.
+It prints aggregates only, as one JSON object, then k and go or stop by its rule. Run it once, from
+a clean checkout:
 
     uv run --project src/pipeline/train python -m src.pipeline.train.simulate --in data/hwg \\
         --print-train data/printtrain --tune data/tune > simulate.json
@@ -167,9 +168,9 @@ def share(t: Tally) -> Fraction:
 
 
 def decide(p: dict[int, Fraction]) -> dict[str, Any]:
-    """ROADMAP's rule, fixed before the run: k is whichever of 3 and 4 has the higher P (3 on a tie),
-    and recipe 3 goes on only if that P is at least 50% and at least 10 points above P(2), compared
-    exactly."""
+    """Recipe 3's rule, fixed before the run: k is whichever of 3 and 4 has the higher P (3 on a
+    tie), and recipe 3 goes on only if that P is at least 50% and at least 10 points above P(2),
+    compared exactly."""
     k = 3 if p[3] >= p[4] else 4
     half, above = p[k] >= Fraction(1, 2), p[k] - p[2] >= Fraction(1, 10)
     return {"k": k, "at_least_50": half, "at_least_10_above_P2": above, "go": half and above}

@@ -1,10 +1,11 @@
 """Print crops for train to learn from: G0's generator with Niles's training seed, built as printed is.
 
-ROADMAP.md: train on printed crops once the printed check shows print getting worse, and then from a
-seed other than the check's. This builds pages to G0-test's quotas (2.5 times the check's) from seed
-20261106 with the generator and cut printed uses, into the same layout: <out>/crops.jsonl beside
-<out>/crops/, and <out>/manifest.json, which records the digest of the check's crops it left out.
-PREREG allows the generator with any seed but G0's own.
+The fine-tune's decision record (experiments/2026-11-04-fine-tune-decisions.md): train on printed
+crops once the printed check shows print getting worse, and then from a seed other than the check's.
+This builds pages to G0-test's quotas (2.5 times the check's) from seed 20261106 with the generator
+and cut printed uses, into the same layout: <out>/crops.jsonl beside <out>/crops/, and
+<out>/manifest.json, which records the digest of the check's crops it left out. PREREG allows the
+generator with any seed but G0's own.
 """
 
 import argparse

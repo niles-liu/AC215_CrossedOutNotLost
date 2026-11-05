@@ -1,4 +1,4 @@
-"""metrics.json: both models on the same crops, and ROADMAP.md's rules for beating the shipped model.
+"""metrics.json: both models on the same crops, and the rules for beating the shipped model.
 
 A model calls a crop struck at p >= its p_hi and leaves it unsure strictly between its p_lo and p_hi,
 on p rounded to 3 decimals as the package compares it; each model is judged at its own thresholds.
@@ -7,6 +7,7 @@ with a per-writer breakdown and AUC by source; printed's are pooled, with each s
 types E1-E6, styles S1-S7 and live decoys N2, N2b, N3). Recipe 2's rule judges the new model at its
 matched p_hi against the shipped model at 0.85, as it ships; recipe 1's rule (both at 0.85) and the
 package's conformal thresholds for both are reported beside it.
+experiments/2026-11-04-fine-tune-decisions.md sets out each rule.
 """
 
 import math
@@ -46,11 +47,11 @@ def matched_low(new: np.ndarray, shipped: np.ndarray, at: float) -> float:
 def matched_p_hi(
     strikes: dict[str, tuple[np.ndarray, np.ndarray]], at: float
 ) -> tuple[float, dict[str, Any]]:
-    """Recipe 2's p_hi (ROADMAP.md): for each source, the threshold matching the shipped model's
-    recall at its p_hi `at` on that source's real strikes (`strikes`: source -> new and shipped
-    scores), and the lowest of them, so no source catches fewer. A source the shipped model
-    catches none of sets no bound; with none set, ValueError. Also each source's count and
-    threshold, the one that set p_hi, and the threshold matched over all sources pooled."""
+    """Recipe 2's p_hi: for each source, the threshold matching the shipped model's recall at its
+    p_hi `at` on that source's real strikes (`strikes`: source -> new and shipped scores), and the
+    lowest of them, so no source catches fewer. A source the shipped model catches none of sets no
+    bound; with none set, ValueError. Also each source's count and threshold, the one that set p_hi,
+    and the threshold matched over all sources pooled."""
     by_source = {
         s: {
             "n": len(new),
@@ -200,9 +201,9 @@ def rule(
     printed_scores: Scores,
     p_hi: dict[str, float],
 ) -> dict[str, Any]:
-    """Recipe 2's rule (ROADMAP.md), each model at its p_hi in `p_hi` (the new model's matched,
-    the shipped model's 0.85 as it ships): each clause with the crops it counts and whether it
-    holds, by exact counts. 1 point of n is n / 100 crops."""
+    """Recipe 2's rule, each model at its p_hi in `p_hi` (the new model's matched, the shipped
+    model's 0.85 as it ships): each clause with the crops it counts and whether it holds, by exact
+    counts. 1 point of n is n / 100 crops."""
     c = _Crops(val_rows, printed_rows)
 
     def per_source(label: bool, sources: tuple[str, ...], holds: Holds) -> dict[str, dict]:
@@ -256,7 +257,7 @@ def rule_recipe_1(
     printed_rows: list[dict[str, Any]],
     printed_scores: Scores,
 ) -> dict[str, Any]:
-    """Recipe 1's rule (ROADMAP.md, fixed 11/4 before any run), both models at 0.85: reported."""
+    """Recipe 1's rule (fixed 11/4 before any run), both models at 0.85: reported."""
     c = _Crops(val_rows, printed_rows)
     p_hi = {"shipped": 0.85, "new": 0.85}
 

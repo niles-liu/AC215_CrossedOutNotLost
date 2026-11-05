@@ -1,6 +1,7 @@
-"""train's inputs, each refused unless it is what its stage wrote and what ROADMAP.md fixes: hwg split
-by split.json (seed 8), the held-out writers drawn once (seed 20261105), the printed check from seed
-20261104, and printtrain from 20261106 less the check's crops."""
+"""train's inputs, each refused unless it is what its stage wrote and what the fine-tune's decision
+record (experiments/2026-11-04-fine-tune-decisions.md) fixes: hwg split by split.json (seed 8), the
+held-out writers drawn once (seed 20261105), the printed check from seed 20261104, and printtrain
+from 20261106 less the check's crops."""
 
 import json
 import re

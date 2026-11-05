@@ -1566,13 +1566,13 @@ def test_adoption_is_decided_on_exact_counts():
     assert tune.exact([0, 0, 1, 2]) == 25  # a share with no word counts 0
 
 
-def test_the_base_is_roadmaps_config_0_whatever_recipes_defaults():
+def test_the_base_is_config_0_whatever_recipes_defaults():
     want = {"steps": 1300, "lr": 1e-4, "batch": 64, "seed": 0, "real": None}
     want |= {"written_clean": 0.25, "printed": 16, "augment": False, "reink": False}
     assert tune.BASE.params() == want  # as the search at cfcf8ac ran it
 
 
-def test_the_search_runs_roadmaps_stages_in_order():
+def test_the_search_runs_its_stages_in_order():
     seen = []
 
     def evaluate(eligible_after, logit=1.0, closer=True):

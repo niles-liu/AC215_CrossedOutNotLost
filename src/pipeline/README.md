@@ -124,7 +124,7 @@ uv run --project src/pipeline/train python -m src.pipeline.train --in data/hwg \
     --printed data/printed --print-train data/printtrain --out data/train
 ```
 
-It follows ROADMAP.md's recipe 2. Eight of `hwg`'s training writers, drawn once with Niles's seed
+It follows recipe 2. Eight of `hwg`'s training writers, drawn once with Niles's seed
 20261105 into `heldout.json`, never reach the fit: their crops, scored through the exported ONNX by
 the package's loader, set the new model's `p_hi` and `p_lo` in its meta. `p_hi` is the highest
 threshold at which the new model catches as many of their real strikes as the shipped model does at
@@ -141,7 +141,9 @@ the recipe `tune` chose (below): 24 print crops, 24 real crops (a quarter of the
 words) and 16 synthetic ones a batch, re-inked and augmented, for 2,600 steps. `--limit N` draws at
 most N crops of each input but the calibration writers' for a quick run, and `--steps 0` trains
 nothing and scores the shipped model alone. A crop by one of G3's test writers, a writer the
-held-out draw never saw, and a `printtrain` built against another check are refused.
+held-out draw never saw, and a `printtrain` built against another check are refused. Each choice,
+and when it was made, is in the fine-tune's
+[decision record](../../experiments/2026-11-04-fine-tune-decisions.md).
 
 It writes `strike_verdict_cnn.onnx` and its `.meta.json` (point the package at them with
 `PDF_STRIKETHROUGH_MODEL_DIR`), `metrics.json` and `manifest.json` (the inputs' sha256s, the
@@ -166,9 +168,15 @@ torch comes from PyTorch's CPU-only index, so the Linux image carries no CUDA. T
 too, and run in this environment, as in CI:
 `uv run --project src/pipeline/train pytest tests/pipeline/test_train.py`.
 
+Its one verdict run, at `a087b6b` on this Mac, does not beat the shipped model. At its `p_hi`,
+0.654, it catches 345 of written's 384 real strikes on `hwg`'s validation writers, where the rule
+asks for 350; every other clause holds. The
+[experiment log](../../experiments/2026-11-04-fine-tune.md) has all three recipes' results, side by
+side.
+
 ### Choosing the recipe: tune
 
-`tune` runs ROADMAP.md's search from a clean checkout: each config trains three times, on two of
+`tune` runs recipe 2's search from a clean checkout: each config trains three times, on two of
 the folds `heldout.json` deals the 29 fit writers into (and two thirds of `printtrain`'s pages),
 and is scored on the third, never on `val/`, `printed` or the calibration writers, at a threshold
 matched on that fold's writers as `train` matches `p_hi`. It writes each
@@ -183,5 +191,23 @@ uv run --project src/pipeline/train python -m src.pipeline.train.tune --in data/
 On this Mac, at `cfcf8ac`, it took 45 minutes at 6.7 GB and chose `4-steps2600`, `train`'s
 defaults. Out of fold, at thresholds matched on each fold, it called 1 of written's 84 clean words
 struck and 5,876 of GoBo's 20,363, where the shipped model at 0.85 calls 34 and 8,549, and 24 of
-13,229 live print words and 6 of 1,790 decoys, where the shipped model calls 6 and 4. ROADMAP.md
-records each stage's decision. `tune.BASE` stays the search's config 0.
+13,229 live print words and 6 of 1,790 decoys, where the shipped model calls 6 and 4. The
+[experiment log](../../experiments/2026-11-04-fine-tune.md) records each stage's decision.
+`tune.BASE` stays the search's config 0.
+
+### Recipe 3's check: simulate
+
+`simulate` decided whether recipe 3, with more written calibration writers, was worth a new held-out
+draw. On recipe 2's 29 fit writers alone, never `val/`, `printed` or the calibration writers, it
+estimates how often the chosen recipe beats the shipped model under rule v2 with k = 2, 3 or 4
+written calibration writers. Recipe 3 would go on only if the better of k = 3 and 4 passes at least
+half the time and at least 10 points more often than k = 2. It refuses a dirty checkout and any
+`heldout.json` but recipe 2's, and prints aggregates only:
+
+```bash
+uv run --project src/pipeline/train python -m src.pipeline.train.simulate --in data/hwg \
+    --print-train data/printtrain --tune data/tune > simulate.json
+```
+
+Its one run, at `cf3715f`, took 1 hour 47 minutes and said stop: 73.3% at k = 3, against 73.7% at
+k = 2. Recipe 3 ended there, so `heldout.json` and `train`'s defaults stay recipe 2's.
