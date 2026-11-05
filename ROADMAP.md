@@ -13,7 +13,6 @@ model on 11/3, and from the training runs of 11/4, whose decisions and results a
       behind them, as written before each run, in `experiments/2026-11-04-fine-tune-decisions.md`.
       The fine-tune does not beat the shipped model under its rule, so the app keeps 0.14.0's
       weights. HWG's validation writers and `printed` are spent: no new model is judged on them.
-  - Figures and numbers for Vivian's deck by Sun 11/8, from the experiment log.
   - Package work after the training, not graded (`pdf-strikethrough-detect` 0.15.0 or later):
     - pages a malformed PDF loses with no warning, and a file MuPDF repairs while reading it
       raising `IndexError` mid-detection (the app answers it with a 422 meanwhile);
@@ -124,7 +123,8 @@ model on 11/3, and from the training runs of 11/4, whose decisions and results a
       compares against `milestone2` (34d5313): `git diff --stat origin/milestone2 main`.
     - Note: the fine-tune's results are in `experiments/2026-11-04-fine-tune.md`, as the MS2 deck
       cited Z0's log: all three recipes side by side, each run's tables, the search, recipe 3's
-      simulation, the W&B runs, and how to rerun each. Numbers for the deck come from there.
+      simulation, the W&B runs, and how to rerun each. It is Niles's whole delivery for the deck:
+      its numbers, and any chart made from its tables.
 - **All:** on Mon 11/9 each owner walks the other two through their part; run-through Tue 11/10;
   `milestone3` at `main`'s final commit on Wed 11/11, and its hash on Canvas by Thu 11/12.
 
