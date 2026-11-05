@@ -13,9 +13,6 @@ model on 11/3, and from the training runs of 11/4, whose decisions and results a
       behind them, as written before each run, in `experiments/2026-11-04-fine-tune-decisions.md`.
       The fine-tune does not beat the shipped model under its rule, so the app keeps 0.14.0's
       weights. HWG's validation writers and `printed` are spent: no new model is judged on them.
-  - `train`'s one real run on Vertex, through Wilson's pipeline and logged to W&B online, by Sun
-    11/8: MS3's evidence run. It reruns recipe 2 with `train`'s defaults, and its numbers are
-    reported beside the Mac run's but decide nothing.
   - Figures and numbers for Vivian's deck by Sun 11/8, from the experiment log.
   - Package work after the training, not graded (`pdf-strikethrough-detect` 0.15.0 or later):
     - pages a malformed PDF loses with no warning, and a file MuPDF repairs while reading it
@@ -42,11 +39,31 @@ model on 11/3, and from the training runs of 11/4, whose decisions and results a
     logged to W&B) by Wed 11/4, on any small trainer image (the course's `model-training` demo
     will do): it proves Vertex, W&B and Secret Manager, and Niles's `train` image replaces it from
     Thu 11/5. CPU is enough for the 79k-parameter CNN, so no GPU quota.
+    - Note: the `train` image is ready to replace it, checked on 11/5 (the pipeline item below).
     - Note: the course requires a README section on reproducing a training run (W&B setup, the
       job's configuration); nobody else owns it.
   - A Vertex AI Pipelines workflow, `hwg`, `printed` and `printtrain` → `train`, reusing Niles's
     containers, end to end by Sun 11/8. Its run is MS3's evidence run, logged to W&B online; the
     verdict on recipe 2 comes from Niles's run on his Mac (`experiments/2026-11-04-fine-tune.md`).
+    It is the course's serverless training on Vertex AI, one run logged and reproducible, and its
+    ML workflow on Vertex AI Pipelines (`milestone-guidelines/milestone3.md`).
+    - Note: Niles's side is done. `src/pipeline/README.md`'s "The training stages on Vertex AI"
+      has each step's image, command, inputs, outputs, environment, resources and exit codes, and
+      what was checked on 11/5 at `cbd03f2`. The three images built for amd64; the data stages
+      wrote the Mac's outputs in them; `train --steps 0` scored the shipped model exactly as the
+      Mac did; and `train`'s tests passed in its image. Nothing in the stages needs changing.
+    - Note: what's left, in order. Enable Secret Manager on `ac215-group8` and store the team's W&B
+      key. Build the three images and push them to Artifact Registry. Write the submit script and
+      the pipeline. Run it once, end to end. Put the W&B run in `docs/evidence/`. Write README's
+      two sections (below and above).
+    - Note, for whoever runs it, a Claude session included: the run is recipe 2's verdict run
+      again, since `train`'s defaults are recipe 2. Its numbers go beside the Mac run's and decide
+      nothing, so it runs once, and again only after a crash before `metrics.json` is written.
+      Don't change a stage's code or `train`'s defaults, and don't run `tune` or `simulate`. A smoke
+      test can pass `train` `--steps 0`, which trains nothing; no other flag. HWG's split, the
+      held-out writers and the seeds are fixed (CLAUDE.md, "Held-out data").
+    - Note: ask Niles only if a stage exits 2 for a reason its message doesn't fix, or fails some
+      other way.
     - Note: build the images with `--platform linux/amd64` and pass `GIT_COMMIT` to each step
       (PR #24 has `hwg`'s details). A machine can grey a few of HWG's crops a level differently
       (arm64 Linux 1 in 60; amd64, emulated on a Mac, none), and `printtrain` rasterizes 6 crops

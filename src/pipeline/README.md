@@ -211,3 +211,61 @@ uv run --project src/pipeline/train python -m src.pipeline.train.simulate --in d
 
 Its one run, at `cf3715f`, took 1 hour 47 minutes and said stop: 73.3% at k = 3, against 73.7% at
 k = 2. Recipe 3 ended there, so `heldout.json` and `train`'s defaults stay recipe 2's.
+
+## The training stages on Vertex AI
+
+MS3's evidence run chains the training stages once on Vertex AI Pipelines, with `train` as a Vertex
+custom job, logged to W&B online. The stages run unchanged: each is a container that reads and
+writes local folders, records its commit and inputs in its `manifest.json`, and exits 0 when done
+or 2 with the reason when it refuses.
+
+| Step | Image | Command | Writes | On a Mac |
+|---|---|---|---|---|
+| `hwg` | `src/pipeline/hwg/Dockerfile`, 0.55 GB | the default, `python -m pipeline.hwg --out /data/hwg` | 64,550 files, 309 MB | 31 s once the 420 MB zip is in, 320 MB of memory, about 1 GB of disk |
+| `printed` | `src/pipeline/printed/Dockerfile`, 481 MB | the default, `python -m pipeline.printed --out /data/printed` | 10,333 files, 42 MB | about 10 s |
+| `printtrain` | `printed`'s | `python -m pipeline.printtrain --out /data/printtrain` | 16,634 files, 68 MB | about 8 s |
+| `train` | `src/pipeline/train/Dockerfile`, 1.43 GB | the default, `python -m pipeline.train --in /data/hwg --printed /data/printed --print-train /data/printtrain --out /data/train` | 9 files, 1.3 MB | 3.3 minutes at a 1.9 GB peak, on CPU |
+
+- **Images:** build each from the repo root for amd64, `docker build --platform linux/amd64 -f
+  src/pipeline/<stage>/Dockerfile .`. Beside the app's image,
+  `us-central1-docker.pkg.dev/ac215-group8/climate-data-rescue/pipeline-<stage>:<sha>` fits.
+- **Order:** `hwg`, `printed` and `printtrain` need no input and can run in parallel; `train` needs
+  all three.
+- **Network:** `hwg` downloads its zip from zenodo.org over HTTPS, and a refused, broken or stalled
+  download (no bytes for 60 s) exits 2, so a rerun is the fix. `printed` and `printtrain` need no
+  network, and `train` only reaches W&B.
+- **Folders:** a stage builds its `--out` in a temporary folder and renames it into place, which
+  Vertex's `/gcs/` mount may refuse. Run each step on local disk and copy its folder to and from
+  `gs://ac215-group8-pipeline-data/training/<stage>/`. Copy `train`'s inputs whole, manifests
+  included: it checks every crop against the hash its stage recorded, and that `printtrain` left out
+  this check's crops.
+- **Environment:** `GIT_COMMIT` on every step, since the manifests record it. `WANDB_API_KEY` on
+  `train`, so it logs online: Vertex can't inject a secret as an environment variable, so the
+  submit script reads the key from Secret Manager and passes it. Without the key, `train` logs
+  offline into `/data/train/wandb/`. `WANDB_ENTITY` and `WANDB_PROJECT` override the team's.
+- **Exit codes:** 0 is done, and for `train` whatever its verdict. 2 is a refusal, and the last log
+  line says why. Anything else is a bug.
+- **What it shows:** `train`'s defaults are recipe 2, so the run is recipe 2's verdict run again.
+  Its numbers go beside the Mac run's in
+  [the experiment log](../../experiments/2026-11-04-fine-tune.md) and decide nothing, so it runs
+  once, and again only after a crash before `metrics.json` is written. Expect small differences:
+  torch's thread count, recorded under `torch` in the manifest, and the CPU's maths kernels reach
+  the weights; some CPUs grey a few of `hwg`'s crops a level apart; and amd64 rasterizes 6 of
+  `printtrain`'s differently. The pixel hashes in `crops.jsonl` record which crops a run used.
+- **Evidence:** `train`'s `manifest.json` holds the W&B run's URL under `wandb`.
+
+Checked on 11/5 at `cbd03f2`, on this Mac emulating amd64:
+
+- **The images** built from a clean export. `train`'s default command parses to recipe 2, its torch
+  is the CPU build with no CUDA package, and its pinned hashes hold.
+- **The data stages:** in their images, `hwg` (from the zip, in 76 s), `printed` (11 s) and
+  `printtrain` (19 s) wrote the Mac's outputs byte for byte, but for `printtrain`'s 6 amd64 crops.
+- **`train --steps 0`,** which trains nothing and scores the shipped model alone, ran on those
+  outputs in 68 s at a 2.2 GB peak (page cache included). All 156 of the shipped model's numbers
+  matched the verdict run's.
+- **`test_train.py`** passed inside the `train` image, training loop and ONNX export included: 132
+  tests as an unprivileged user. As root, one check of `tune` can't fail, since root writes through
+  a read-only folder.
+
+Training at full size in a container is left to the evidence run itself, the one rerun recipe 2's
+plan allows.

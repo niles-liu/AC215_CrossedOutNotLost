@@ -96,6 +96,7 @@ runs log offline) and log to team `wilpappi-harvard-university` (in the
   local run commands in `src/pipeline/README.md`
 - `DATA_DIR` env var overrides the data mount (default `./data`); set it when Docker can't access the project dir
 - DVC tracks `data/ingest/` with GCS remote `gs://ac215-group8-pipeline-data`; push with `uv run dvc push`
+- MS3's Vertex evidence run (Wilson's item in `ROADMAP.md`) runs the training stages unchanged: what each step needs, and what was checked in their images, is in `src/pipeline/README.md`'s "The training stages on Vertex AI". It reruns recipe 2 once and decides nothing
 
 ## Deployment
 
