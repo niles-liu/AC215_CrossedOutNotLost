@@ -196,6 +196,63 @@ model on 11/3, and from the training decisions of 11/4.
         and with both models at the package's conformal thresholds; recipe 1's rule (both at
         0.85); AUC by source, per writer and per stratum. In 0.14.0 a word is struck at
         `round(p, 3) >= p_hi` and `p_lo` changes no call, so `p_hi` decides.
+    - Recipe 3, planned 11/4 after recipe 2's verdict was seen, not run yet: recipe 2 with k
+      written calibration writers, drawn afresh with GoBo's and the folds, and the search rerun. It
+      reverses recipe 2's "no run follows" (Niles, 11/4). Recipe 2 failed clause 2 alone, for
+      written, at a `p_hi` its two written calibration writers set (alone they would have set 0.329
+      and 0.87). Its one change, more written calibration writers, was picked after val's verdict,
+      as recipe 2's note had foreseen on fit writers alone; k and all that follows are chosen on
+      recipe 2's fit writers only, some of whom the new draw then holds out (no threshold is set
+      on them). The threshold rule stays as it is, K the shipped model's own catches: a margin
+      aiming `p_hi` lower, because val needed it lower, would be choosing on val, and any new
+      estimator can already be scored against 0.329, 0.87 and 0.676.
+      - Niles's seed for the draw: not given yet. It is written here, and pushed, before the
+        simulation runs, and no one runs `draw.assign` with it before the draw.
+      - A simulation sets k: `src/pipeline/train/simulate.py`, committed with tests on fakes before
+        it reads a real crop, then run once (again only after a crash) from a clean checkout, on
+        recipe 2's 29 fit writers and `printtrain`, refusing any other `heldout.json`. Written's 9
+        training writers have 96 strikes and 12 clean words each, so k = 4 leaves 5 to fit, dealt
+        2/2/1; more would leave two folds one written writer each.
+        - Scores: the chosen recipe's (`4-steps2600`) out-of-fold scores on recipe 2's folds, as
+          `tune` computes them, for k = 2, 3 and 4, each in replicates r = 0, 1 and 2 (training
+          seed r). k = 3 and 4 leave out of each fold's fit the first 1 or 2 of its written
+          writers in a shuffle drawn from r (k = 4's include k = 3's), so each k's models lose
+          what its final model would. k = 2, r = 0 is the search's own run and must reproduce
+          `4-steps2600`'s counts in recipe 2's search exactly, or nothing is judged.
+        - Draws, for each k: every choice of k of the 7 written writers as pseudo-calibration and
+          3 of the rest as pseudo-val (val has 4; k = 4 leaves 3), each with the same 100 GoBo
+          draws for every k and r, from their own seed-0 stream: one pseudo-calibration writer
+          from each of the six strata `draw.py` forms over the 22 (3/4/4/3/4/4), and six
+          pseudo-val writers at random from the rest. That is 21,000, 14,000 and 3,500 draws a
+          replicate. `p_hi` is set on the pseudo-calibration by `train`'s own `thresholds()`, and
+          rule v2 judged on the pseudo-val's crops and all of `printtrain` by its own
+          `metrics.rule`. P(k) is the share of draws whose `beats` is True (None is a fail),
+          averaged over r. Each clause's pass rate and the spread of `p_hi` are reported, in
+          aggregate only.
+        - Its leanings: fold fits start from 4 or 5 written writers, not 7, and P(2) comes from
+          the config these folds chose, so the comparison leans against going on. P assumes the
+          rerun search chooses `4-steps2600` again.
+        - Decided before it runs: k is whichever of 3 and 4 has the higher P (3 on a tie), and
+          recipe 3 goes on only if that P is at least 50% and at least 10 points above P(2),
+          compared exactly. Otherwise it stops, this entry records the P's, and neither val nor
+          `printed` is judged again. No other k or estimator is tried once the P's are seen.
+      - Then as recipe 2's: the seed and k go into `heldout_rule.toml` in the commit that removes
+        `heldout.json` (recipe 2's stays at `588fd65`); `draw` runs once over all 37 training
+        writers (one GoBo writer per stratum and k written ones) into a new `heldout.json`; the
+        search reruns from scratch on the new folds, since some new calibration writers were in
+        the folds that chose `4-steps2600`, and its result stands even with nothing eligible (then
+        no verdict run); `train`'s defaults become its choice, and `train` labels its model
+        `+hwg-r3`; and one verdict run on this Mac, fitting 31 − k writers.
+      - Its commits go to `pipeline/train-r3`, each pushed before the step it fixes, and reach
+        `pipeline/train` (PR 25) only after the verdict run, so no pipeline run scores val or
+        `printed` with recipe 3's code first.
+      - Unchanged: rule v2 and its slack, the threshold rule, the search (configs, stages,
+        objective, guards, adoption), training seed 0, `printed`, `printtrain`, one GoBo
+        calibration writer per stratum, three folds, and the pinned package 0.14.0, whatever the
+        package fixes meanwhile.
+      - Val's writers and `printed` are then judged a third time. Recipe 3 is the last attempt on
+        them, whatever it finds, and a pass is reported as coming on the third look, beside
+        recipes 1 and 2's verdicts.
     - `printed`: a printed check, for evaluation only. Pages from G0's generator (`bench/g0.py`
       on `frontier-benchmark-b1`, pinned at `70bc407`) with Niles's seed 20261104, a build the
       size of G0-dev, rendered at 200 dpi; each word cut with the package's `word_crop_px` from
