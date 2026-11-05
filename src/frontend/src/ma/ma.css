@@ -1,0 +1,251 @@
+/* 間 — tokens. Hex values are screen interpretations of traditional pigments; names kept. */
+:root {
+  --ma-paper: #f3eee4; /* 生成り kinari */
+  --ma-paper-deep: #e9e2d4;
+  --ma-sumi: #27221f; /* 墨色 */
+  --ma-gin-nezumi: #97867c; /* 銀鼠 */
+  --ma-rikyu-nezumi: #656255; /* 利休鼠 */
+  --ma-ai-nezumi: #5c544e; /* 藍鼠 */
+  --ma-su-nezumi: #6e5f57; /* 素鼠 */
+  --ma-shiro-nezumi: #b9a193; /* 白鼠 */
+  --ma-shu: #ff3500; /* 朱 */
+  --ma-byakuroku: #a5ba93; /* 白緑 */
+  --ma-mizu: #86aba5; /* 水色 */
+  --ma-sakura: #fcc9b9; /* 桜色 */
+  --ma-fuji: #89729e; /* 藤色 */
+  --ma-kuchiba: #d57835; /* 朽葉 */
+  --ma-night: #000000; /* flag read by the engine: #fff in the dark theme */
+  --ma-font-jp-serif: "Shippori Mincho", "しっぽり明朝", "Hiragino Mincho ProN", "ヒラギノ明朝 ProN",
+    "Yu Mincho", "游明朝", serif;
+  --ma-font-jp-sans: "Zen Kaku Gothic New", "Hiragino Kaku Gothic ProN", "ヒラギノ角ゴ ProN",
+    "Yu Gothic", "游ゴシック", sans-serif;
+  --ma-font-latin: "Cormorant Garamond", "Iowan Old Style", Georgia, serif;
+  --ma-ease-enter: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --ma-paper: #1b2024;
+    --ma-paper-deep: #141a1e;
+    --ma-sumi: #e9e2d4;
+    --ma-fuji: #a995bc;
+    --ma-night: #ffffff;
+  }
+}
+
+:root[data-theme="dark"] {
+  --ma-paper: #1b2024;
+  --ma-paper-deep: #141a1e;
+  --ma-sumi: #e9e2d4;
+  --ma-fuji: #a995bc;
+  --ma-night: #ffffff;
+}
+
+/* Scope: only while the page is mounted. Undo the app shell's column. */
+:root[data-page="ma"] {
+  background: var(--ma-paper);
+  scrollbar-width: none;
+}
+
+:root[data-page="ma"] body {
+  max-width: none;
+  padding: 0;
+  margin: 0;
+  background: var(--ma-paper);
+  color: var(--ma-sumi);
+  overflow-x: hidden;
+  font-family: var(--ma-font-latin), var(--ma-font-jp-serif);
+}
+
+:root[data-page="ma"] body::-webkit-scrollbar {
+  display: none;
+}
+
+.ma-root {
+  position: relative;
+  min-height: 100vh;
+  min-height: 100svh;
+}
+
+.ma-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  z-index: 0;
+  will-change: transform;
+}
+
+.ma-canvas[data-fallback="paper"] {
+  background: radial-gradient(120% 80% at 30% 20%, var(--ma-paper), var(--ma-paper-deep));
+}
+
+.ma-layers {
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.ma-layer {
+  position: absolute;
+  inset: 0;
+}
+
+.ma-layer-inner {
+  position: absolute;
+  inset: 0;
+  padding: clamp(32px, 8vw, 128px) clamp(24px, 5vw, 64px);
+}
+
+.ma-lean-left {
+  padding-left: clamp(24px, 5vw, 64px);
+  padding-right: clamp(32px, 8vw, 128px);
+}
+
+.ma-lean-right {
+  padding-left: clamp(32px, 8vw, 128px);
+  padding-right: clamp(24px, 5vw, 64px);
+}
+
+.ma-track {
+  position: relative;
+  z-index: 1;
+  height: calc(7 * 124vh + 100vh);
+  height: calc(7 * 124svh + 100svh);
+  pointer-events: none;
+}
+
+/* Type */
+.ma-glyph {
+  position: absolute;
+  left: clamp(24px, 6vw, 72px);
+  bottom: clamp(48px, 18vh, 200px);
+  font-family: var(--ma-font-jp-serif);
+  font-weight: 400;
+  font-size: clamp(28px, 4vw, 44px);
+  letter-spacing: 0.05em;
+  color: var(--ma-sumi);
+  opacity: 0.82;
+  line-height: 1;
+}
+
+.ma-caption {
+  position: absolute;
+  left: clamp(24px, 6vw, 72px);
+  bottom: clamp(28px, 11vh, 140px);
+  font-family: var(--ma-font-jp-sans);
+  font-weight: 300;
+  font-size: 12px;
+  letter-spacing: 0.05em;
+  line-height: 1.5;
+  color: var(--ma-sumi);
+  opacity: 0.55;
+}
+
+.ma-caption-latin {
+  font-family: var(--ma-font-latin);
+  font-style: italic;
+  font-size: 14px;
+  letter-spacing: 0.02em;
+}
+
+.ma-vertical {
+  writing-mode: vertical-rl;
+  text-orientation: mixed;
+  font-family: var(--ma-font-jp-serif);
+  font-weight: 400;
+  line-height: 1.5;
+  letter-spacing: 0.05em;
+  color: var(--ma-sumi);
+}
+
+.ma-vertical .ma-upright {
+  text-orientation: upright;
+}
+
+.ma-vertical .ma-tcy {
+  text-combine-upright: all;
+}
+
+/* Controls */
+.ma-controls {
+  position: fixed;
+  left: clamp(16px, 3vw, 32px);
+  bottom: clamp(16px, 3vw, 32px);
+  z-index: 3;
+  display: flex;
+  gap: 6px;
+}
+
+.ma-control {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  padding: 8px;
+  font: 300 12px / 1 var(--ma-font-jp-sans);
+  color: var(--ma-sumi);
+  opacity: 0.35;
+  cursor: pointer;
+  transition: opacity 0.24s ease-out;
+  border-radius: 2px;
+}
+
+.ma-control:hover,
+.ma-control[aria-pressed="true"] {
+  opacity: 0.8;
+}
+
+.ma-control:disabled {
+  opacity: 0.18;
+  cursor: default;
+}
+
+.ma-control:focus-visible,
+.ma-focusable:focus-visible {
+  outline: 2px solid var(--ma-shu);
+  outline-offset: 4px;
+}
+
+.ma-draggable {
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.ma-draggable:active {
+  cursor: grabbing;
+}
+
+.ma-seal {
+  position: absolute;
+  right: clamp(24px, 6vw, 72px);
+  bottom: clamp(32px, 12vh, 140px);
+  width: 10px;
+  height: 10px;
+  background: var(--ma-shu);
+  opacity: 0.9;
+}
+
+/* biome-ignore lint/correctness/noUnknownMediaFeatureName: Media Queries Level 5 feature */
+@media (prefers-reduced-transparency: reduce) {
+  .ma-translucent {
+    opacity: 1 !important;
+    backdrop-filter: none !important;
+  }
+}
+
+@media (prefers-contrast: more) {
+  .ma-caption,
+  .ma-control {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ma-control {
+    transition: none;
+  }
+}

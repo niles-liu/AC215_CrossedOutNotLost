@@ -1,0 +1,15 @@
+.ma-s1-water {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.88;
+}
+
+.ma-s1-fluid {
+  width: 100%;
+  height: 100%;
+}
+
+.ma-s1-fluid canvas {
+  display: block;
+}

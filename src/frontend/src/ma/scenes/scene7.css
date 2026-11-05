@@ -1,0 +1,18 @@
+.ma-s7-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.ma-s7-layer * {
+  pointer-events: none;
+}
+
+.ma-s7-signature {
+  position: absolute;
+  right: calc(clamp(24px, 6vw, 72px) - 1px);
+  bottom: calc(clamp(32px, 12vh, 140px) + 18px);
+  margin: 0;
+  font-size: 12px;
+  line-height: 1;
+}

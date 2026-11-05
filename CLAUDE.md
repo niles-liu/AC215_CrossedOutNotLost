@@ -38,6 +38,7 @@ Add deps with `uv add <pkg>` (core) or `uv add --group <group> <pkg>`.
 
 - `src/backend/` — Python FastAPI backend (`app.py`; `detection.py`, which `/api/detect` runs in a child process per file; `sample_metrics.json`)
 - `src/frontend/` — TypeScript React frontend (Vite, Chart.js); built output goes to `src/frontend/dist/`
+- `src/frontend/src/ma/` — 間, a useless page purely for design at `#/ma` (WebGL2 scenes, Motion, Lenis, Tone.js); plan and status in `src/frontend/docs/MA_PLAN.md`; re-run `pnpm fonts` when its text changes
 - `model/` — shared Pydantic data schemas (`metrics.py`; `review.py` and `detect.py`, which mirror `src/frontend/src/types.ts` key for key, pinned by `tests/test_contract.py`)
 - `src/pipeline/` — the data pipeline, one container per stage (ingest, preprocess, baseline Z0, evaluate), each with its own `pyproject.toml`, `uv.lock` and `Dockerfile`; orchestrated by `docker-compose.yml` at the root; stage contract and run commands in its `README.md`
 - `src/labeling/` — Label Studio tooling for hand labels; Z0's audit, its one project, was cut, so nothing is owed

@@ -1,0 +1,45 @@
+.ma-s4-stage {
+  --ma-s4-w: min(30svh, 50vw);
+  --ma-s4-right: clamp(16px, 14vw, 220px);
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.ma-s4-rail {
+  position: absolute;
+  right: var(--ma-s4-right);
+  top: calc(50% + var(--ma-s4-w));
+  width: calc(var(--ma-s4-w) * 1.7);
+  height: 1px;
+  background: var(--ma-sumi);
+  opacity: 0.16;
+}
+
+.ma-s4-panel {
+  position: absolute;
+  right: var(--ma-s4-right);
+  top: calc(50% - var(--ma-s4-w));
+  width: var(--ma-s4-w);
+  height: calc(var(--ma-s4-w) * 2);
+  box-sizing: border-box;
+  border: 3px solid color-mix(in srgb, var(--ma-sumi) 42%, transparent);
+  pointer-events: auto;
+  will-change: transform;
+}
+
+.ma-s4-paper {
+  position: absolute;
+  inset: 0;
+  background: var(--ma-paper);
+  opacity: 0.55;
+}
+
+.ma-s4-kumiko {
+  position: absolute;
+  inset: -1px 0 0 -1px;
+  background-image: linear-gradient(to right, var(--ma-sumi) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--ma-sumi) 1px, transparent 1px);
+  background-size: 25% 100%, 100% 9.0909%;
+  opacity: 0.3;
+}

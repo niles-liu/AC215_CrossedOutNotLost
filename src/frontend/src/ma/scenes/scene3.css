@@ -1,0 +1,39 @@
+.ma-s3-poem {
+  position: absolute;
+  top: clamp(56px, 16vh, 180px);
+  right: clamp(24px, 5vw, 64px);
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: flex-start;
+  gap: clamp(10px, 1.6vw, 22px);
+  margin: 0;
+}
+
+.ma-s3-line {
+  margin: 0;
+  font-size: clamp(26px, 3.4vw, 44px);
+  opacity: 0.88;
+}
+
+.ma-s3-line:nth-child(2) {
+  margin-top: 1.5em;
+}
+
+.ma-s3-line:nth-child(3) {
+  margin-top: 3em;
+}
+
+.ma-s3-char {
+  display: inline-block;
+}
+
+.ma-s3-credit {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+}
+
+.ma-s3-credit .ma-caption-latin {
+  opacity: 0.85;
+}

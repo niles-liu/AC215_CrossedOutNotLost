@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import App from "./App";
 import BatchDashboard from "./BatchDashboard";
 import ExportView from "./ExportView";
@@ -7,17 +7,21 @@ import { uploadFiles } from "./api";
 import { INITIAL_BATCHES, PROJECT } from "./mockBatches";
 import type { Batch, Decision } from "./types";
 
+const MaPage = lazy(() => import("./ma/MaPage"));
+
 type Route =
   | { name: "batches" }
   | { name: "review"; batchId?: string }
   | { name: "export"; batchId?: string }
-  | { name: "benchmark" };
+  | { name: "benchmark" }
+  | { name: "ma" };
 
 function parseRoute(): Route {
   const [, name, batchId] = window.location.hash.split("/");
   if (name === "batches") return { name: "batches" };
   if (name === "review") return { name: "review", batchId };
   if (name === "export") return { name: "export", batchId };
+  if (name === "ma") return { name: "ma" };
   return { name: "benchmark" };
 }
 
@@ -106,6 +110,14 @@ export default function Root() {
     },
     { label: "Benchmark", href: "#/", active: route.name === "benchmark" },
   ];
+
+  if (route.name === "ma") {
+    return (
+      <Suspense fallback={null}>
+        <MaPage />
+      </Suspense>
+    );
+  }
 
   return (
     <>

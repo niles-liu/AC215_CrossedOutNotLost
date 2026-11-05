@@ -1,0 +1,63 @@
+.ma-s2-field {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.ma-s2-stone {
+  --c: var(--ma-ai-nezumi);
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: var(--w);
+  height: var(--h);
+  margin-left: calc(var(--w) * -0.5);
+  margin-top: calc(var(--h) * -0.5);
+  padding: 0;
+  border: 0;
+  appearance: none;
+  background: radial-gradient(
+    120% 100% at 32% 26%,
+    color-mix(in oklab, var(--c) 80%, white) 0%,
+    var(--c) 50%,
+    color-mix(in oklab, var(--c) 72%, black) 100%
+  );
+  box-shadow: 0 0.5vmin 1.2vmin -0.4vmin rgb(39 34 31 / 0.32), inset -0.6vmin -0.8vmin 1.6vmin
+    rgb(39 34 31 / 0.22);
+}
+
+.ma-s2-stone-0 {
+  --w: clamp(72px, 17vmin, 220px);
+  --h: clamp(52px, 12vmin, 156px);
+  border-radius: 58% 42% 46% 54% / 55% 48% 52% 45%;
+}
+
+.ma-s2-stone-1 {
+  --c: var(--ma-su-nezumi);
+  --w: clamp(52px, 11vmin, 148px);
+  --h: clamp(42px, 9vmin, 118px);
+  border-radius: 46% 54% 60% 40% / 50% 58% 42% 50%;
+}
+
+.ma-s2-stone-2 {
+  --w: clamp(36px, 7.5vmin, 100px);
+  --h: clamp(30px, 6.2vmin, 84px);
+  border-radius: 52% 48% 44% 56% / 46% 52% 48% 54%;
+}
+
+.ma-s2-stone-0::after {
+  content: "";
+  position: absolute;
+  left: 14%;
+  bottom: 9%;
+  width: 34%;
+  height: 26%;
+  border-radius: 50% 60% 40% 55%;
+  background: radial-gradient(
+    closest-side,
+    color-mix(in oklab, var(--ma-byakuroku) 85%, transparent),
+    transparent
+  );
+  opacity: 0.7;
+  pointer-events: none;
+}
