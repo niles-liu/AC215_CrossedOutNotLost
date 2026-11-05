@@ -196,7 +196,7 @@ model on 11/3, and from the training decisions of 11/4.
         and with both models at the package's conformal thresholds; recipe 1's rule (both at
         0.85); AUC by source, per writer and per stratum. In 0.14.0 a word is struck at
         `round(p, 3) >= p_hi` and `p_lo` changes no call, so `p_hi` decides.
-    - Recipe 3, planned 11/4 after recipe 2's verdict was seen, not run yet: recipe 2 with k
+    - Recipe 3, planned 11/4 after recipe 2's verdict was seen, stopped that day: recipe 2 with k
       written calibration writers, drawn afresh with GoBo's and the folds, and the search rerun. It
       reverses recipe 2's "no run follows" (Niles, 11/4). Recipe 2 failed clause 2 alone, for
       written, at a `p_hi` its two written calibration writers set (alone they would have set 0.329
@@ -236,6 +236,20 @@ model on 11/3, and from the training decisions of 11/4.
           recipe 3 goes on only if that P is at least 50% and at least 10 points above P(2),
           compared exactly. Otherwise it stops, this entry records the P's, and neither val nor
           `printed` is judged again. No other k or estimator is tried once the P's are seen.
+        - Ran once on 11/4, from `cf3715f`, in 1 hour 47 minutes: it says stop. k = 2, r = 0
+          reproduced `4-steps2600`'s counts in recipe 2's search exactly. P(2) is 73.67%
+          (221/300), P(3) 73.34% (15,401/21,000) and P(4) 71.05% (373/525); by replicate (r = 0,
+          1 and 2) 73.2, 76.1 and 71.6% for k = 2, 69.7, 74.0 and 76.3% for k = 3, and 71.7, 70.4
+          and 71.0% for k = 4. So k = 3, whose P is above 50% but 0.33 points below P(2), not 10
+          above it. For k = 2, 3 and 4: clause 1 held in 95.6, 96.4 and 95.8% of draws, clause 2
+          in 78.1, 76.9 and 75.2%, and clauses 3 and 4 in all of them. `p_hi`, over the 6,300,
+          10,500 and 10,500 pseudo-calibration sets: median 0.554, 0.522 and 0.465; 5th to 95th
+          percentile 0.331 to 0.634, 0.307 to 0.675 and 0.331 to 0.623; range 0.311 to 0.733,
+          0.289 to 0.693 and 0.271 to 0.665. Every set had one, and written's strikes set it in
+          98.1, 99.98 and 99.99% of them. So recipe 3 stops here: no draw, search or verdict run,
+          val and `printed` are not judged a third time, and recipe 2's verdict is the last on
+          them. Its commits reach `pipeline/train` at the stop (Niles, 11/4), since nothing `train`
+          runs has changed.
       - Then as recipe 2's: the seed and k go into `heldout_rule.toml` in the commit that removes
         `heldout.json` (recipe 2's stays at `588fd65`); `draw` runs once over all 37 training
         writers (one GoBo writer per stratum and k written ones) into a new `heldout.json`; the
