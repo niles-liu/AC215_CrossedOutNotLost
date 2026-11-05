@@ -44,6 +44,16 @@ def real_strikes(rows: list[dict[str, Any]], train: list[str]) -> dict[str, int]
     return {w: real[w] for w in sorted(train, key=writer_key) if w.startswith("gobo-")}
 
 
+def strata(gobo: list[str], real: dict[str, int], n: int) -> list[list[str]]:
+    """GoBo's writers sorted by their real strikes into n blocks, as near equal in size as they go:
+    the draw's strata, refused if one holds fewer than 2."""
+    ordered = sorted(gobo, key=lambda w: (real[w], writer_key(w)))
+    blocks = [ordered[len(ordered) * i // n : len(ordered) * (i + 1) // n] for i in range(n)]
+    if short := [b for b in blocks if len(b) < 2]:
+        raise StageError(f"{n} strata leave a block of {len(short[0])} GoBo writers")
+    return blocks
+
+
 def assign(real: dict[str, int], train: list[str], rule: dict[str, Any]) -> dict[str, Any]:
     """Calibration writers and folds from split.json's training writers. GoBo's are sorted by their
     real strikes into strata; each stratum, shuffled, gives its first writer to calibration and
@@ -54,13 +64,8 @@ def assign(real: dict[str, int], train: list[str], rule: dict[str, Any]) -> dict
     calibration: list[str] = []
 
     gobo = sorted((w for w in train if w.startswith("gobo-")), key=writer_key)
-    ordered = sorted(gobo, key=lambda w: (real[w], writer_key(w)))
-    n = rule["gobo"]["strata"]
     rest = []
-    for i in range(n):
-        block = ordered[len(ordered) * i // n : len(ordered) * (i + 1) // n]
-        if len(block) < 2:
-            raise StageError(f"{n} strata leave a block of {len(block)} GoBo writers")
+    for block in strata(gobo, real, rule["gobo"]["strata"]):
         rng.shuffle(block)
         calibration.append(block[0])
         rest.extend(block[1:])

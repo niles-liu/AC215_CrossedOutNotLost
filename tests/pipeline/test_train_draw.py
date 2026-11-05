@@ -33,6 +33,16 @@ def test_the_draw_holds_out_one_gobo_writer_per_stratum_and_deals_the_rest():
     assert draw.assign(REAL, TRAIN, {**RULE, "seed": 6}) != got
 
 
+def test_strata_sort_gobo_by_real_strikes_into_blocks_as_near_equal_as_they_go():
+    gobo = [f"gobo-{i}" for i in range(22)]
+    real = {w: (7 * i) % 5 for i, w in enumerate(gobo)}
+    blocks = draw.strata(gobo[::-1], real, 6)  # whatever order they come in
+    assert [len(b) for b in blocks] == [3, 4, 4, 3, 4, 4]
+    assert [w for b in blocks for w in b] == sorted(gobo, key=lambda w: (real[w], writer_key(w)))
+    with pytest.raises(StageError, match="6 strata leave a block of 1 GoBo writers"):
+        draw.strata(gobo[:11], real, 6)
+
+
 def test_the_rule_needs_niless_seed_and_one_gobo_writer_per_stratum(tmp_path):
     path = tmp_path / "rule.toml"
     path.write_text("folds = 3\n[gobo]\ncalibration = 2\nstrata = 2\n[written]\ncalibration = 1\n")

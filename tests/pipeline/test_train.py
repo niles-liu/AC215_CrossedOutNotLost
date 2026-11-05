@@ -2,12 +2,14 @@ import dataclasses
 import importlib.util
 import io
 import json
+import logging
 import os
 import re
 import shutil
 import subprocess
 import sys
 import types
+from collections import Counter
 from fractions import Fraction
 from pathlib import Path
 
@@ -30,7 +32,7 @@ from pdf_strikethrough import calibration, cnn, std_crop  # noqa: E402
 from src.pipeline.common import pixels_digest, read_jsonl, sha256_file, write_jsonl  # noqa: E402
 from src.pipeline.printed import __main__ as printed_stage  # noqa: E402
 from src.pipeline.train import __main__ as train  # noqa: E402
-from src.pipeline.train import data, inputs, metrics, model, tune  # noqa: E402
+from src.pipeline.train import data, draw, inputs, metrics, model, simulate, tune  # noqa: E402
 from src.pipeline.train import recipe as R  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
@@ -1816,3 +1818,389 @@ def test_limits_draw_follows_the_seed(stage, monkeypatch):
         assert stage("--steps", "0", "--limit", "5", "--seed", seed)[0] == 0
         runs.append(list(kept))
     assert runs[0] == runs[1] and runs[0] != runs[2]
+
+
+# simulate
+
+# Recipe 2's written fit writers, in its folds (heldout.json at 588fd65)
+WRITTEN_FOLDS = [
+    ["written-03", "written-07", "written-12"],
+    ["written-00", "written-01"],
+    ["written-05", "written-14"],
+]
+WRITTEN = sorted(w for f in WRITTEN_FOLDS for w in f)
+TINY_RECIPE = R.Recipe(steps=2, batch=8, printed=2, real=None, augment=False, reink=False)
+
+
+def _sim_data():
+    """Recipe 2's fit writers, made up: written's seven in its folds, 22 GoBo writers dealt 8/7/7,
+    a few crops each. The shipped model catches every written strike and no GoBo one."""
+    rng = np.random.default_rng(12)
+    rows, fold = [], []
+    for f, writers in enumerate(WRITTEN_FOLDS):
+        for w in writers:
+            for i in range(6):
+                label = "clean" if i < 2 else "struck"
+                rows.append({"source": "written", "label": label, "writer": w, "name": f"{w}/{i}"})
+                fold.append(f)
+    for g in range(22):
+        w = f"gobo-{g}"
+        for label in ("clean", "struck"):
+            for i in range(2):
+                name = f"s/{label}/{w}/{i}.png"
+                rows.append({"source": "synthetic", "label": label, "writer": w, "name": name})
+                fold.append(g % 3)
+        for i in range(g % 4):  # real strikes, which set the strata
+            rows.append({"source": "gobo", "label": "struck", "writer": w, "name": f"{w}-{i}"})
+            fold.append(g % 3)
+    px, prows = _print(36)
+    struck = np.array([r["label"] == "struck" for r in rows])
+    written = np.array([r["source"] == "written" for r in rows])
+    return tune.Data(
+        hx=data.pack(rng.random((len(rows), 32, 160)).astype(np.float32) * 0.6),
+        hrows=rows,
+        hfold=np.array(fold),
+        px=px,
+        prows=prows,
+        pfold=np.array(inputs.page_folds(prows, 3)),
+        shipped_h=np.where(struck & written, 0.9, 0.8 * rng.random(len(rows))),
+        shipped_p=rng.random(len(prows)),
+        inputs={},
+    )
+
+
+@pytest.fixture
+def simulated(tmp_path, monkeypatch):
+    """simulate on _sim_data with the tiny recipe and 3 GoBo draws, recipe 2's draw a file of its
+    own, and a tune output whose 4-steps2600 is the tiny recipe's k = 2, r = 0: (data, the tune
+    output, simulate's argv)."""
+    d = _sim_data()
+    held = tmp_path / "heldout.json"
+    held.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(inputs, "HELDOUT", held)
+    monkeypatch.setattr(simulate, "HELDOUT_SHA256", sha256_file(held))
+    monkeypatch.setattr(tune, "load", lambda in_dir, print_train: d)
+    monkeypatch.setattr(simulate, "RECIPE", TINY_RECIPE)
+    monkeypatch.setattr(simulate, "GOBO_DRAWS", 3)
+    out = tmp_path / "tune"
+    tune.claim(out)
+    key = {"code": "x", "inputs": d.inputs, "environment": tune.environment()}  # as tune keys it
+    config = {"name": simulate.CONFIG, "recipe": TINY_RECIPE.params(), "key": key}
+    config |= tune.cross_validate(d, TINY_RECIPE)
+    (out / "configs" / f"{simulate.CONFIG}.json").write_text(json.dumps(config), encoding="utf-8")
+    return d, out, ["--in", str(tmp_path), "--print-train", str(tmp_path), "--tune", str(out)]
+
+
+def test_simulate_judges_every_draw_and_prints_aggregates_only(simulated, capsys, caplog):
+    caplog.set_level(logging.INFO)  # its progress lines too
+    assert simulate.main(simulated[2]) == 0
+    assert "simulate at abc123" in caplog.text and "k = 2, r = 0 reproduces" in caplog.text
+    printed = capsys.readouterr().out
+    got = json.loads(printed)
+    assert set(got) == {
+        *("commit", "heldout.json", "inputs", "environment", "reproduced", "recipe"),
+        *("replicates", "gobo_draws", "by_k", "decision"),
+    }
+    assert got["commit"] == "abc123" and got["reproduced"] == "4-steps2600"
+    clauses = {"handwriting_false_struck", "handwriting_recall", "print_recall"}
+    clauses.add("print_false_struck")
+    for k, n in (("2", 21 * 10), ("3", 35 * 4), ("4", 35 * 1)):  # k of the 7, then 3 of the rest
+        part = got["by_k"][k]
+        assert set(part) == {
+            *("draws_per_replicate", "P", "P_exact", "P_by_replicate", "clauses_holding"),
+            *("p_hi", "p_hi_set_by", "no_p_hi"),
+        }
+        assert part["draws_per_replicate"] == [3 * n] * 3  # with each GoBo draw, for r = 0, 1, 2
+        assert len(part["P_by_replicate"]) == 3
+        assert list(part["p_hi"]) == ["min", "q05", "q25", "median", "q75", "q95", "max"]
+        assert part["no_p_hi"] == 0 and part["p_hi_set_by"] == {"written": 1.0}
+        assert set(part["clauses_holding"]) == clauses
+    p = {int(k): Fraction(part["P_exact"]) for k, part in got["by_k"].items()}
+    assert got["decision"] == simulate.decide(p)
+    assert not re.search(r"written-|gobo-", printed + caplog.text)  # no writer, so no draw, shown
+
+
+def test_simulate_trains_seed_r_leaves_out_from_r_and_shares_one_set_of_gobo_draws(
+    simulated, monkeypatch
+):
+    d = simulated[0]
+    trained, judged = [], []
+    real_out_of_fold, real_judge = tune.out_of_fold, simulate.judge
+
+    def out_of_fold(d, recipe, left_out=None):
+        trained.append((recipe, left_out))
+        return real_out_of_fold(d, recipe, left_out)
+
+    def judge(d, scores, written, k, gobo, r, tally):
+        judged.append((k, r, gobo))
+        return real_judge(d, scores, written, k, gobo, r, tally)
+
+    monkeypatch.setattr(tune, "out_of_fold", out_of_fold)
+    monkeypatch.setattr(simulate, "judge", judge)
+    assert simulate.main(simulated[2]) == 0
+    by_fold, _ = simulate.fit_writers(d)
+    order = [(r, k) for r in (0, 1, 2) for k in (2, 3, 4)]  # k = 2, r = 0 first: the check
+    assert trained == [
+        (dataclasses.replace(TINY_RECIPE, seed=r), simulate.left_out(by_fold, k, r))
+        for r, k in order
+    ]
+    assert [(k, r) for k, r, _ in judged] == [(k, r) for r, k in order]
+    assert all(gobo is judged[0][2] for _, _, gobo in judged)  # the same GoBo draws every time
+
+
+def test_the_left_out_shuffle_and_gobo_draws_are_their_own_fixed_streams():
+    """numpy's generator from r for the shuffle, random's from 0 for the GoBo draws, pinned."""
+    assert [[sorted(s) for s in simulate.left_out(WRITTEN_FOLDS, 4, r)] for r in range(3)] == [
+        [["written-05", "written-14"], ["written-03", "written-07"], ["written-03", "written-07"]],
+        [["written-00", "written-01"], ["written-07", "written-12"], ["written-00", "written-12"]],
+        [["written-05", "written-14"], ["written-12", "written-14"], ["written-03", "written-12"]],
+    ]
+    gobo = [f"gobo-{g}" for g in range(22)]
+    assert simulate.gobo_draws(gobo, {w: g % 4 for g, w in enumerate(gobo)})[0] == (
+        ["gobo-0", "gobo-1", "gobo-5", "gobo-6", "gobo-18", "gobo-19"],
+        ["gobo-3", "gobo-8", "gobo-14", "gobo-15", "gobo-17", "gobo-21"],
+    )
+
+
+def test_simulate_refuses_writers_that_leave_a_k_no_draw_before_training(
+    simulated, monkeypatch, caplog
+):
+    d, _, argv = simulated
+    keep = np.array([r["writer"] != "written-14" for r in d.hrows])
+    fewer = dataclasses.replace(
+        d,
+        hx=d.hx[keep],
+        hrows=[r for r, k in zip(d.hrows, keep) if k],
+        hfold=d.hfold[keep],
+        shipped_h=d.shipped_h[keep],
+    )
+    monkeypatch.setattr(tune, "load", lambda *a: fewer)
+    monkeypatch.setattr(tune, "out_of_fold", lambda *a: pytest.fail("trained"))
+    assert simulate.main(argv) == 2 and "6 written fit writers leave a k no draw" in caplog.text
+
+
+def test_simulate_judges_nothing_unless_k_2_r_0_reproduces_the_search(
+    simulated, monkeypatch, caplog
+):
+    _, out, argv = simulated
+    path = out / "configs" / f"{simulate.CONFIG}.json"
+    config = json.loads(path.read_text(encoding="utf-8"))
+    monkeypatch.setattr(metrics, "rule", lambda *a: pytest.fail("a draw was judged"))
+    path.write_text(json.dumps({**config, "objective": config["objective"] + 1e-9}), "utf-8")
+    assert simulate.main(argv) == 2
+    assert "does not reproduce" in caplog.text and "in objective; nothing is judged" in caplog.text
+    config["loss_by_tenth"][2][-1] += 1e-12
+    config["key"]["environment"]["threads"] = 0  # the search ran on another thread count, say
+    path.write_text(json.dumps(config), encoding="utf-8")
+    assert simulate.main(argv) == 2
+    assert "in loss_by_tenth (and in its key's environment); nothing is judged" in caplog.text
+
+
+def test_the_reproduction_reads_every_field_but_name_recipe_and_key():
+    got = {"objective": 1.5, "thresholds": (0.4, 0.5), "eligible": True, "loss_by_tenth": [[0.25]]}
+    saved = {"name": "4-steps2600", "recipe": {"steps": 2600}, "key": {"code": "a"}}
+    saved |= {**got, "thresholds": [0.4, 0.5]}  # as JSON keeps a tuple
+    assert simulate.reproduction(saved, got) == []
+    assert simulate.reproduction({**saved, "name": "b", "recipe": {}, "key": {}}, got) == []
+    assert simulate.reproduction({**saved, "objective": 1.5000001}, got) == ["objective"]
+    assert simulate.reproduction({**saved, "loss_by_tenth": [[0.2500001]]}, got) == [
+        "loss_by_tenth"
+    ]
+    del saved["eligible"]
+    assert simulate.reproduction(saved, got) == ["eligible"]  # a field the file lacks
+    assert simulate.reproduction({**saved, "eligible": True, "gap": 0.0}, got) == ["gap"]
+    assert simulate.reproduction({**saved, "eligible": True, "gap": None}, got) == ["gap"]
+
+
+@pytest.mark.parametrize("commit", [None, "abc123-dirty"])
+def test_simulate_refuses_a_checkout_that_isnt_committed(commit, simulated, monkeypatch, caplog):
+    monkeypatch.setattr(simulate, "git_commit", lambda: commit)
+    monkeypatch.setattr(tune, "load", lambda *a: pytest.fail("loaded"))
+    assert simulate.main(simulated[2]) == 2 and "from a clean checkout" in caplog.text
+
+
+def test_simulate_refuses_any_heldout_json_but_recipe_2s(simulated, monkeypatch, caplog):
+    monkeypatch.setattr(tune, "load", lambda *a: pytest.fail("loaded"))
+    inputs.HELDOUT.write_text('{"another": "draw"}', encoding="utf-8")
+    assert simulate.main(simulated[2]) == 2 and "is not recipe 2's draw" in caplog.text
+    caplog.clear()
+    inputs.HELDOUT.unlink()  # as recipe 3 leaves it before its draw
+    assert simulate.main(simulated[2]) == 2 and "is not recipe 2's draw" in caplog.text
+
+
+def test_simulate_runs_on_recipe_2s_draw_and_chosen_config_whatever_follows():
+    assert simulate.HELDOUT_SHA256 == (
+        "6070b7dfb6f4fe1af01fb51245750dc3e4a1f28afa18aa852bdf59f3d13b1029"
+    )
+    chosen = {"steps": 2600, "lr": 1e-4, "batch": 64, "seed": 0, "real": 24}
+    chosen |= {"written_clean": 0.25, "printed": 24, "augment": True, "reink": True}
+    assert simulate.CONFIG == "4-steps2600" and simulate.RECIPE.params() == chosen
+
+
+def test_simulate_needs_the_searchs_config_to_reproduce(simulated, monkeypatch, caplog):
+    _, out, argv = simulated
+    monkeypatch.setattr(tune, "load", lambda *a: pytest.fail("loaded"))
+    path = out / "configs" / f"{simulate.CONFIG}.json"
+    path.write_text("[1]", encoding="utf-8")
+    assert simulate.main(argv) == 2 and "is not a config tune wrote" in caplog.text
+    caplog.clear()
+    path.write_text('{"objective": ', encoding="utf-8")
+    assert simulate.main(argv) == 2 and f"can't read {path}" in caplog.text
+    caplog.clear()
+    path.unlink()
+    assert simulate.main(argv) == 2 and "nothing to reproduce" in caplog.text
+    (out / "manifest.json").write_text('{"stage": "train"}', encoding="utf-8")
+    assert simulate.main(argv) == 2 and "is not a tune output" in caplog.text
+
+
+def test_simulates_command_line_refuses_with_one_line(simulated, monkeypatch, caplog):
+    monkeypatch.setattr(tune, "load", lambda *a: pytest.fail("loaded"))
+    monkeypatch.setattr(inputs, "SHIPPED_SHA256", "0" * 64)
+    assert simulate.main(simulated[2]) == 2 and "the shipped model is not 0.14.0's" in caplog.text
+    find_spec = importlib.util.find_spec
+    monkeypatch.setattr(
+        importlib.util, "find_spec", lambda name: None if name == "torch" else find_spec(name)
+    )
+    assert simulate.main(simulated[2]) == 2 and "no torch here" in caplog.text
+
+
+def test_k_3_and_4_leave_out_the_first_written_writers_of_one_shuffle_drawn_from_r():
+    for r in range(6):
+        assert simulate.left_out(WRITTEN_FOLDS, 2, r) == [set()] * 3
+        three, four = simulate.left_out(WRITTEN_FOLDS, 3, r), simulate.left_out(WRITTEN_FOLDS, 4, r)
+        assert three == simulate.left_out(WRITTEN_FOLDS, 3, r)  # r fixes it
+        for f in range(3):
+            fit = {w for g, ws in enumerate(WRITTEN_FOLDS) if g != f for w in ws}
+            assert len(three[f]) == 1 and len(four[f]) == 2  # what the final model loses
+            assert three[f] <= four[f] <= fit  # k = 4's include k = 3's, all the fit's own
+        # One shuffle, not one a fit: its first writer is left out of both fits that hold it, so
+        # at k = 3 the three fits lose two writers between them
+        lost = set().union(*three)
+        assert len(lost) == 2 and sorted(sum(w in s for s in three) for w in lost) == [1, 2]
+    drawn = {tuple(map(frozenset, simulate.left_out(WRITTEN_FOLDS, 4, r))) for r in range(6)}
+    assert len(drawn) > 1
+
+
+def test_the_gobo_draws_take_one_writer_per_stratum_and_six_others_the_same_each_run():
+    gobo = [f"gobo-{g}" for g in range(22)]
+    real = {w: g % 4 for g, w in enumerate(gobo)}
+    draws = simulate.gobo_draws(gobo, real)
+    assert len(draws) == 100 and draws == simulate.gobo_draws(gobo, real)  # its own seed-0 stream
+    blocks = draw.strata(gobo, real, 6)
+    for cal, val in draws:
+        assert [sum(w in b for w in cal) for b in blocks] == [1] * 6  # one from each stratum
+        assert len(set(val)) == 6 and not set(val) & set(cal) and set(val) <= set(gobo)
+    assert len({(tuple(cal), tuple(val)) for cal, val in draws}) > 90
+    assert {w for cal, _ in draws for w in cal} == set(gobo)  # each drawn sometime
+
+
+def test_each_draw_sets_p_hi_on_its_pseudo_calibration_and_is_judged_on_its_pseudo_val(
+    monkeypatch,
+):
+    d = _sim_data()
+    rng = np.random.default_rng(3)
+    p, pp = rng.random(len(d.hrows)), rng.random(len(d.prows))
+    at = {id(row): i for i, row in enumerate(d.hrows)}
+    calls = []
+    real_thresholds, real_rule = train.thresholds, metrics.rule
+
+    def aligned(rows, scores):
+        """Each crop with its own scores, the new model's and the shipped model's."""
+        i = [at[id(row)] for row in rows]
+        return np.array_equal(scores["new"], p[i]) and np.array_equal(
+            scores["shipped"], d.shipped_h[i]
+        )
+
+    def thresholds(rows, scores, shipped):
+        assert aligned(rows, scores) and shipped == d.shipped_at
+        got = real_thresholds(rows, scores, shipped)
+        calls.append(("cal", {row["writer"] for row in rows}, got[0][1]))
+        return got
+
+    def rule(rows, scores, printed_rows, printed, p_hi):
+        assert aligned(rows, scores) and printed_rows is d.prows
+        assert printed["new"] is pp and printed["shipped"] is d.shipped_p
+        calls.append(("val", {row["writer"] for row in rows}, p_hi))
+        return real_rule(rows, scores, printed_rows, printed, p_hi)
+
+    monkeypatch.setattr(train, "thresholds", thresholds)
+    monkeypatch.setattr(metrics, "rule", rule)
+    gobo = [
+        (["gobo-0", "gobo-1"], ["gobo-2", "gobo-3"]),
+        (["gobo-4", "gobo-5"], ["gobo-6", "gobo-9"]),
+    ]
+    t = simulate.Tally()
+    simulate.judge(d, (p, pp), WRITTEN, 3, gobo, 1, t)
+    seen = []
+    for kind, writers, value in calls:
+        if kind == "cal":
+            cal, p_hi = writers, value
+            continue
+        assert value == {"shipped": d.shipped_at[1], "new": p_hi}  # its calibration's p_hi
+        g = next(i for i, (gc, _) in enumerate(gobo) if set(gc) <= cal)
+        assert cal - set(gobo[g][0]) <= set(WRITTEN) and len(cal) == 3 + 2
+        assert writers - set(WRITTEN) == set(gobo[g][1]) and len(writers & set(WRITTEN)) == 3
+        assert not cal & writers
+        seen.append((frozenset(cal), frozenset(writers)))
+    assert len(seen) == len(set(seen)) == 2 * 35 * 4 == t.draws[1]  # each draw once
+    assert len(t.p_hi) == 2 * 35 and sum(t.set_by.values()) == 2 * 35
+
+
+def test_a_draw_that_cant_be_told_or_whose_calibration_sets_no_p_hi_is_a_fail(monkeypatch):
+    d = _sim_data()
+    scores = (np.zeros(len(d.hrows)), np.zeros(len(d.prows)))
+    gobo = [(["gobo-0"], ["gobo-1"])]
+    verdicts = iter([True, None, False] * 12)
+    monkeypatch.setattr(
+        metrics, "rule", lambda *a: {"a_clause": {"holds": None}, "beats": next(verdicts)}
+    )
+    t = simulate.Tally()
+    simulate.judge(d, scores, WRITTEN, 4, gobo, 2, t)
+    assert t.draws == {2: 35} and t.beats == {2: 12} and t.holds == {"a_clause": 0}
+    assert simulate.share(t) == Fraction(12, 35)
+
+    def no_recall(*args):
+        raise train.StageError("the calibration writers can't set p_hi")
+
+    monkeypatch.setattr(train, "thresholds", no_recall)
+    t = simulate.Tally()
+    simulate.judge(d, scores, WRITTEN, 4, gobo, 2, t)
+    assert t.draws == {2: 35} and t.no_p_hi == 35 and not t.beats and not t.p_hi
+    assert simulate.share(t) == 0
+
+
+def test_p_is_the_share_of_draws_that_beat_averaged_over_r():
+    t = simulate.Tally(draws=Counter({0: 10, 1: 10, 2: 10}), beats=Counter({0: 5, 1: 2}))
+    assert simulate.share(t) == Fraction(7, 30)
+
+
+def test_the_entrys_rule_sets_k_and_go_exactly():
+    F = Fraction
+    assert simulate.decide({2: F(2, 5), 3: F(1, 2), 4: F(1, 2)}) == {
+        "k": 3,
+        "at_least_50": True,
+        "at_least_10_above_P2": True,
+        "go": True,
+    }  # a tie goes to 3, and exactly 50% and exactly 10 points above go
+    assert simulate.decide({2: F(0), 3: F(1, 2), 4: F(1, 2) + F(1, 10**6)})["k"] == 4
+    assert not simulate.decide({2: F(2, 5) + F(1, 10**6), 3: F(1, 2), 4: F(0)})["go"]
+    assert not simulate.decide({2: F(0), 3: F(1, 2) - F(1, 10**6), 4: F(0)})["go"]
+    assert simulate.decide({2: F(9, 10), 3: F(1), 4: F(1)})["go"]
+
+
+def test_a_left_out_writer_never_reaches_its_folds_fit(monkeypatch):
+    d = _sim_data()
+    fits = []
+    real_fit = model.fit
+
+    def spy(net, hwg, printed, recipe, **kw):
+        fits.append({r["writer"] for r in hwg[1]})
+        return real_fit(net, hwg, printed, recipe, **kw)
+
+    monkeypatch.setattr(model, "fit", spy)
+    out = [{"written-00"}, {"written-05", "written-12"}, set()]
+    tune.out_of_fold(d, TINY_RECIPE, out)
+    everyone = {r["writer"] for r in d.hrows}
+    for f, fit in enumerate(fits):
+        fold = {r["writer"] for r, g in zip(d.hrows, d.hfold) if g == f}
+        assert fit == everyone - fold - out[f]

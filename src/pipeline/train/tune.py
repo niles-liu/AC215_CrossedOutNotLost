@@ -242,10 +242,20 @@ def judge(d: Data, p: np.ndarray, pp: np.ndarray) -> dict[str, Any]:
     }
 
 
-def cross_validate(d: Data, recipe: Recipe) -> dict[str, Any]:
+def out_of_fold(
+    d: Data, recipe: Recipe, left_out: list[set[str]] | None = None
+) -> tuple[np.ndarray, np.ndarray, list[list[float]]]:
+    """Each crop's p from its fold's model, which fits on the other folds' writers (less any that
+    left_out[fold] names) and pages; and each fit's mean loss by tenth of the steps."""
     from . import model
 
-    fits = [(np.flatnonzero(d.hfold != f), np.flatnonzero(d.pfold != f)) for f in range(FOLDS)]
+    writer = np.array([r["writer"] for r in d.hrows])
+    fits = []
+    for f in range(FOLDS):
+        fit = d.hfold != f
+        if left_out and left_out[f]:
+            fit &= ~np.isin(writer, sorted(left_out[f]))
+        fits.append((np.flatnonzero(fit), np.flatnonzero(d.pfold != f)))
     for f, (fit_h, fit_p) in enumerate(fits):
         hrows, prows = [d.hrows[i] for i in fit_h], [d.prows[i] for i in fit_p]
         if problem := shortfall(recipe, hrows, prows):
@@ -264,6 +274,11 @@ def cross_validate(d: Data, recipe: Recipe) -> dict[str, Any]:
         )
         p[d.hfold == f] = model.scores(net, d.hx[d.hfold == f])
         pp[d.pfold == f] = model.scores(net, d.px[d.pfold == f])
+    return p, pp, losses
+
+
+def cross_validate(d: Data, recipe: Recipe) -> dict[str, Any]:
+    p, pp, losses = out_of_fold(d, recipe)
     return {**judge(d, p, pp), "loss_by_tenth": losses}
 
 
