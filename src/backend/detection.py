@@ -149,8 +149,6 @@ def _detect_pdf(data: bytes) -> dict[str, Any]:
                 for page in doc
             )
             return st.detect_pdf(doc, ocr=_ocr())
-        except IndexError:
-            # MuPDF can repair a damaged file while reading it, losing pages.
-            if not doc.is_repaired:
-                raise
+        # MuPDF can repair a damaged file while reading it, changing its page tree.
+        except st.InvalidPdfError:
             raise Refused(422, NOT_A_PDF)

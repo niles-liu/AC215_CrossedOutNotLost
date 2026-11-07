@@ -14,12 +14,10 @@ model on 11/3, and from the training runs of 11/4, whose decisions and results a
       The fine-tune does not beat the shipped model under its rule, so the app keeps 0.14.0's
       weights. HWG's validation writers and `printed` are spent: no new model is judged on them.
   - Package work after the training, not graded (`pdf-strikethrough-detect` 0.15.0 or later):
-    - pages a malformed PDF loses with no warning, and a file MuPDF repairs while reading it
-      raising `IndexError` mid-detection (the app answers it with a 422 meanwhile);
-    - long thin pages that take minutes, in RapidOCR and in line finding (the app's narrow-page
-      refusal stays meanwhile);
-    - TIFF frames decoded only when read, warnings as `{code, page, message}`, and the CLI's
-      doubled warnings and its tracebacks on some damaged images;
+    - long thin pages that take minutes, in RapidOCR and in line finding (0.14.2 skips, with
+      RapidOCR, a page more than 32 times as tall as it is wide; the app's narrow-page refusal
+      stays meanwhile);
+    - warnings as `{code, page, message}`;
     - fine-tuned weights, with `train`'s builder and loader as public API and thresholds
       recalibrated on crops the comparison didn't use, only once a fine-tune passes a rule on
       writers no model has been judged on (MS4 at the earliest).
@@ -103,8 +101,8 @@ model on 11/3, and from the training runs of 11/4, whose decisions and results a
     `src/backend/sample_metrics.json`, by Sun 11/8. They are in the frontier benchmark's tables on
     the `frontier-benchmark-b1` branch (`git show origin/frontier-benchmark-b1:<path>`; its
     RESULTS.md defines each column): the four flagships at their best prompt from
-    `benchmarks/frontier/results/test/results.csv`, and the package the app runs, 0.14.0, from
-    the `P-app:0.14.0@0667f3f/P-native` and `/P-scan` rows of
+    `benchmarks/frontier/results/test/results.csv`, and the package the app runs, 0.14.2, from
+    the `P-app:0.14.2@18d29e2/P-native` and `/P-scan` rows of
     `benchmarks/frontier/results/p-app/results.csv`, on G2 (Senate bills) and G5 (handwriting),
     each labelled by its set. Niles adds package rows as he releases it, so keep the numbers in
     one data file that can be swapped without code changes, and reshape `ModelMetrics` and the
