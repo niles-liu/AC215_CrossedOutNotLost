@@ -7,9 +7,6 @@ model on 11/3, from the training runs of 11/4 (in `experiments/`), and from a ch
 
 - **Niles:**
   - Package work after the training, not graded (`pdf-strikethrough-detect` 0.15.0 or later):
-    - long thin pages that take minutes, in RapidOCR and in line finding (0.14.2 skips, with
-      RapidOCR, a page more than 32 times as tall as it is wide; the app's narrow-page refusal
-      stays meanwhile);
     - warnings as `{code, page, message}`;
     - fine-tuned weights, with `train`'s builder and loader as public API and thresholds
       recalibrated on crops the comparison didn't use, only once a fine-tune passes a rule on
