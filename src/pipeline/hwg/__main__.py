@@ -26,7 +26,15 @@ import numpy as np
 from PIL import Image
 from pdf_strikethrough.lines import to_gray_u8
 
-from ..common import MANIFEST, StageError, git_commit, sha256_file, stage_output, write_jsonl
+from ..common import (
+    MANIFEST,
+    StageError,
+    git_commit,
+    pixels_sha256,
+    sha256_file,
+    stage_output,
+    write_jsonl,
+)
 from . import data
 
 log = logging.getLogger("pipeline.hwg")
@@ -66,14 +74,6 @@ def download(path: Path) -> None:
         raise StageError(
             f"downloading the zip from Zenodo failed ({e!r}); rerun the step"
         ) from None
-
-
-def pixels_sha256(pixels: np.ndarray) -> str:
-    """The crop as the model sees it. Its PNG's bytes vary with the zlib build, its pixels don't;
-    crops.jsonl carries this, so the manifest's hash of crops.jsonl pins every crop."""
-    h = hashlib.sha256(f"{pixels.shape[0]}x{pixels.shape[1]}:".encode())
-    h.update(np.ascontiguousarray(pixels, dtype=np.uint8).tobytes())
-    return h.hexdigest()
 
 
 def run(out: Path, zip_path: Path, split_path: Path | None = None) -> dict[str, Any]:

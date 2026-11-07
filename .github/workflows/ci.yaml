@@ -37,6 +37,10 @@ jobs:
       - name: Test
         run: uv run pytest
 
+      # The environment above has no torch, so test_train.py skips there; this one has.
+      - name: Test the train stage in its own environment
+        run: uv run --locked --project src/pipeline/train pytest tests/pipeline/test_train.py
+
   lint-and-build-frontend:
     runs-on: ubuntu-latest
     steps:

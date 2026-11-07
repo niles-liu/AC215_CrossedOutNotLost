@@ -1,0 +1,28 @@
+[project]
+name = "pipeline-train"
+version = "0.1.0"
+description = "StrikeNet fine-tuned from the shipped weights on hwg's training writers"
+requires-python = ">=3.14"
+dependencies = [
+    "numpy>=2.0",
+    "pillow>=11.0",
+    "pdf-strikethrough-detect==0.14.0",
+    "torch>=2.9",
+    "onnx>=1.19",
+    "wandb>=0.31.0",
+]
+
+[dependency-groups]
+dev = ["pytest>=8.0"]
+
+[tool.uv]
+package = false
+
+# PyPI's Linux torch brings about 2 GB of CUDA; this index has the CPU-only builds, macOS's too.
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true

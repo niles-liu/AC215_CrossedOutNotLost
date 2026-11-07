@@ -57,8 +57,9 @@ quote-style = "double"
 
 [tool.mypy]
 ignore_missing_imports = true
-# Local, untracked: held-out benchmark data and personal scratch.
-exclude = ["^benchmarks/frontier/data/", "^scratch/"]
+# Local, untracked: held-out benchmark data and personal scratch. Then G0's generator, kept byte for
+# byte as committed on frontier-benchmark-b1 (printed checks its sha256).
+exclude = ["^benchmarks/frontier/data/", "^scratch/", "^src/pipeline/printed/g0\\.py$"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

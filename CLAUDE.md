@@ -39,15 +39,15 @@ Add deps with `uv add <pkg>` (core) or `uv add --group <group> <pkg>`.
 - `src/backend/` — Python FastAPI backend (`app.py`; `detection.py`, which `/api/detect` runs in a child process per file; `sample_metrics.json`)
 - `src/frontend/` — TypeScript React frontend (Vite, Chart.js); built output goes to `src/frontend/dist/`
 - `model/` — shared Pydantic data schemas (`metrics.py`; `review.py` and `detect.py`, which mirror `src/frontend/src/types.ts` key for key, pinned by `tests/test_contract.py`)
-- `src/pipeline/` — the data pipeline, one container per stage (ingest, preprocess, baseline Z0, evaluate), each with its own `pyproject.toml`, `uv.lock` and `Dockerfile`; orchestrated by `docker-compose.yml` at the root; stage contract and run commands in its `README.md`
+- `src/pipeline/` — the data pipeline, one container per stage but `printtrain`, which runs from `printed`'s (ingest, preprocess, baseline Z0, evaluate; and StrikeNet's fine-tune, hwg, printed and printtrain → train, its recipe chosen by `train.tune`, and `train.simulate`, which stopped recipe 3), each container with its own `pyproject.toml`, `uv.lock` and `Dockerfile`; Z0's chain orchestrated by `docker-compose.yml` at the root; stage contract and run commands in its `README.md`
 - `src/labeling/` — Label Studio tooling for hand labels; Z0's audit, its one project, was cut, so nothing is owed
-- `experiments/` — one committed log per pipeline run (`YYYY-MM-DD-<name>.md` plus its histogram)
+- `experiments/` — one committed log per experiment (`YYYY-MM-DD-<name>.md`): Z0's with its histogram, and the fine-tune's, every run's results, with its decision record (`-decisions.md`) beside it
 - `samples/` — one-page pipeline run artifacts (UoS CC-BY 4.0)
 - `benchmarks/frontier/` — frontier model comparison experiments (PLAN.md, PREREG.md); has its own pinned venv (`benchmarks/frontier/.venv`) and `requirements.txt`, separate from the project root
 - `k8s/` — Kubernetes manifests (GKE Standard, zonal, LoadBalancer service, Kustomize base)
 - `tests/` — pytest test suite
 - `milestone-guidelines/` — AC215 course requirements (read-only reference)
-- `ROADMAP.md` — open work for the current milestone, by owner
+- `ROADMAP.md` — open work for the current milestone, by owner; a finished item's decisions and results move to `experiments/`
 
 ## Conventions
 
@@ -70,6 +70,11 @@ The frontier benchmark's test data must never reach a model the project trains, 
 
 G3's HWG split is fixed, and its crops set aside by document, before the first HWG training run.
 
+HWG's validation writers and the `printed` check are spent for choosing a model: recipes 1 and 2
+were judged on them, and recipe 3's plan made it the last attempt, so no new model is judged on
+them (`experiments/2026-11-04-fine-tune.md`). A new fine-tune needs writers no model has been
+judged on.
+
 Z0's 40 pages are a test set too: from 10/27 nothing is trained, tuned or selected on them.
 
 ## Environment variables
@@ -91,6 +96,7 @@ runs log offline) and log to team `wilpappi-harvard-university` (in the
   local run commands in `src/pipeline/README.md`
 - `DATA_DIR` env var overrides the data mount (default `./data`); set it when Docker can't access the project dir
 - DVC tracks `data/ingest/` with GCS remote `gs://ac215-group8-pipeline-data`; push with `uv run dvc push`
+- MS3's Vertex evidence run (Wilson's item in `ROADMAP.md`) runs the training stages unchanged: what each step needs, and what was checked in their images, is in `src/pipeline/README.md`'s "The training stages on Vertex AI". It reruns recipe 2 once and decides nothing
 
 ## Deployment
 
