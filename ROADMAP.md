@@ -46,12 +46,10 @@ model on 11/3.
       printed check from outside the benchmark (G0's generator with a fresh seed, or bills from
       before G2's cutoff; never G2, G5 or G3's test writers), `train`'s builder and loader move
       into the package as public API, with the new weights (MS4);
-    - pages a malformed PDF loses with no warning, and a file MuPDF repairs while reading it
-      raising `IndexError` mid-detection (the app answers it with a 422 meanwhile);
-    - long thin pages that take minutes, in RapidOCR and in line finding (the app's narrow-page
-      refusal stays meanwhile);
-    - TIFF frames decoded only when read, warnings as `{code, page, message}`, and the CLI's
-      doubled warnings and its tracebacks on some damaged images.
+    - long thin pages that take minutes, in RapidOCR and in line finding (0.14.2 skips, with
+      RapidOCR, a page more than 32 times as tall as it is wide; the app's narrow-page refusal
+      stays meanwhile);
+    - warnings as `{code, page, message}`.
 - **Wilson:**
   - MS2's leftover `uv run dvc push`, until `uv run dvc status -c` reports `data/ingest` in sync.
   - W&B: the key in Secret Manager.
@@ -103,8 +101,8 @@ model on 11/3.
     `src/backend/sample_metrics.json`, by Sun 11/8. They are in the frontier benchmark's tables on
     the `frontier-benchmark-b1` branch (`git show origin/frontier-benchmark-b1:<path>`; its
     RESULTS.md defines each column): the four flagships at their best prompt from
-    `benchmarks/frontier/results/test/results.csv`, and the package the app runs, 0.14.0, from
-    the `P-app:0.14.0@0667f3f/P-native` and `/P-scan` rows of
+    `benchmarks/frontier/results/test/results.csv`, and the package the app runs, 0.14.2, from
+    the `P-app:0.14.2@18d29e2/P-native` and `/P-scan` rows of
     `benchmarks/frontier/results/p-app/results.csv`, on G2 (Senate bills) and G5 (handwriting),
     each labelled by its set. Niles adds package rows as he releases it, so keep the numbers in
     one data file that can be swapped without code changes, and reshape `ModelMetrics` and the

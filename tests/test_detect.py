@@ -233,6 +233,18 @@ def test_an_unreadable_file_is_422(name, data, in_process, no_detection):
     assert _detect(name, data).status_code == 422
 
 
+def test_a_pdf_whose_page_tree_changes_while_detected_is_422(monkeypatch, in_process):
+    import pdf_strikethrough as st
+
+    def detected(*args, **kwargs):
+        raise st.InvalidPdfError("the PDF's page tree changed from 3 to 1 pages")
+
+    monkeypatch.setattr(st, "detect_pdf", detected)
+    r = _detect("log.pdf", _pdf())
+    assert r.status_code == 422
+    assert r.json()["detail"] == detection.NOT_A_PDF
+
+
 def test_a_password_protected_pdf_is_422(in_process, no_detection):
     doc = pymupdf.open()
     _page(doc)
