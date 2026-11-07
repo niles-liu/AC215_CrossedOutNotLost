@@ -1,18 +1,11 @@
 # Roadmap
 
-What is open for MS3, due Thu 11/12 at 10:00 PM ET, as of 2026-11-05. Each item has one owner.
+What is open for MS3, due Thu 11/12 at 10:00 PM ET, as of 2026-11-07. Each item has one owner.
 Notes under an item come from a review of the repo on 11/1, from checks of HWG and the shipped
 model on 11/3, and from the training runs of 11/4, whose decisions and results are now in
 `experiments/`.
 
 - **Niles:**
-  - PR #25 (`printed`, `printtrain` and `train`, a draft built on PR #24's `hwg`): release it once
-    PR #24 merges, and merge both with a merge commit, not squash, since the experiment log cites
-    commits on their branches.
-    - Note: every run's results are in `experiments/2026-11-04-fine-tune.md`, and the decisions
-      behind them, as written before each run, in `experiments/2026-11-04-fine-tune-decisions.md`.
-      The fine-tune does not beat the shipped model under its rule, so the app keeps 0.14.0's
-      weights. HWG's validation writers and `printed` are spent: no new model is judged on them.
   - Package work after the training, not graded (`pdf-strikethrough-detect` 0.15.0 or later):
     - long thin pages that take minutes, in RapidOCR and in line finding (0.14.2 skips, with
       RapidOCR, a page more than 32 times as tall as it is wide; the app's narrow-page refusal
