@@ -125,7 +125,7 @@ curl $BASE/api/metrics
 
 ### `POST /api/detect`
 
-Detect struck-through words in a page scan or a PDF with `pdf-strikethrough-detect` 0.14.0 and its
+Detect struck-through words in a page scan or a PDF with `pdf-strikethrough-detect` 0.14.2 and its
 shipped model. A born-digital PDF page is read exactly from its drawings. A scanned page or image
 goes through RapidOCR word boxes, stroke geometry and StrikeNet. An image is read at the
 resolution its metadata gives, or 200 dpi if none; one claiming under 100 dpi (a camera's
