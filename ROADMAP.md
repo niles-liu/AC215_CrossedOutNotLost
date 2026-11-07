@@ -5,14 +5,6 @@ Notes under an item come from a review of the repo on 11/1, from checks of HWG a
 model on 11/3, from the training runs of 11/4 (in `experiments/`), and from a check of the repo and
 `ac215-group8` on 11/7.
 
-- **Niles:**
-  - Package work after the training, not graded (`pdf-strikethrough-detect` 0.15.0 or later):
-    - warnings as `{code, page, message}`;
-    - fine-tuned weights, with `train`'s builder and loader as public API and thresholds
-      recalibrated on crops the comparison didn't use, only once a fine-tune passes a rule on
-      writers no model has been judged on (MS4 at the earliest).
-      - Note: PREREG also allows training on bills from before G2's cutoff and on BRESSAY's
-        training split, which are more work.
 - **Wilson:** MS3's training, pipeline and serverless boxes (`milestone-guidelines/milestone3.md`).
   As of 11/7 none is started on `ac215-group8` (the Vertex AI, Secret Manager and Cloud Run APIs are
   off). MS2's `dvc push` is done.
@@ -54,14 +46,14 @@ model on 11/3, from the training runs of 11/4 (in `experiments/`), and from a ch
 - **All:** on Mon 11/9 each owner walks the other two through their part; run-through Tue 11/10;
   `milestone3` at `main`'s final commit on Wed 11/11, and its hash on Canvas by Thu 11/12.
 
-Moved to MS4, the frontend milestone: the upload worker, the text as reviewed in the export (each
-file's result saved with package 0.14.0's `page_words`, rebuilt with `render_text`) and a package
-release with fine-tuned weights, once a fine-tune proves better on writers no model has been judged
-on (Niles; MS3's did not); the whole review API (batch list, items, page images, decisions, undo,
-export) and its frontend, to the contract in `model/review.py` (Vivian); the upload flow pointed at
-the real `/api/detect`; `pytest-cov` toward MS4's 50%.
+Moved to MS4, the frontend milestone: the upload worker and the text as reviewed in the export
+(each file's result saved with package 0.14.0's `page_words`, rebuilt with `render_text`) (Niles);
+the whole review API (batch list, items, page images, decisions, undo, export) and its frontend, to
+the contract in `model/review.py` (Vivian); the upload flow pointed at the real `/api/detect`;
+`pytest-cov` toward MS4's 50%.
 
 Cut: Z0's hand-label audit. `src/labeling/` stays as tooling, though its README still reads as if
 the audit were owed. Also cut from MS3: a separate `score` stage (`train` scores both models, and
 MS5's deploy gate is where one belongs) and `train --smoke`'s self-drawn crops (`--limit` covers
-quick runs).
+quick runs). Also cut: a package release with fine-tuned weights, since MS3's fine-tune did not beat
+the shipped model.
