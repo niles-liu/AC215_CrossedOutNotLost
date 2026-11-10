@@ -33,6 +33,7 @@ dev = [
     { name = "mypy" },
     { name = "pdf-strikethrough-detect" },
     { name = "pytest" },
+    { name = "pyyaml" },
     { name = "ruff" },
 ]
 frontier = [
@@ -69,6 +70,7 @@ dev = [
     { name = "mypy", specifier = ">=1.11" },
     { name = "pdf-strikethrough-detect", specifier = "==0.14.2" },
     { name = "pytest", specifier = ">=8.0" },
+    { name = "pyyaml", specifier = ">=6.0.3" },
     { name = "ruff", specifier = "==0.16.10" },
 ]
 frontier = [

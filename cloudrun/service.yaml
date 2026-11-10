@@ -1,0 +1,63 @@
+# The API on Cloud Run (us-central1). deploy.sh and CI pin the image to a commit with sed before
+# `gcloud run services replace`, so :latest is never what runs.
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: climate-data-rescue
+  labels:
+    app: climate-data-rescue
+  annotations:
+    run.googleapis.com/ingress: all
+spec:
+  template:
+    metadata:
+      annotations:
+        # Scales to zero between requests; the first one after that waits for a cold start.
+        autoscaling.knative.dev/minScale: "0"
+        autoscaling.knative.dev/maxScale: "2"
+        # gen2 is a full Linux kernel, which the detection child processes (forkserver) rely on.
+        run.googleapis.com/execution-environment: gen2
+        run.googleapis.com/startup-cpu-boost: "true"
+    spec:
+      # Writes uploads to the bucket and reads the API key; deploy.sh grants both.
+      serviceAccountName: climate-data-rescue-run@ac215-group8.iam.gserviceaccount.com
+      # One detection at a time per worker plus a queue of two (app.py), so a fifth request is
+      # routed to another instance instead of waiting.
+      containerConcurrency: 4
+      # Detection gives up after 300 s (DETECT_TIMEOUT_S); the request outlives it.
+      timeoutSeconds: 600
+      containers:
+        - image: us-central1-docker.pkg.dev/ac215-group8/climate-data-rescue/app:latest
+          ports:
+            - name: http1
+              containerPort: 8000
+          resources:
+            # A scanned page peaks near 640 MiB over an idle ~230 MiB; 2Gi needs at least 1 CPU
+            # on Cloud Run, and the second CPU goes to OCR.
+            limits:
+              cpu: "2"
+              memory: 2Gi
+          env:
+            - name: APP_ENV
+              value: production
+            - name: LOG_LEVEL
+              value: info
+            - name: GCS_BUCKET
+              value: ac215-group8-climate-uploads
+            - name: CORS_ORIGINS
+              value: http://localhost:5173
+            # Resolved from Secret Manager when an instance starts; a new key version reaches the
+            # app at the next deploy (API.md, "Rotate the key").
+            - name: API_KEYS
+              valueFrom:
+                secretKeyRef:
+                  name: climate-data-rescue-api-keys
+                  key: latest
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 24

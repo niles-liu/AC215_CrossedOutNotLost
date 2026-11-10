@@ -1,0 +1,20 @@
+$ BASE=https://climate-data-rescue-407207039939.us-central1.run.app
+$ KEY=$(gcloud secrets versions access latest --secret climate-data-rescue-api-keys)
+
+$ curl $BASE/health
+{"status":"ok"}
+
+$ curl -X POST -F file=@page.jpg $BASE/api/detect          # no key
+{"detail":"Missing or invalid API key"}
+
+$ time curl -H "X-API-Key: $KEY" -F file=@page.jpg $BASE/api/detect > detect.json
+curl -s -H "X-API-Key: $KEY" -F file=@$S/page-2400.jpg $BASE/api/detect >   0.03s user 0.02s system 0% cpu 23.096 total
+
+$ python3 -c "..."   # summarise detect.json
+filename    page-2400.jpg
+page_count  1
+words       45
+struck      10 ['5', '3', '5', '99', '7', '3', '7', '99', '3', '5']
+clean_text  'PAGE\nNAVPERS 134 (REV, 1-44) DECK LOG-COLUMNAR SHEET CONFIDENTIAL\nLOG OF THE UNITED STATES SHIP TENNESSEE (Name) (Identi'...
+
+2026-11-10 02:36 UTC  Cloud Run, us-central1, ac215-group8
