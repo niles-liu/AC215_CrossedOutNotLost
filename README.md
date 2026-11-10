@@ -160,7 +160,8 @@ uv run --project src/pipeline/vertex python -m src.pipeline.vertex.submit --trai
 uv run --project src/pipeline/vertex python -m src.pipeline.vertex.submit --wait
 ```
 
-`submit` prints the run's console URL. The W&B key comes from the Secret Manager secret
+`submit` prints the run's console URL (`--tag <commit>` when HEAD has moved since the images were
+built). The W&B key comes from the Secret Manager secret
 `wandb-api-key`; the pipeline runs as `vertex-pipelines@ac215-group8.iam.gserviceaccount.com`.
 The run's `train/manifest.json` in GCS holds the W&B run's URL, and `train/metrics.json` the
 numbers, which also sit beside the Mac run's in the

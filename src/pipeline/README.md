@@ -277,7 +277,8 @@ uv run --project src/pipeline/vertex python -m src.pipeline.vertex.submit --trai
 uv run --project src/pipeline/vertex python -m src.pipeline.vertex.submit --wait
 ```
 
-`submit` compiles the pipeline for HEAD's images (`--tag` for another), names the run
+`submit` compiles the pipeline for HEAD's images (`--tag <commit>` when HEAD has moved since the
+build; Vertex refuses a run whose images don't exist), names the run
 `<date>-<short sha>` (`--run` for another), reads the W&B key from the Secret Manager secret
 `wandb-api-key` and passes it to `train` as a pipeline parameter, submits as
 `vertex-pipelines@ac215-group8.iam.gserviceaccount.com` and prints the console URL. The pipeline's
