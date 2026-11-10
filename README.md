@@ -167,8 +167,10 @@ The run's `train/manifest.json` in GCS holds the W&B run's URL, and `train/metri
 numbers, which also sit beside the Mac run's in the
 [experiment log](experiments/2026-11-04-fine-tune.md).
 
-**Evidence:** MS3's run is <!-- vertex-run -->; its W&B page is
-[`docs/evidence/wandb-train-run.png`](docs/evidence/wandb-train-run.png).
+**Evidence:** MS3's run is `2026-11-10-3ab73f9` (main's `3ab73f9` images, a smoke run with
+`--steps 0` first), under `gs://ac215-group8-pipeline-data/training/2026-11-10-3ab73f9/`; its W&B
+page is [`docs/evidence/wandb-train-run.png`](docs/evidence/wandb-train-run.png), and its numbers
+are in the [experiment log](experiments/2026-11-04-fine-tune.md).
 
 ## Deployment
 
