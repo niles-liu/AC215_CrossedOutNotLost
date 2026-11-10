@@ -254,6 +254,48 @@ or 2 with the reason when it refuses.
   `printtrain`'s differently. The pixel hashes in `crops.jsonl` record which crops a run used.
 - **Evidence:** `train`'s `manifest.json` holds the W&B run's URL under `wandb`.
 
+### Running it
+
+`src/pipeline/vertex/` holds the pipeline (`pipeline.py`, KFP v2), its submit script and the step
+wrapper, with its own `pyproject.toml` and `uv.lock` like the stages. `step.py` is layered onto
+each stage image (`vertex/Dockerfile`, which adds only `google-cloud-storage` to the image's system
+python); it runs the stage's own command unchanged on local disk, then moves the folder to GCS as
+one tar, `gs://ac215-group8-pipeline-data/training/<run>/<stage>.tar`, and `train` fetches its
+three inputs the same way, manifests included. `train` runs as a Vertex custom job
+(`CustomTrainingJobOp`) on an `e2-standard-4`; the data stages are pipeline steps with the same
+limits. Nothing is cached, so every submit runs all four.
+
+```bash
+# 1. The three images, built by Cloud Build for amd64 and tagged by commit (about 10 minutes)
+gcloud builds submit --config src/pipeline/vertex/cloudbuild.yaml \
+    --substitutions _TAG=$(git rev-parse HEAD) --project ac215-group8 .
+
+# 2. A smoke run: train --steps 0 scores the shipped model alone (ROADMAP allows no other flag)
+uv run --project src/pipeline/vertex python -m src.pipeline.vertex.submit --train-args "--steps 0" --wait
+
+# 3. The run itself, recipe 2 at train's defaults
+uv run --project src/pipeline/vertex python -m src.pipeline.vertex.submit --wait
+```
+
+`submit` compiles the pipeline for HEAD's images (`--tag <commit>` when HEAD has moved since the
+build; Vertex refuses a run whose images don't exist), names the run
+`<date>-<short sha>` (`--run` for another), reads the W&B key from the Secret Manager secret
+`wandb-api-key` and passes it to `train` as a pipeline parameter, submits as
+`vertex-pipelines@ac215-group8.iam.gserviceaccount.com` and prints the console URL. The pipeline's
+own artifacts go under `gs://ac215-group8-pipeline-data/vertex/`. `train`'s nine files also land
+unpacked under `training/<run>/train/`, so `metrics.json` and `manifest.json` (with the W&B run's
+URL under `wandb`) can be read without the tar:
+
+```bash
+gsutil cat gs://ac215-group8-pipeline-data/training/<run>/train/manifest.json
+```
+
+The service account needs `roles/aiplatform.user` and `roles/artifactregistry.reader` on the
+project, `roles/storage.objectAdmin` on the pipeline bucket and `roles/iam.serviceAccountUser` on
+itself, which is how `ac215-group8` has it. The test suite covers the wrapper and the compiled
+pipeline without Google Cloud:
+`uv run --project src/pipeline/vertex pytest tests/pipeline/test_vertex.py`.
+
 Checked on 11/5 at `cbd03f2`, on this Mac emulating amd64:
 
 - **The images** built from a clean export. `train`'s default command parses to recipe 2, its torch

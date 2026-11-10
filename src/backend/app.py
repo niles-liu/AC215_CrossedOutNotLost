@@ -62,6 +62,13 @@ app = FastAPI(
     description="Strikethrough detection and review API for scanned and photographed documents.",
     version="0.1.0",
     lifespan=lifespan,
+    servers=[
+        {
+            "url": "https://climate-data-rescue-407207039939.us-central1.run.app",
+            "description": "Cloud Run",
+        },
+        {"url": "http://localhost:8000", "description": "Local dev"},
+    ],
 )
 
 

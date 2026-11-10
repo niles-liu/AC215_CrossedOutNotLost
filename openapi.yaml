@@ -1,0 +1,425 @@
+openapi: 3.1.0
+info:
+  title: Climate Data Rescue
+  description: Strikethrough detection and review API for scanned and photographed documents.
+  version: 0.1.0
+servers:
+- url: https://climate-data-rescue-407207039939.us-central1.run.app
+  description: Cloud Run
+- url: http://localhost:8000
+  description: Local dev
+paths:
+  /health:
+    get:
+      summary: Health
+      operationId: health_health_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+  /api/metrics:
+    get:
+      summary: Metrics
+      operationId: metrics_api_metrics_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BenchmarkResponse'
+  /api/detect:
+    post:
+      summary: Detect struck-through words in a scan or PDF
+      operationId: detect_api_detect_post
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Body_detect_api_detect_post'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetectResult'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - APIKeyHeader: []
+  /api/upload:
+    post:
+      summary: Upload
+      operationId: upload_api_upload_post
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Body_upload_api_upload_post'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Batch'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - APIKeyHeader: []
+components:
+  schemas:
+    Batch:
+      properties:
+        id:
+          type: string
+          title: Id
+        name:
+          type: string
+          title: Name
+        project:
+          type: string
+          title: Project
+        pages:
+          type: integer
+          title: Pages
+        status:
+          type: string
+          enum:
+          - processing
+          - ready
+          - failed
+          title: Status
+        processed:
+          type: number
+          maximum: 1.0
+          minimum: 0.0
+          title: Processed
+        autoAccepted:
+          type: integer
+          title: Autoaccepted
+        queued:
+          type: integer
+          title: Queued
+        error:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Error
+      type: object
+      required:
+      - id
+      - name
+      - project
+      - pages
+      - status
+      - processed
+      - autoAccepted
+      - queued
+      title: Batch
+    BenchmarkResponse:
+      properties:
+        benchmark:
+          type: string
+          title: Benchmark
+        date:
+          type: string
+          title: Date
+        dataset:
+          type: string
+          title: Dataset
+        num_pages:
+          type: integer
+          title: Num Pages
+        models:
+          items:
+            $ref: '#/components/schemas/ModelMetrics'
+          type: array
+          title: Models
+      type: object
+      required:
+      - benchmark
+      - date
+      - dataset
+      - num_pages
+      - models
+      title: BenchmarkResponse
+    Body_detect_api_detect_post:
+      properties:
+        file:
+          type: string
+          contentMediaType: application/octet-stream
+          title: File
+      type: object
+      required:
+      - file
+      title: Body_detect_api_detect_post
+    Body_upload_api_upload_post:
+      properties:
+        files:
+          items:
+            type: string
+            contentMediaType: application/octet-stream
+          type: array
+          title: Files
+      type: object
+      required:
+      - files
+      title: Body_upload_api_upload_post
+    DetectResult:
+      properties:
+        filename:
+          type: string
+          title: Filename
+        page_count:
+          type: integer
+          title: Page Count
+        page_sources:
+          items:
+            type: string
+            enum:
+            - native
+            - scanned
+            - blank
+          type: array
+          title: Page Sources
+        words:
+          items:
+            $ref: '#/components/schemas/StruckWord'
+          type: array
+          title: Words
+        passages:
+          items:
+            $ref: '#/components/schemas/Passage'
+          type: array
+          title: Passages
+        markdown:
+          type: string
+          title: Markdown
+        clean_text:
+          type: string
+          title: Clean Text
+        warnings:
+          items:
+            type: string
+          type: array
+          title: Warnings
+      type: object
+      required:
+      - filename
+      - page_count
+      - page_sources
+      - words
+      - passages
+      - markdown
+      - clean_text
+      - warnings
+      title: DetectResult
+      example:
+        clean_text: 'Barometer
+
+          Pressure'
+        filename: page.png
+        markdown: 'Barometer ~~Thermometer~~
+
+          Pressure'
+        page_count: 1
+        page_sources:
+        - scanned
+        passages:
+        - bbox_frac:
+          - 0.535
+          - 0.2255
+          - 0.898
+          - 0.451
+          page: 1
+          text: Thermometer
+        warnings: []
+        words:
+        - bbox_frac:
+          - 0.535
+          - 0.2255
+          - 0.898
+          - 0.451
+          chars: Thermometer
+          confidence: 1.0
+          final: true
+          page: 1
+          partial: false
+          text: Thermometer
+    HTTPValidationError:
+      properties:
+        detail:
+          items:
+            $ref: '#/components/schemas/ValidationError'
+          type: array
+          title: Detail
+      type: object
+      title: HTTPValidationError
+    ModelMetrics:
+      properties:
+        name:
+          type: string
+          title: Name
+        provider:
+          type: string
+          title: Provider
+        type:
+          type: string
+          title: Type
+        accuracy:
+          type: number
+          title: Accuracy
+        f1_score:
+          type: number
+          title: F1 Score
+        precision:
+          type: number
+          title: Precision
+        recall:
+          type: number
+          title: Recall
+        latency_ms:
+          type: number
+          title: Latency Ms
+        cost_per_1k_pages:
+          type: number
+          title: Cost Per 1K Pages
+      type: object
+      required:
+      - name
+      - provider
+      - type
+      - accuracy
+      - f1_score
+      - precision
+      - recall
+      - latency_ms
+      - cost_per_1k_pages
+      title: ModelMetrics
+    Passage:
+      properties:
+        page:
+          type: integer
+          title: Page
+          description: Counts from 1
+        text:
+          type: string
+          title: Text
+        bbox_frac:
+          prefixItems:
+          - type: number
+          - type: number
+          - type: number
+          - type: number
+          type: array
+          maxItems: 4
+          minItems: 4
+          title: Bbox Frac
+      type: object
+      required:
+      - page
+      - text
+      - bbox_frac
+      title: Passage
+    StruckWord:
+      properties:
+        page:
+          type: integer
+          title: Page
+          description: Counts from 1
+        text:
+          type: string
+          title: Text
+        chars:
+          type: string
+          title: Chars
+        bbox_frac:
+          prefixItems:
+          - type: number
+          - type: number
+          - type: number
+          - type: number
+          type: array
+          maxItems: 4
+          minItems: 4
+          title: Bbox Frac
+        partial:
+          type: boolean
+          title: Partial
+        final:
+          type: boolean
+          title: Final
+        confidence:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Confidence
+          description: StrikeNet's probability on a scanned page; null on a born-digital page, where a
+            strike is exact, or for a word too small to score
+      type: object
+      required:
+      - page
+      - text
+      - chars
+      - bbox_frac
+      - partial
+      - final
+      - confidence
+      title: StruckWord
+      example:
+        bbox_frac:
+        - 0.535
+        - 0.2255
+        - 0.898
+        - 0.451
+        chars: Thermometer
+        confidence: 1.0
+        final: true
+        page: 1
+        partial: false
+        text: Thermometer
+    ValidationError:
+      properties:
+        loc:
+          items:
+            anyOf:
+            - type: string
+            - type: integer
+          type: array
+          title: Location
+        msg:
+          type: string
+          title: Message
+        type:
+          type: string
+          title: Error Type
+        input:
+          title: Input
+        ctx:
+          type: object
+          title: Context
+      type: object
+      required:
+      - loc
+      - msg
+      - type
+      title: ValidationError
+  securitySchemes:
+    APIKeyHeader:
+      type: apiKey
+      in: header
+      name: X-API-Key

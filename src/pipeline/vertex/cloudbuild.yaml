@@ -1,0 +1,45 @@
+# The three training-stage images for Vertex AI (printtrain runs from printed's), each with the
+# step wrapper layered on, tagged by commit beside the app's image:
+#   gcloud builds submit --config src/pipeline/vertex/cloudbuild.yaml \
+#       --substitutions _TAG=$(git rev-parse HEAD) .
+substitutions:
+  _REPO: us-central1-docker.pkg.dev/ac215-group8/climate-data-rescue
+  _TAG: latest
+options:
+  machineType: E2_HIGHCPU_8
+timeout: 2400s
+steps:
+  - id: base-hwg
+    name: gcr.io/cloud-builders/docker
+    args: [build, -f, src/pipeline/hwg/Dockerfile, -t, base-hwg, .]
+    waitFor: ["-"]
+  - id: base-printed
+    name: gcr.io/cloud-builders/docker
+    args: [build, -f, src/pipeline/printed/Dockerfile, -t, base-printed, .]
+    waitFor: ["-"]
+  - id: base-train
+    name: gcr.io/cloud-builders/docker
+    args: [build, -f, src/pipeline/train/Dockerfile, -t, base-train, .]
+    waitFor: ["-"]
+  - id: hwg
+    name: gcr.io/cloud-builders/docker
+    args:
+      [build, -f, src/pipeline/vertex/Dockerfile, --build-arg, BASE=base-hwg,
+       -t, "${_REPO}/pipeline-hwg:${_TAG}", .]
+    waitFor: [base-hwg]
+  - id: printed
+    name: gcr.io/cloud-builders/docker
+    args:
+      [build, -f, src/pipeline/vertex/Dockerfile, --build-arg, BASE=base-printed,
+       -t, "${_REPO}/pipeline-printed:${_TAG}", .]
+    waitFor: [base-printed]
+  - id: train
+    name: gcr.io/cloud-builders/docker
+    args:
+      [build, -f, src/pipeline/vertex/Dockerfile, --build-arg, BASE=base-train,
+       -t, "${_REPO}/pipeline-train:${_TAG}", .]
+    waitFor: [base-train]
+images:
+  - "${_REPO}/pipeline-hwg:${_TAG}"
+  - "${_REPO}/pipeline-printed:${_TAG}"
+  - "${_REPO}/pipeline-train:${_TAG}"
