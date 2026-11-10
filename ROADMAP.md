@@ -1,42 +1,47 @@
 # Roadmap
 
-What is open for MS3, due Thu 11/12 at 10:00 PM ET, as of 2026-11-07. Each item has one owner.
+What is open for MS3, due Thu 11/12 at 10:00 PM ET, as of 2026-11-09. Each item has one owner.
 Notes under an item come from a review of the repo on 11/1, from checks of HWG and the shipped
 model on 11/3, from the training runs of 11/4 (in `experiments/`), and from a check of the repo and
-`ac215-group8` on 11/7.
+`ac215-group8` on 11/7, and from Wilson's Cloud Run and Vertex work of 11/9.
 
-- **Wilson:** MS3's training, pipeline and serverless boxes (`milestone-guidelines/milestone3.md`).
-  As of 11/7 none is started on `ac215-group8` (the Vertex AI, Secret Manager and Cloud Run APIs are
-  off). MS2's `dvc push` is done.
-  - **Training on Vertex AI, by Sun 11/8:** one Vertex AI Pipelines run of `hwg`, `printed` and
-    `printtrain` → `train`, with `train` as a Vertex custom job, logged to W&B online (the team's
-    key in Secret Manager). That one run is the evidence for both the custom job and the pipeline.
-    The stages are done and checked in their images; `src/pipeline/README.md`'s "The training
-    stages on Vertex AI" has what each step needs.
-    - Note: the run repeats recipe 2's verdict run and decides nothing, so it runs once, and again
-      only after a crash before `metrics.json` is written. A smoke run may pass `train` `--steps 0`
-      and no other flag. Don't change a stage's code or `train`'s defaults; HWG's split and the
-      seeds are fixed (CLAUDE.md, "Held-out data"). Ask Niles if a stage exits 2 for a reason its
-      message doesn't fix, or fails some other way.
-  - **Cloud Run serving the API, by Sun 11/8,** reachable by the TF with the same API key as GKE.
-    GKE keeps serving beside it.
-  - **Evidence and README, by Mon 11/9,** for the walkthrough: screenshots in `docs/evidence/`,
-    linked from README, of the W&B run and of a `curl` against Cloud Run (the key never on
-    screen); README sections on reproducing a training run, running the ML pipeline, and deploying
-    and redeploying to Cloud Run; Cloud Run's logs in `MONITORING.md`.
-    - Note: PR #26 rewrites README's Deployment paragraph (`app:app` becomes
-      `src.backend.app:app`), so build on it once #26 merges.
+- **Wilson:** MS3's training, pipeline and serverless boxes (`milestone-guidelines/milestone3.md`),
+  all three done on 11/9 (PR #28, merged; README's "Training on Vertex AI" and "Deployment").
+  - **Training on Vertex AI, done 11/9:** one Vertex AI Pipelines run, `2026-11-10-3ab73f9`, of
+    `hwg`, `printed` and `printtrain` → `train` as a Vertex custom job (`e2-standard-4`, CPU),
+    logged to W&B online with the team's key from Secret Manager (`wandb-api-key`), after a smoke
+    run with `--steps 0`. The stages ran unchanged behind `src/pipeline/vertex/step.py`; its
+    outputs are under `gs://ac215-group8-pipeline-data/training/2026-11-10-3ab73f9/`, its numbers
+    beside the Mac run's in `experiments/2026-11-04-fine-tune.md`. Commands in
+    `src/pipeline/README.md`, "The training stages on Vertex AI".
+  - **Cloud Run serving the API, done 11/9,** at
+    `https://climate-data-rescue-407207039939.us-central1.run.app` with the same API key, now in
+    Secret Manager (`climate-data-rescue-api-keys`). Wilson chose to replace GKE rather than keep
+    it beside Cloud Run: CI deploys `cloudrun/service.yaml` on every push to `main`, and the GKE
+    cluster and its IP were deleted on 11/9 once Cloud Run passed its curl check (`k8s/` stays as
+    MS2's history).
+  - **Evidence and README, done 11/9 but for two screenshots:** `docs/evidence/cloud-run-curl.txt`
+    is the curl transcript; Wilson adds `docs/evidence/cloud-run-curl.png` (the Terminal window
+    is open) and `docs/evidence/wandb-train-run.png` (the run's W&B page, linked from the
+    experiment log), both already linked from README. README has the Vertex, pipeline and Cloud
+    Run sections; `MONITORING.md` has Cloud Run's logs; `API.md` the Cloud Run URL; `openapi.yaml`
+    the API's document.
+    - Note: PR #26's README conflict is in "Changes since MS2", Secrets and Deployment; take
+      `main`'s bullets (they include #26's "Experiment tracking" one and `src.backend.app:app`)
+      and #26's "Run the app locally" section.
 - **Vivian:**
   - PR #26, the benchmark tab: its review
     (https://github.com/niles-liu/AC215_CrossedOutNotLost/pull/26#pullrequestreview-5814004003)
     asks for three changes. Swap the three package rows for the `P-app:0.14.2@18d29e2` rows at
-    `df1323e`; keep Cloud Run in README's TBD line; and in its one README conflict, take `main`'s
-    "Working API" line. Then merge it, by Sun 11/8.
+    `df1323e`; drop its TBD line, since `main`'s "Changes since MS2" now has Cloud Run and Vertex
+    (see Wilson's note above for the README conflicts); and take `main`'s "Working API" line. Then
+    merge it, by Sun 11/8.
   - A clean-checkout check on her laptop of README's MS3 sections: the tests, the app with no
     cloud credentials and the pipeline. Fix the docs, or file what breaks, by Mon 11/9.
     - Note: PR #26 adds README's "Run the app locally"; check it as written.
-  - The MS3 deck (`docs/slides/ms3/`), and README's "Changes since MS2", whose TBD line she updates
-    as Wilson's items land. Owners send her their figures and numbers by Sun 11/8.
+  - The MS3 deck (`docs/slides/ms3/`). README's "Changes since MS2" is current as of 11/9 (Wilson's
+    items landed). Owners send her their figures and numbers by Sun 11/8; Wilson's are the Vertex
+    run's section of the experiment log and `docs/evidence/`.
     - Note: `docs/slides/ms3/` is empty; `ms2/main.tex` is the template. "Changes since MS2"
       compares against `milestone2` (34d5313): `git diff --stat origin/milestone2 main`.
     - Note: the fine-tune's results are in `experiments/2026-11-04-fine-tune.md`, as the MS2 deck

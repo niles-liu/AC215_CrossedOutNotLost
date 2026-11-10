@@ -311,3 +311,12 @@ Checked on 11/5 at `cbd03f2`, on this Mac emulating amd64:
 
 Training at full size in a container is left to the evidence run itself, the one rerun recipe 2's
 plan allows.
+
+Run on 11/9 from main's `3ab73f9` images, after a smoke run with `--steps 0` (`smoke3-3ab73f9`): the
+run `2026-11-10-3ab73f9` succeeded end to end. The data steps took 1 to 4 minutes each, mostly
+Vertex's provisioning (`hwg` wrote its 418 MB tar without a download retry), and `train` 13 minutes
+on the `e2-standard-4` with torch at 2 threads, download and upload included. Its `metrics.json`
+matches the Mac's verdict run on every count, down to `p_hi` 0.654 and the one failing clause,
+while its ONNX differs in its bits; the
+[experiment log](../../experiments/2026-11-04-fine-tune.md#the-verdict-run-on-vertex-ai-119) has
+the numbers and the W&B run.
