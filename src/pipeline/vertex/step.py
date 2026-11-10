@@ -7,11 +7,12 @@ tars, manifests included, since it checks every crop against the hash its stage 
 nine output files also go up unpacked, under `<run>/train/`, for browsing. The stage's exit code
 is this script's (0 done, 2 a refusal, anything else a bug).
 
-    python3 /app/vertex_step.py hwg --run gs://bucket/training/2026-11-09-abc1234
-    python3 /app/vertex_step.py train --run gs://... [--] [--steps 0]
+    /usr/local/bin/python3 /app/vertex_step.py hwg --run gs://bucket/training/2026-11-09-abc1234
+    /usr/local/bin/python3 /app/vertex_step.py train --run gs://... [--] [--steps 0]
 
-Runs with the stage image's system python, which has only google-cloud-storage added; the
-stage itself runs in its own venv, the image's `python`.
+Runs with the stage image's system python, named in full since the stage venv's `python3` is
+first on PATH; only google-cloud-storage is added to it. The stage itself runs in its venv, the
+image's `python`.
 """
 
 import argparse

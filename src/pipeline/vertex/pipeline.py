@@ -15,6 +15,9 @@ from kfp import dsl
 PROJECT = "ac215-group8"
 REGION = "us-central1"
 REPO = f"{REGION}-docker.pkg.dev/{PROJECT}/climate-data-rescue"
+# The image's system python, which has google-cloud-storage; the stage venv is first on PATH and
+# has a `python3` of its own, so a bare `python3` would run the wrapper without it.
+PYTHON = "/usr/local/bin/python3"
 STEP = "/app/vertex_step.py"
 # The stages run on CPU; e2-standard-4 has the 16 GB that holds hwg's zip and train's 1.9 GB peak
 # with room, and torch's threads use the four cores.
@@ -36,7 +39,7 @@ def make_pipeline(tag: str) -> Any:
     def hwg(run: str, git_commit: str) -> dsl.ContainerSpec:
         return dsl.ContainerSpec(
             image=hwg_image,
-            command=["env", f"GIT_COMMIT={git_commit}", "python3", STEP],
+            command=["env", f"GIT_COMMIT={git_commit}", PYTHON, STEP],
             args=["hwg", "--run", run],
         )
 
@@ -44,7 +47,7 @@ def make_pipeline(tag: str) -> Any:
     def printed(run: str, git_commit: str) -> dsl.ContainerSpec:
         return dsl.ContainerSpec(
             image=printed_image,
-            command=["env", f"GIT_COMMIT={git_commit}", "python3", STEP],
+            command=["env", f"GIT_COMMIT={git_commit}", PYTHON, STEP],
             args=["printed", "--run", run],
         )
 
@@ -52,7 +55,7 @@ def make_pipeline(tag: str) -> Any:
     def printtrain(run: str, git_commit: str) -> dsl.ContainerSpec:
         return dsl.ContainerSpec(
             image=printed_image,
-            command=["env", f"GIT_COMMIT={git_commit}", "python3", STEP],
+            command=["env", f"GIT_COMMIT={git_commit}", PYTHON, STEP],
             args=["printtrain", "--run", run],
         )
 
@@ -84,7 +87,7 @@ def make_pipeline(tag: str) -> Any:
                     "replica_count": 1,
                     "container_spec": {
                         "image_uri": train_image,
-                        "command": ["python3", STEP],
+                        "command": [PYTHON, STEP],
                         # train_args is one word to the wrapper, which splits it like a shell.
                         "args": ["train", "--run", run, "--", train_args],
                         # Vertex can't inject a secret as an environment variable, so submit.py

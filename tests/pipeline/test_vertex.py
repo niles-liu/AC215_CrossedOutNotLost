@@ -104,5 +104,14 @@ def test_pipeline_compiles_with_four_steps(tmp_path):
     text = path.read_text()
     assert f"{repo}/pipeline-train:abc1234" in text
     assert "WANDB_API_KEY" in text
+    # The data steps call the wrapper with the system python by its full path; so does the custom
+    # job's container, which the launcher executor carries in its worker_pool_specs argument.
+    steps = [c["container"] for c in spec["deploymentSpec"]["executors"].values()]
+    data_steps = [c for c in steps if "/pipeline-" in c["image"]]
+    assert len(data_steps) == 3
+    assert all(
+        c["command"][-2:] == ["/usr/local/bin/python3", "/app/vertex_step.py"] for c in data_steps
+    )
+    assert text.count("/usr/local/bin/python3") >= 4
     for task in tasks.values():
         assert task["cachingOptions"] == {}
