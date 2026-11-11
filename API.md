@@ -98,36 +98,57 @@ curl $BASE/health
 
 ### `GET /api/metrics`
 
-Returns benchmark results comparing model performance on the strikethrough detection task. For
-now these are placeholder numbers from `src/backend/sample_metrics.json`, not measured results.
+Returns the frontier benchmark's results for the benchmark tab: the package the app runs and four
+frontier models, each on US Senate bills (G2) and handwriting (G5). The numbers come from
+`src/backend/benchmark.json`, copied from the benchmark's `results.csv` tables with their column
+names; RESULTS.md on the `frontier-benchmark-b1` branch defines each one.
 
 **Example**
 ```bash
 curl $BASE/api/metrics
 ```
 
-**Response** `200` — `BenchmarkResponse`
+**Response** `200` — `BenchmarkResponse` (shortened: one set, one row, two notes)
 ```json
 {
-  "benchmark": "Climate Data Rescue - Strikethrough Detection",
-  "date": "2026-10-15",
-  "dataset": "NARA Ship Logbook Scans (dry-bulb temperature column)",
-  "num_pages": 500,
+  "benchmark": "Frontier benchmark, results 2",
+  "source": "benchmarks/frontier/results/test/results.csv and results/p-app/results.csv on the frontier-benchmark-b1 branch at df1323e; RESULTS.md defines each column",
+  "date": "2026-11-07",
+  "sets": [
+    {
+      "id": "G5",
+      "name": "Handwriting",
+      "description": "143 handwritten pages of Brazilian Portuguese essays from BRESSAY's test split",
+      "pages": 143,
+      "struck": 828
+    }
+  ],
+  "notes": ["Rates are shares of sub-tokens: ...", "$ / 1,000 pages is at list price; ..."],
   "models": [
     {
-      "name": "Fine-tuned CNN (HWG)",
-      "provider": "Ours",
-      "type": "fine_tuned_cnn",
-      "accuracy": 91.2,
-      "f1_score": 0.923,
-      "precision": 0.934,
-      "recall": 0.912,
-      "latency_ms": 52,
-      "cost_per_1k_pages": 0.0
+      "system": "Claude Opus 5.5",
+      "provider": "Anthropic",
+      "kind": "frontier",
+      "setting": "R2 on C2",
+      "arm": "opus-5-5:R2:C2",
+      "set": "G5",
+      "unmarked": 0.2741545893719807,
+      "leakage": 0.10024154589371981,
+      "over_marked": 0.0018517883474503617,
+      "over_absent": 0.0058125578683858575,
+      "f1": 0.782042940793754,
+      "usd_per_1000_list": 34.28527272727273,
+      "s_per_page": 11.2
     }
   ]
 }
 ```
+
+- Each row in `models` is one system on one set, so a row is identified by `arm` and `set`
+  together.
+- `unmarked` (misses), `leakage`, `over_marked` and `over_absent` are shares of sub-tokens, and
+  `f1` is struck-word F1, each from 0 to 1. `usd_per_1000_list` is at list price.
+- `kind` is `package` or `frontier`.
 
 ---
 

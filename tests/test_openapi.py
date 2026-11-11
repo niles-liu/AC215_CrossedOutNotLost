@@ -19,7 +19,7 @@ def test_openapi_yaml_matches_the_app():
 
 def test_document_is_the_app_spec():
     spec = yaml.safe_load(document())
-    assert spec["info"]["title"] == "Climate Data Rescue"
+    assert spec["info"]["title"] == "Crossed Out, Not Lost"
     assert {"/health", "/api/metrics", "/api/detect", "/api/upload"} <= set(spec["paths"])
     assert spec["servers"][0]["url"].startswith("https://climate-data-rescue-")
     assert "APIKeyHeader" in spec["components"]["securitySchemes"]

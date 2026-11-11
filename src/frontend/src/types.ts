@@ -1,20 +1,33 @@
-export interface ModelMetrics {
+export interface BenchmarkSet {
+  id: string;
   name: string;
+  description: string;
+  pages: number;
+  struck: number;
+}
+
+export interface ModelMetrics {
+  system: string;
   provider: string;
-  type: string;
-  accuracy: number;
-  f1_score: number;
-  precision: number;
-  recall: number;
-  latency_ms: number;
-  cost_per_1k_pages: number;
+  kind: "package" | "frontier";
+  setting: string;
+  arm: string;
+  set: string;
+  unmarked: number;
+  leakage: number;
+  over_marked: number;
+  over_absent: number;
+  f1: number;
+  usd_per_1000_list: number;
+  s_per_page: number;
 }
 
 export interface BenchmarkResponse {
   benchmark: string;
+  source: string;
   date: string;
-  dataset: string;
-  num_pages: number;
+  sets: BenchmarkSet[];
+  notes: string[];
   models: ModelMetrics[];
 }
 

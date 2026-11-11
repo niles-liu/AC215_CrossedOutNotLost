@@ -16,6 +16,8 @@ fine-tune did not ([its results](experiments/2026-11-04-fine-tune.md)).
   printed scans and PDFs, in place of ship logbooks alone.
 - **Working API:** `POST /api/detect` runs `pdf-strikethrough-detect` 0.14.2 on an uploaded scan or
   PDF and returns each word's verdict, the clean text and the deletions. See [API.md](API.md).
+- **Benchmark tab:** `/api/metrics` and the app's Benchmark tab show the frontier benchmark's
+  results 2 on G2 and G5, in place of MS2's placeholder numbers.
 - **Uploads and storage:** hardened, with the review contract for MS4 in `model/review.py`.
 - **Monitoring:** structured JSON logs to Cloud Logging, log-based metrics and a dashboard. See
   [MONITORING.md](MONITORING.md).
@@ -44,8 +46,30 @@ uv run ruff format --check .    # format
 uv run pytest                   # tests
 ```
 
-`uv sync --all-groups` also installs the `deploy` and `frontier` groups. Add a dependency with
-`uv add <pkg>`, or `uv add --group dev <pkg>` for a dev-only one.
+`uv sync --all-groups` installs every group, `frontier` and `tracking` included. Add a dependency
+with `uv add <pkg>`, or `uv add --group dev <pkg>` for a dev-only one.
+
+## Run the app locally
+
+The backend, from the repo root after the setup above:
+
+```bash
+uv run uvicorn src.backend.app:app --reload    # http://localhost:8000, interactive docs at /docs
+```
+
+The frontend, in a second terminal. It needs Node.js; run `corepack enable` once to get the pnpm
+version `package.json` pins.
+
+```bash
+cd src/frontend
+pnpm install
+pnpm dev                                       # http://localhost:5173, passes /api to port 8000
+```
+
+It needs no cloud credentials. Without `GCS_BUCKET`, uploads are saved under `_uploads/`
+(git-ignored), and without `API_KEYS`, detect and upload need no key. A scanned page takes a few
+seconds to detect on a laptop, the first after a start longer while the models load; a
+born-digital PDF page takes well under one.
 
 ## Secrets
 
@@ -115,6 +139,11 @@ baseline (Z0) scores the shipped model on annotated ship-logbook pages.
 ```bash
 GIT_COMMIT=$(git rev-parse HEAD) docker compose up --build
 ```
+
+Ingest downloads the 1.4 GB UoS dataset from Zenodo, so a first run takes about 6 minutes. If the
+download drops, ingest fails and the later stages never start; run the command again. Each stage
+writes to `data/<stage>/`, and evaluate's `metrics.json` and `hist.png` should match the copies in
+`samples/`.
 
 See [`src/pipeline/README.md`](src/pipeline/README.md) for stage details, data layout and local
 run commands. Pipeline data is versioned with DVC (GCS remote `gs://ac215-group8-pipeline-data`).

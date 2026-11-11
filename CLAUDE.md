@@ -41,8 +41,8 @@ Add deps with `uv add <pkg>` (core) or `uv add --group <group> <pkg>`.
 
 ## Project structure
 
-- `src/backend/` — Python FastAPI backend (`app.py`; `detection.py`, which `/api/detect` runs in a child process per file; `sample_metrics.json`)
-- `src/frontend/` — TypeScript React frontend (Vite, Chart.js); built output goes to `src/frontend/dist/`
+- `src/backend/` — Python FastAPI backend (`app.py`; `detection.py`, which `/api/detect` runs in a child process per file; `benchmark.json`, the benchmark tab's numbers)
+- `src/frontend/` — TypeScript React frontend (Vite); built output goes to `src/frontend/dist/`
 - `model/` — shared Pydantic data schemas (`metrics.py`; `review.py` and `detect.py`, which mirror `src/frontend/src/types.ts` key for key, pinned by `tests/test_contract.py`)
 - `src/pipeline/` — the data pipeline, one container per stage (ingest, preprocess, baseline Z0, evaluate), each with its own `pyproject.toml`, `uv.lock` and `Dockerfile`; orchestrated by `docker-compose.yml` at the root; stage contract and run commands in its `README.md`. The training stages (`hwg`, `printed`, `printtrain`, `train`) chain on Vertex AI Pipelines through `src/pipeline/vertex/` (KFP pipeline, submit script, the in-container step wrapper and its Cloud Build config)
 - `src/labeling/` — Label Studio tooling for hand labels; Z0's audit, its one project, was cut, so nothing is owed

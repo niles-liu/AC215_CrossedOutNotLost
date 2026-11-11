@@ -58,7 +58,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(
-    title="Climate Data Rescue",
+    title="Crossed Out, Not Lost",
     description="Strikethrough detection and review API for scanned and photographed documents.",
     version="0.1.0",
     lifespan=lifespan,
@@ -165,7 +165,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-_metrics_raw = json.loads((Path(__file__).parent / "sample_metrics.json").read_text())
+_metrics_raw = json.loads((Path(__file__).parent / "benchmark.json").read_text(encoding="utf-8"))
 _metrics = BenchmarkResponse.model_validate(_metrics_raw)
 
 store = make_storage()
