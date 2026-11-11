@@ -19,15 +19,16 @@ dev = [
     "pytest>=8.0",
     "mypy>=1.11",
     "httpx>=0.27",
-    "pdf-strikethrough-detect==0.14.0",
+    "pdf-strikethrough-detect==0.14.2",
     "dvc[gs]>=3.50",
+    "pyyaml>=6.0.3",
 ]
 deploy = [
     "gunicorn>=22.0",
     "uvicorn>=0.30",
     "fastapi>=0.115",
     "google-cloud-storage>=3.17.1",
-    "pdf-strikethrough-detect[rapidocr]==0.14.0",
+    "pdf-strikethrough-detect[rapidocr]==0.14.2",
     "python-multipart>=0.0.32",
 ]
 frontier = [
@@ -57,8 +58,9 @@ quote-style = "double"
 
 [tool.mypy]
 ignore_missing_imports = true
-# Local, untracked: held-out benchmark data and personal scratch.
-exclude = ["^benchmarks/frontier/data/", "^scratch/"]
+# Local, untracked: held-out benchmark data and personal scratch. Then G0's generator, kept byte for
+# byte as committed on frontier-benchmark-b1 (printed checks its sha256).
+exclude = ["^benchmarks/frontier/data/", "^scratch/", "^src/pipeline/printed/g0\\.py$"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

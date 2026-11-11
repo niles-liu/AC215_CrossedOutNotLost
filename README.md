@@ -7,13 +7,14 @@ and PDFs. The app highlights crossed-out words, returns the clean text with the 
 and sends the words it is unsure of to human review. Detection builds on
 [`pdf-strikethrough-detect`](https://pypi.org/project/pdf-strikethrough-detect/), an open-source
 package by Niles Liu, installed from PyPI. The project fine-tunes its strike model on handwriting
-and ships the result through a package release.
+and would ship the result through a package release once it beats the shipped model, which MS3's
+fine-tune did not ([its results](experiments/2026-11-04-fine-tune.md)).
 
 ## Changes since MS2
 
 - **Direction:** strikethrough-aware document reading, handwritten notes and drafts first, then
   printed scans and PDFs, in place of ship logbooks alone.
-- **Working API:** `POST /api/detect` runs `pdf-strikethrough-detect` 0.14.0 on an uploaded scan or
+- **Working API:** `POST /api/detect` runs `pdf-strikethrough-detect` 0.14.2 on an uploaded scan or
   PDF and returns each word's verdict, the clean text and the deletions. See [API.md](API.md).
 - **Uploads and storage:** hardened, with the review contract for MS4 in `model/review.py`.
 - **Monitoring:** structured JSON logs to Cloud Logging, log-based metrics and a dashboard. See
@@ -21,8 +22,13 @@ and ships the result through a package release.
 - **Labelling:** Label Studio for hand labels, with its images in GCS (`src/labeling/`).
 - **Experiment tracking:** training runs log to Weights & Biases. See
   [Experiment Tracking](#experiment-tracking).
-- **TBD by Sun 11/8:** the Vertex AI training job and the Vertex AI Pipelines workflow, each with
-  how to reproduce it.
+- **Training on Vertex AI:** the fine-tune's four stages (`hwg`, `printed`, `printtrain` →
+  `train`) run as one Vertex AI Pipelines run, with `train` a Vertex custom job logged to W&B. See
+  [Training on Vertex AI](#training-on-vertex-ai) and the evidence in [`docs/evidence/`](docs/evidence/).
+- **Cloud Run:** the API and the web app serve from Cloud Run at
+  `https://climate-data-rescue-407207039939.us-central1.run.app`, deployed by CI from
+  `cloudrun/service.yaml`; MS2's GKE cluster was retired. See [Deployment](#deployment).
+- **API document:** the OpenAPI spec is committed as [`openapi.yaml`](openapi.yaml).
 
 ## Setup
 
@@ -67,39 +73,47 @@ born-digital PDF page takes well under one.
 
 Copy `.env.example` to `.env` and fill it in; `.env` is git-ignored. Credential files, such as a
 GCP service-account JSON, go in a `secrets/` folder beside the repo, never inside it. In
-Kubernetes, secrets go in the `climate-data-rescue-secrets` Secret and other settings in
-`k8s/configmap.yaml`.
+production, secrets go in Secret Manager (`climate-data-rescue-api-keys`, `wandb-api-key`) and
+other settings as environment variables in `cloudrun/service.yaml`.
 
 ## Project Structure
 
 ```
 AC215_CrossedOutNotLost/
   benchmarks/frontier/    # Frontier-model benchmark plan
+  cloudrun/               # Cloud Run service spec, what deploy.sh and CI apply
   docker-compose.yml      # Pipeline orchestration (ingest → preprocess → baseline → evaluate)
+  docs/evidence/          # MS3's screenshots: the W&B run, a curl against Cloud Run
   docs/slides/            # Milestone presentation decks (Beamer), one folder per milestone
-  experiments/            # Pipeline experiment logs
-  k8s/                    # Kubernetes manifests (GKE)
+  experiments/            # Experiment logs: Z0, and the fine-tune's results and decisions
+  k8s/                    # MS2's GKE manifests, retired 11/9 (Cloud Run serves the API)
   milestone-guidelines/   # AC215 course milestone requirements
   model/                  # Shared Pydantic schemas (metrics, review contract)
   samples/                # One-page pipeline run artifacts
   src/backend/            # FastAPI backend (detection, uploads, review, metrics, health)
   src/frontend/           # React + Vite frontend (batch, review, export, benchmark tabs)
   src/labeling/           # Label Studio tasks and labels for hand labelling
-  src/pipeline/           # Data pipeline stages, one container per stage
+  src/pipeline/           # Data pipeline stages, one container per stage; vertex/ chains the training ones
   tests/                  # Test suite
+  openapi.yaml            # The API's OpenAPI document, pinned to the app by a test
   ROADMAP.md              # Open work for the current milestone, by owner
 ```
 
 ## API
 
-The backend exposes a REST API for strikethrough detection and review. Interactive docs are available at
-`/docs` when the server is running. See [API.md](API.md) for endpoint details, schemas, and
-curl examples.
+The backend exposes a REST API for strikethrough detection and review, served from Cloud Run at
+`https://climate-data-rescue-407207039939.us-central1.run.app` (interactive docs at `/docs`) and
+locally on port 8000. `POST /api/detect` and `POST /api/upload` need an `X-API-Key` header; the key
+is in Secret Manager (`gcloud secrets versions access latest --secret climate-data-rescue-api-keys`).
+See [API.md](API.md) for endpoints, schemas and curl examples, and [`openapi.yaml`](openapi.yaml)
+for the OpenAPI document. [`docs/evidence/cloud-run-curl.txt`](docs/evidence/cloud-run-curl.txt)
+and its screenshot [`cloud-run-curl.png`](docs/evidence/cloud-run-curl.png) show the deployed
+service answering.
 
 ## Monitoring
 
-Structured JSON logs are shipped to Cloud Logging automatically on GKE. Two log-based metrics
-(error rate, request latency) and a Cloud Monitoring dashboard are configured. See
+Structured JSON logs are shipped to Cloud Logging automatically on Cloud Run. Two log-based
+metrics (error rate, request latency) and a Cloud Monitoring dashboard are configured. See
 [MONITORING.md](MONITORING.md) for log access, sample queries, and dashboard setup.
 
 ## Frontier Benchmark
@@ -132,6 +146,12 @@ writes to `data/<stage>/`, and evaluate's `metrics.json` and `hist.png` should m
 See [`src/pipeline/README.md`](src/pipeline/README.md) for stage details, data layout and local
 run commands. Pipeline data is versioned with DVC (GCS remote `gs://ac215-group8-pipeline-data`).
 
+StrikeNet's fine-tune adds four stages in three containers, since `printtrain` runs from
+`printed`'s: `hwg` (HWG's handwriting, split by writer), `printed` (a printed check) and
+`printtrain` (print to learn from) → `train`. Each runs on a laptop's CPU in minutes, and on Vertex
+AI Pipelines as one run ([Training on Vertex AI](#training-on-vertex-ai)). Their commands are in the same README, and what
+each run found is in [`experiments/2026-11-04-fine-tune.md`](experiments/2026-11-04-fine-tune.md).
+
 ## Experiment Tracking
 
 Training runs log to Weights & Biases: team `wilpappi-harvard-university` (organization
@@ -145,6 +165,40 @@ uv sync --group deploy --group tracking
 uv run --env-file .env python -m src.pipeline.tracking   # prints the smoke run's URL
 ```
 
+The fine-tune's two verdict runs are on W&B, linked from
+[its experiment log](experiments/2026-11-04-fine-tune.md).
+
+## Training on Vertex AI
+
+The fine-tune is reproduced as one run of the ML pipeline on Vertex AI Pipelines: `hwg`,
+`printed` and `printtrain` build the data in parallel, then `train` fine-tunes StrikeNet as a
+Vertex custom job (`e2-standard-4`, CPU only, the `pipeline-train` image) and logs to W&B online.
+The stages run unchanged, as the containers in `src/pipeline/`; `src/pipeline/vertex/` adds the
+KFP pipeline, a submit script and the step wrapper that moves each stage's folder through GCS
+(`gs://ac215-group8-pipeline-data/training/<run>/`). Details, and what the run showed, are in
+[the pipeline README](src/pipeline/README.md#the-training-stages-on-vertex-ai).
+
+```bash
+# Images for HEAD, built by Cloud Build (a few minutes)
+gcloud builds submit --config src/pipeline/vertex/cloudbuild.yaml \
+    --substitutions _TAG=$(git rev-parse HEAD) --project ac215-group8 .
+# A smoke run (train --steps 0 scores the shipped model alone), then the run itself
+uv run --project src/pipeline/vertex python -m src.pipeline.vertex.submit --train-args "--steps 0" --wait
+uv run --project src/pipeline/vertex python -m src.pipeline.vertex.submit --wait
+```
+
+`submit` prints the run's console URL (`--tag <commit>` when HEAD has moved since the images were
+built). The W&B key comes from the Secret Manager secret
+`wandb-api-key`; the pipeline runs as `vertex-pipelines@ac215-group8.iam.gserviceaccount.com`.
+The run's `train/manifest.json` in GCS holds the W&B run's URL, and `train/metrics.json` the
+numbers, which also sit beside the Mac run's in the
+[experiment log](experiments/2026-11-04-fine-tune.md).
+
+**Evidence:** MS3's run is `2026-11-10-3ab73f9` (main's `3ab73f9` images, a smoke run with
+`--steps 0` first), under `gs://ac215-group8-pipeline-data/training/2026-11-10-3ab73f9/`; its W&B
+page is [`docs/evidence/wandb-train-run.png`](docs/evidence/wandb-train-run.png), and its numbers
+are in the [experiment log](experiments/2026-11-04-fine-tune.md).
+
 ## Deployment
 
 The app image is a multi-stage build with production dependencies only. It serves
@@ -155,17 +209,30 @@ docker build -t climate-data-rescue .
 docker run -p 8000:8000 climate-data-rescue
 ```
 
-One-command deploy to GKE:
+It runs on **Cloud Run** as the service `climate-data-rescue` in `us-central1`, at
+`https://climate-data-rescue-407207039939.us-central1.run.app`. Its configuration is
+[`cloudrun/service.yaml`](cloudrun/service.yaml): 2 vCPU and 2 GiB, four concurrent requests per
+instance, a 600 s request timeout, zero to two instances, the gen2 execution environment, the
+service account `climate-data-rescue-run@` (which writes the uploads bucket) and `API_KEYS` from
+Secret Manager. The service is public; detect and upload need the key ([API.md](API.md)).
+
+One-command deploy, which also creates what is missing (the Artifact Registry repo, the bucket,
+the secret with a fresh key, the service account):
 
 ```bash
 bash deploy.sh
 ```
 
-This creates the GKE cluster (if needed), builds and pushes the image to Artifact Registry, and
-applies the Kubernetes manifests. To deploy manually:
+It builds the image with Cloud Build as `app:<commit>`, applies the spec with that image and
+checks `/health`. CI does the same on every push to `main` (`.github/workflows/ci.yaml`, job
+`deploy`), so merging is a deploy. To redeploy by hand, or roll back to an earlier commit's image:
 
 ```bash
-gcloud container clusters get-credentials climate-data-rescue --zone us-central1-a
-kubectl apply -k k8s/
-kubectl get pods -l app=climate-data-rescue
+TAG=$(git rev-parse HEAD)    # or any commit CI has built
+sed "s#app:latest#app:$TAG#" cloudrun/service.yaml \
+  | gcloud run services replace - --region us-central1 --project ac215-group8
+gcloud run revisions list --service climate-data-rescue --region us-central1   # what is serving
 ```
+
+MS2's GKE deployment (`k8s/`, `http://35.232.173.5`) was retired on 11/9; the manifests stay as
+history.

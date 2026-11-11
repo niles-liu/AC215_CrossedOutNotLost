@@ -9,7 +9,10 @@ import subprocess
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Iterable, Iterator
+from typing import TYPE_CHECKING, Any, Iterable, Iterator
+
+if TYPE_CHECKING:
+    import numpy as np
 
 MANIFEST = "manifest.json"
 # Page names become file names, so they may not climb out of a stage's folder.
@@ -41,6 +44,19 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def pixels_sha256(pixels: "np.ndarray") -> str:
+    """A crop as the model sees it. Its PNG's bytes vary with the zlib build, its pixels don't; each
+    crops.jsonl row carries this, so a hash of crops.jsonl pins every crop."""
+    h = hashlib.sha256(f"{pixels.shape[0]}x{pixels.shape[1]}:".encode())
+    h.update(pixels.astype("uint8", copy=False).tobytes())
+    return h.hexdigest()
+
+
+def pixels_digest(hashes: Iterable[str]) -> str:
+    """One sha256 for a set of crops' pixel hashes, whatever their order."""
+    return hashlib.sha256("\n".join(sorted(set(hashes))).encode()).hexdigest()
+
+
 def read_jsonl(path: Path) -> list[dict[str, Any]]:
     rows = []
     with open(path, encoding="utf-8") as f:
@@ -63,7 +79,15 @@ def write_jsonl(path: Path, rows: Iterable[dict[str, Any]]) -> None:
 
 def read_manifest(stage_dir: Path) -> dict[str, Any] | None:
     path = stage_dir / MANIFEST
-    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+    if not path.exists():
+        return None
+    try:
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise StageError(f"{path} can't be read ({e}); rerun the stage that wrote it") from None
+    if not isinstance(manifest, dict):
+        raise StageError(f"{path} is not a stage's manifest; rerun the stage that wrote it")
+    return manifest
 
 
 def require_upstream(in_dir: Path, stage: str) -> dict[str, Any]:
@@ -81,8 +105,13 @@ def stage_output(out_dir: Path, stage: str) -> Iterator[Path]:
     rerun leaves no stale file beside new ones and a failed run leaves the last good output.
     out_dir must be empty or this stage's own earlier output: a mistyped --out is refused rather
     than emptied."""
+    # "." has no name to put a work folder beside, and a link would be replaced, not its target
+    out_dir = out_dir.resolve()
     if out_dir.exists():
-        previous = read_manifest(out_dir) if out_dir.is_dir() else None
+        try:
+            previous = read_manifest(out_dir) if out_dir.is_dir() else None
+        except StageError:  # unreadable, so not known to be this stage's: refused below
+            previous = None
         if not out_dir.is_dir() or (
             any(out_dir.iterdir()) and (previous or {}).get("stage") != stage
         ):
@@ -95,17 +124,22 @@ def stage_output(out_dir: Path, stage: str) -> Iterator[Path]:
             raise StageError(
                 f"{out_dir} is a mount point; mount the folder above it so the stage can replace it"
             )
-    out_dir.parent.mkdir(parents=True, exist_ok=True)
     work = out_dir.with_name(f".{out_dir.name}.{stage}-{os.getpid()}")
-    shutil.rmtree(work, ignore_errors=True)
-    work.mkdir()
+    old = work.with_name(f"{work.name}-old")
+    try:
+        out_dir.parent.mkdir(parents=True, exist_ok=True)
+        # A run killed mid-swap leaves these, under the same names in a container (always PID 1)
+        shutil.rmtree(work, ignore_errors=True)
+        shutil.rmtree(old, ignore_errors=True)
+        work.mkdir()
+    except OSError as e:
+        raise StageError(f"can't write {out_dir} ({e}); choose an --out you can write") from None
     try:
         yield work
     except BaseException:
         shutil.rmtree(work, ignore_errors=True)
         raise
     if out_dir.exists():
-        old = work.with_name(f"{work.name}-old")
         out_dir.rename(old)
         work.rename(out_dir)
         shutil.rmtree(old)

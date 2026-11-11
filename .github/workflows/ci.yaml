@@ -37,6 +37,13 @@ jobs:
       - name: Test
         run: uv run pytest
 
+      # The environment above has no torch, so test_train.py skips there; this one has.
+      - name: Test the train stage in its own environment
+        run: uv run --locked --project src/pipeline/train pytest tests/pipeline/test_train.py
+
+      - name: Test the Vertex pipeline in its own environment
+        run: uv run --locked --project src/pipeline/vertex pytest tests/pipeline/test_vertex.py
+
   lint-and-build-frontend:
     runs-on: ubuntu-latest
     steps:
@@ -104,22 +111,14 @@ jobs:
           docker build -t "$IMAGE" .
           docker push "$IMAGE"
 
-      # With a service-account key, the latest gcloud crashes inside gke-gcloud-auth-plugin
-      # ('Credentials' object has no attribute 'private_key_id'); this action writes a
-      # kubeconfig with a token instead, so kubectl never calls gcloud.
-      - uses: google-github-actions/get-gke-credentials@v2
-        with:
-          cluster_name: climate-data-rescue
-          location: us-central1-a
-          project_id: ac215-group8
-
-      - name: Deploy to GKE
+      - name: Deploy to Cloud Run
         env:
           IMAGE: us-central1-docker.pkg.dev/ac215-group8/climate-data-rescue/app:${{ github.sha }}
-        # Applies all of k8s/, so resource limits and config reach the cluster, with the image
-        # pinned to this commit (the manifest's :latest is never pushed by CI).
+        # Applies all of cloudrun/service.yaml, so resources and config reach the service, with
+        # the image pinned to this commit (the spec's :latest is never pushed by CI). replace
+        # waits for the new revision to serve and fails if it can't.
         run: |
-          kubectl kustomize k8s/ \
-            | sed "s#climate-data-rescue/app:latest#climate-data-rescue/app:${{ github.sha }}#" \
-            | kubectl apply -f -
-          kubectl rollout status deployment/climate-data-rescue --timeout=180s
+          sed "s#climate-data-rescue/app:latest#climate-data-rescue/app:${{ github.sha }}#" cloudrun/service.yaml \
+            | gcloud run services replace - --region us-central1 --project ac215-group8
+          URL="$(gcloud run services describe climate-data-rescue --region us-central1 --project ac215-group8 --format 'value(status.url)')"
+          curl -fsS "$URL/health"

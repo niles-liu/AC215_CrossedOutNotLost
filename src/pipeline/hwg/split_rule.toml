@@ -1,0 +1,21 @@
+# HWG's split by writer. It is also the frontier benchmark's G3 split (PREREG.md on
+# frontier-benchmark-b1), so it is fixed before any training run on HWG.
+#
+# Niles sets the seed and commits this file; then `python -m src.pipeline.hwg.draw` writes
+# split.json, which is committed too. Neither changes afterwards, and no seed is tried against the
+# data first.
+seed = 8
+
+# GoBo's 40 writers, one group across synthetic and collected. Sorted by their real (collected)
+# struck crops into `strata` blocks; each block gives one writer to val and one to test.
+[gobo]
+train = 28
+val = 6
+test = 6
+strata = 6
+
+# HWG-written's 17 writers. ASAP's crops name no writer, and all of them go to test.
+[written]
+train = 9
+val = 4
+test = 4

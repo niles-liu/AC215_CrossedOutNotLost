@@ -13,7 +13,7 @@
               {
                 "timeSeriesQuery": {
                   "timeSeriesFilter": {
-                    "filter": "resource.type=\"k8s_container\" AND resource.labels.cluster_name=\"climate-data-rescue\" AND metric.type=\"logging.googleapis.com/user/api-error-rate\"",
+                    "filter": "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"climate-data-rescue\" AND metric.type=\"logging.googleapis.com/user/api-error-rate\"",
                     "aggregation": {
                       "alignmentPeriod": "60s",
                       "perSeriesAligner": "ALIGN_RATE"
@@ -23,7 +23,9 @@
                 "plotType": "LINE"
               }
             ],
-            "yAxis": { "label": "errors/min" }
+            "yAxis": {
+              "label": "errors/min"
+            }
           }
         }
       },
@@ -38,7 +40,7 @@
               {
                 "timeSeriesQuery": {
                   "timeSeriesFilter": {
-                    "filter": "resource.type=\"k8s_container\" AND resource.labels.cluster_name=\"climate-data-rescue\" AND metric.type=\"logging.googleapis.com/user/api-latency\"",
+                    "filter": "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"climate-data-rescue\" AND metric.type=\"logging.googleapis.com/user/api-latency\"",
                     "aggregation": {
                       "alignmentPeriod": "60s",
                       "perSeriesAligner": "ALIGN_PERCENTILE_50"
@@ -51,7 +53,7 @@
               {
                 "timeSeriesQuery": {
                   "timeSeriesFilter": {
-                    "filter": "resource.type=\"k8s_container\" AND resource.labels.cluster_name=\"climate-data-rescue\" AND metric.type=\"logging.googleapis.com/user/api-latency\"",
+                    "filter": "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"climate-data-rescue\" AND metric.type=\"logging.googleapis.com/user/api-latency\"",
                     "aggregation": {
                       "alignmentPeriod": "60s",
                       "perSeriesAligner": "ALIGN_PERCENTILE_95"
@@ -62,7 +64,9 @@
                 "legendTemplate": "p95"
               }
             ],
-            "yAxis": { "label": "ms" }
+            "yAxis": {
+              "label": "ms"
+            }
           }
         }
       },
@@ -71,23 +75,25 @@
         "width": 6,
         "height": 4,
         "widget": {
-          "title": "Pod CPU Usage",
+          "title": "Container CPU Utilization (p95)",
           "xyChart": {
             "dataSets": [
               {
                 "timeSeriesQuery": {
                   "timeSeriesFilter": {
-                    "filter": "resource.type=\"k8s_container\" AND resource.labels.cluster_name=\"climate-data-rescue\" AND metric.type=\"kubernetes.io/container/cpu/core_usage_time\"",
+                    "filter": "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"climate-data-rescue\" AND metric.type=\"run.googleapis.com/container/cpu/utilizations\"",
                     "aggregation": {
                       "alignmentPeriod": "60s",
-                      "perSeriesAligner": "ALIGN_RATE"
+                      "perSeriesAligner": "ALIGN_PERCENTILE_95"
                     }
                   }
                 },
                 "plotType": "LINE"
               }
             ],
-            "yAxis": { "label": "cores" }
+            "yAxis": {
+              "label": "fraction of the limit"
+            }
           }
         }
       },
@@ -97,23 +103,25 @@
         "width": 6,
         "height": 4,
         "widget": {
-          "title": "Pod Memory Usage",
+          "title": "Container Memory Utilization (p95)",
           "xyChart": {
             "dataSets": [
               {
                 "timeSeriesQuery": {
                   "timeSeriesFilter": {
-                    "filter": "resource.type=\"k8s_container\" AND resource.labels.cluster_name=\"climate-data-rescue\" AND metric.type=\"kubernetes.io/container/memory/used_bytes\"",
+                    "filter": "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"climate-data-rescue\" AND metric.type=\"run.googleapis.com/container/memory/utilizations\"",
                     "aggregation": {
                       "alignmentPeriod": "60s",
-                      "perSeriesAligner": "ALIGN_MEAN"
+                      "perSeriesAligner": "ALIGN_PERCENTILE_95"
                     }
                   }
                 },
                 "plotType": "LINE"
               }
             ],
-            "yAxis": { "label": "bytes" }
+            "yAxis": {
+              "label": "fraction of the limit"
+            }
           }
         }
       }

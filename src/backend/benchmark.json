@@ -1,7 +1,7 @@
 {
   "benchmark": "Frontier benchmark, results 2",
-  "source": "benchmarks/frontier/results/test/results.csv and results/p-app/results.csv on the frontier-benchmark-b1 branch at 94041dc; RESULTS.md defines each column",
-  "date": "2026-11-03",
+  "source": "benchmarks/frontier/results/test/results.csv and results/p-app/results.csv on the frontier-benchmark-b1 branch at df1323e; RESULTS.md defines each column",
+  "date": "2026-11-07",
   "sets": [
     {
       "id": "G2",
@@ -26,49 +26,49 @@
   ],
   "models": [
     {
-      "system": "pdf-strikethrough-detect 0.14.0, PDF",
+      "system": "pdf-strikethrough-detect 0.14.2, PDF",
       "provider": "Ours",
       "kind": "package",
       "setting": "P-native",
-      "arm": "P-app:0.14.0@0667f3f/P-native",
+      "arm": "P-app:0.14.2@18d29e2/P-native",
       "set": "G2",
       "unmarked": 0.0,
       "leakage": 0.0,
       "over_marked": 0.0,
       "over_absent": 0.0,
       "f1": 1.0,
-      "usd_per_1000_list": 0.0002810127314814815,
-      "s_per_page": 0.024638428568973074
+      "usd_per_1000_list": 0.00025621749046840953,
+      "s_per_page": 0.023901728572257395
     },
     {
-      "system": "pdf-strikethrough-detect 0.14.0, scan",
+      "system": "pdf-strikethrough-detect 0.14.2, scan",
       "provider": "Ours",
       "kind": "package",
       "setting": "P-scan",
-      "arm": "P-app:0.14.0@0667f3f/P-scan",
+      "arm": "P-app:0.14.2@18d29e2/P-scan",
       "set": "G2",
       "unmarked": 0.02476930548810102,
       "leakage": 0.021855269548324428,
       "over_marked": 0.0011498028909329829,
       "over_absent": 0.000657030223390276,
       "f1": 0.9857633775159549,
-      "usd_per_1000_list": 0.10275147875816992,
-      "s_per_page": 5.628640342836401
+      "usd_per_1000_list": 0.1022555739379085,
+      "s_per_page": 5.9677562142689045
     },
     {
-      "system": "pdf-strikethrough-detect 0.14.0, scan",
+      "system": "pdf-strikethrough-detect 0.14.2, scan",
       "provider": "Ours",
       "kind": "package",
       "setting": "P-scan",
-      "arm": "P-app:0.14.0@0667f3f/P-scan",
+      "arm": "P-app:0.14.2@18d29e2/P-scan",
       "set": "G5",
-      "unmarked": 0.964975845410628,
-      "leakage": 0.2753623188405797,
-      "over_marked": 0.04886663694660677,
+      "unmarked": 0.9637681159420289,
+      "leakage": 0.2741545893719807,
+      "over_marked": 0.0500325777579644,
       "over_absent": 0.23467988066252873,
-      "f1": 0.015646074993256,
-      "usd_per_1000_list": 0.13165397341807497,
-      "s_per_page": 7.2123515833324445
+      "f1": 0.015889830508474576,
+      "usd_per_1000_list": 0.130639969435946,
+      "s_per_page": 7.24551896667496
     },
     {
       "system": "Claude Opus 5.5",

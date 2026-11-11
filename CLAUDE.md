@@ -20,9 +20,14 @@ Application repo (not a publishable Python package). Python 3.14+, managed with 
 - `pnpm install`, `pnpm dev` (proxies the API to port 8000), `pnpm build`
 - Biome: `pnpm lint` / `pnpm lint:fix`, `pnpm format` / `pnpm format:fix`
 
-### Docker & K8s
+### Docker & Cloud Run
 - Docker build: `docker build -t climate-data-rescue .`
-- K8s deploy: `kubectl apply -k k8s/`
+- Deploy: `bash deploy.sh` (Cloud Build → Artifact Registry → Cloud Run, from `cloudrun/service.yaml`)
+
+### Vertex AI (the training pipeline), from the repo root
+- Images: `gcloud builds submit --config src/pipeline/vertex/cloudbuild.yaml --substitutions _TAG=$(git rev-parse HEAD) .`
+- Submit: `uv run --project src/pipeline/vertex python -m src.pipeline.vertex.submit [--train-args "--steps 0"] [--wait]`
+- Test: `uv run --project src/pipeline/vertex pytest tests/pipeline/test_vertex.py`
 
 ## Dependency groups
 
@@ -39,15 +44,17 @@ Add deps with `uv add <pkg>` (core) or `uv add --group <group> <pkg>`.
 - `src/backend/` — Python FastAPI backend (`app.py`; `detection.py`, which `/api/detect` runs in a child process per file; `benchmark.json`, the benchmark tab's numbers)
 - `src/frontend/` — TypeScript React frontend (Vite); built output goes to `src/frontend/dist/`
 - `model/` — shared Pydantic data schemas (`metrics.py`; `review.py` and `detect.py`, which mirror `src/frontend/src/types.ts` key for key, pinned by `tests/test_contract.py`)
-- `src/pipeline/` — the data pipeline, one container per stage (ingest, preprocess, baseline Z0, evaluate), each with its own `pyproject.toml`, `uv.lock` and `Dockerfile`; orchestrated by `docker-compose.yml` at the root; stage contract and run commands in its `README.md`
+- `src/pipeline/` — the data pipeline, one container per stage (ingest, preprocess, baseline Z0, evaluate), each with its own `pyproject.toml`, `uv.lock` and `Dockerfile`; orchestrated by `docker-compose.yml` at the root; stage contract and run commands in its `README.md`. The training stages (`hwg`, `printed`, `printtrain`, `train`) chain on Vertex AI Pipelines through `src/pipeline/vertex/` (KFP pipeline, submit script, the in-container step wrapper and its Cloud Build config)
 - `src/labeling/` — Label Studio tooling for hand labels; Z0's audit, its one project, was cut, so nothing is owed
-- `experiments/` — one committed log per pipeline run (`YYYY-MM-DD-<name>.md` plus its histogram)
+- `experiments/` — one committed log per experiment (`YYYY-MM-DD-<name>.md`): Z0's with its histogram, and the fine-tune's, every run's results, with its decision record (`-decisions.md`) beside it
 - `samples/` — one-page pipeline run artifacts (UoS CC-BY 4.0)
 - `benchmarks/frontier/` — frontier model comparison experiments (PLAN.md, PREREG.md); has its own pinned venv (`benchmarks/frontier/.venv`) and `requirements.txt`, separate from the project root
-- `k8s/` — Kubernetes manifests (GKE Standard, zonal, LoadBalancer service, Kustomize base)
+- `cloudrun/` — the Cloud Run service spec (`service.yaml`), what `deploy.sh` and CI apply
+- `k8s/` — MS2's GKE manifests, kept as history; the cluster was deleted on 2026-11-09 and nothing applies them
+- `docs/evidence/` — MS3's screenshots (the W&B run, a curl against Cloud Run), linked from README
 - `tests/` — pytest test suite
 - `milestone-guidelines/` — AC215 course requirements (read-only reference)
-- `ROADMAP.md` — open work for the current milestone, by owner
+- `ROADMAP.md` — open work for the current milestone, by owner; a finished item's decisions and results move to `experiments/`
 
 ## Conventions
 
@@ -70,6 +77,11 @@ The frontier benchmark's test data must never reach a model the project trains, 
 
 G3's HWG split is fixed, and its crops set aside by document, before the first HWG training run.
 
+HWG's validation writers and the `printed` check are spent for choosing a model: recipes 1 and 2
+were judged on them, and recipe 3's plan made it the last attempt, so no new model is judged on
+them (`experiments/2026-11-04-fine-tune.md`). A new fine-tune needs writers no model has been
+judged on.
+
 Z0's 40 pages are a test set too: from 10/27 nothing is trained, tuned or selected on them.
 
 ## Environment variables
@@ -78,8 +90,9 @@ Copy `.env.example` to `.env` (gitignored). Required API keys for frontier bench
 `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `XAI_API_KEY`, plus `GOVINFO_API_KEY` for G2.
 Credential files (e.g. a GCP service-account JSON) go in `../secrets/`, outside the repo.
 Uploads go to the bucket named by `GCS_BUCKET`; unset, they go to `UPLOAD_DIR` (default
-`_uploads/`), so the app runs with no cloud credentials. On GKE the pod writes the bucket as the
-`climate-data-rescue` KSA through Workload Identity; the node's own storage scope is read-only.
+`_uploads/`), so the app runs with no cloud credentials. On Cloud Run the service writes the bucket
+as `climate-data-rescue-run@ac215-group8.iam.gserviceaccount.com` and reads `API_KEYS` from the
+Secret Manager secret `climate-data-rescue-api-keys`; `deploy.sh` grants both.
 W&B runs (`src/pipeline/tracking.py`) read `WANDB_API_KEY` (the team's service-account key; unset,
 runs log offline) and log to team `wilpappi-harvard-university` (in the
 `wilpappi-harvard-university-org` organization, which W&B does not log to directly), project
@@ -91,18 +104,24 @@ runs log offline) and log to team `wilpappi-harvard-university` (in the
   local run commands in `src/pipeline/README.md`
 - `DATA_DIR` env var overrides the data mount (default `./data`); set it when Docker can't access the project dir
 - DVC tracks `data/ingest/` with GCS remote `gs://ac215-group8-pipeline-data`; push with `uv run dvc push`
+- MS3's Vertex evidence run (Wilson's item in `ROADMAP.md`) runs the training stages unchanged: what each step needs, and what was checked in their images, is in `src/pipeline/README.md`'s "The training stages on Vertex AI". It reruns recipe 2 once and decides nothing
 
 ## Deployment
 
 - Docker multi-stage build: builder installs deps with uv, final image runs as non-root `app` user
 - Serves on port 8000 via gunicorn with one uvicorn worker; health endpoint at `/health`
-- K8s manifests in `k8s/` target GKE Standard (zonal, 1x e2-standard-2, LoadBalancer service)
+- Cloud Run service `climate-data-rescue` in `us-central1`, public, from `cloudrun/service.yaml`:
+  2 vCPU / 2 GiB, concurrency 4, 600 s timeout, 0–2 instances, gen2; the API key still guards
+  detect and upload. URL: `https://climate-data-rescue-407207039939.us-central1.run.app`
 - Image registry: Artifact Registry at `us-central1-docker.pkg.dev/ac215-group8/climate-data-rescue/`
-- Deploy: `bash deploy.sh` (builds, pushes, creates cluster if needed, applies k8s manifests)
+  (`app:<sha>` and the pipeline's `pipeline-<stage>:<sha>`)
+- Deploy: `bash deploy.sh` (Cloud Build builds and pushes `app:<sha>`, creates the bucket, secret
+  and service account if missing, applies the spec with the image pinned to HEAD)
 - CI/CD: GitHub Actions (`.github/workflows/ci.yaml`) — lint, test, build on PRs; on push to main,
-  applies all of `k8s/` with the image pinned to the commit
+  builds, pushes and applies `cloudrun/service.yaml` with the image pinned to the commit
 - CI deploy requires `GCP_SA_KEY` GitHub secret (the service account JSON contents)
-- Secrets go in K8s Secrets (not committed), non-sensitive config in `k8s/configmap.yaml`
+- Secrets go in Secret Manager (`climate-data-rescue-api-keys`, `wandb-api-key`), non-sensitive
+  config as env in `cloudrun/service.yaml`
 - Deploy deps are in the `deploy` group — never install `dev` in production images
 
 ## Frontier benchmark

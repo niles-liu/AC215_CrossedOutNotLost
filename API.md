@@ -5,17 +5,18 @@
 | Environment | URL |
 |-------------|-----|
 | Local dev | `http://localhost:8000` |
-| Production (GKE) | `http://35.232.173.5` |
+| Production (Cloud Run) | `https://climate-data-rescue-407207039939.us-central1.run.app` |
 
-Production is a GKE `LoadBalancer` Service. Its IP is reserved for the Service, so it stays the
-same across deploys; GKE releases it only if the Service is deleted. It is plain HTTP, because
-HTTPS would need a domain and an Ingress, which costs more, so don't reuse the API key elsewhere.
+Production is a Cloud Run service in `us-central1` (`cloudrun/service.yaml`). Its URL is fixed
+to the project and service name, so it stays the same across deploys, and it is HTTPS with
+Google's certificate. The web app is served from the same URL. MS2's GKE deployment at
+`http://35.232.173.5` was retired on 11/9.
 
 The examples below call `$BASE`, and `$KEY` for detect and upload (see Auth), so set them
 first:
 
 ```bash
-BASE=http://localhost:8000    # or http://35.232.173.5
+BASE=http://localhost:8000    # or https://climate-data-rescue-407207039939.us-central1.run.app
 KEY='paste-the-key-here'      # see "Read the key"; not needed locally
 ```
 
@@ -36,8 +37,8 @@ WWW-Authenticate: ApiKey
 ```
 
 The keys come from `API_KEYS`, a comma-separated list where any key works:
-- On GKE, it comes from the K8s Secret `climate-data-rescue-api-keys`, which `deploy.sh`
-  creates and is never committed.
+- On Cloud Run, it comes from the Secret Manager secret `climate-data-rescue-api-keys`, which
+  `deploy.sh` creates and the service reads when an instance starts; it is never committed.
 - Unset (local dev, the tests), no key is needed.
 
 The web app asks for the key on its first `401` and keeps it for the browser tab. In `/docs`,
@@ -46,20 +47,20 @@ use **Authorize**.
 **Read the key:**
 
 ```bash
-gcloud container clusters get-credentials climate-data-rescue --zone us-central1-a --project ac215-group8
-kubectl get secret climate-data-rescue-api-keys -o jsonpath='{.data.API_KEYS}' | base64 -d
+gcloud secrets versions access latest --secret climate-data-rescue-api-keys --project ac215-group8
 ```
 
 **Rotate the key:**
 1. Set `API_KEYS` to `old,new` and hand out `new`.
 2. Later, set it to `new` alone.
 
-Restart after each change, since the pod reads the Secret at start:
+Each change is a new secret version, and a redeploy after it, since an instance reads the secret
+when it starts and the service's `latest` is resolved per revision:
 
 ```bash
-kubectl create secret generic climate-data-rescue-api-keys \
-  --from-literal=API_KEYS="$KEYS" --dry-run=client -o yaml | kubectl apply -f -
-kubectl rollout restart deployment/climate-data-rescue
+printf '%s' "$KEYS" | gcloud secrets versions add climate-data-rescue-api-keys \
+  --project ac215-group8 --data-file=-
+bash deploy.sh    # or push to main; either makes a new revision
 ```
 
 ## Interactive docs
@@ -70,11 +71,18 @@ When the server is running, interactive API documentation is available at:
 - **ReDoc**: `/redoc`
 - **OpenAPI JSON**: `/openapi.json`
 
+The same OpenAPI 3.1 document is committed as [`openapi.yaml`](openapi.yaml), with the Cloud Run
+and local servers listed, so a client or a mock server can be generated from it without running
+the app. It is regenerated with `uv run python -m src.backend.openapi openapi.yaml`, and
+`tests/test_openapi.py` fails when it drifts from the app. The service's own configuration on
+Cloud Run (resources, scaling, environment and the secret) is
+[`cloudrun/service.yaml`](cloudrun/service.yaml).
+
 ## Endpoints
 
 ### `GET /health`
 
-Health check used by Kubernetes readiness and liveness probes.
+Health check used by Cloud Run's startup probe.
 
 **Example**
 ```bash
@@ -104,8 +112,8 @@ curl $BASE/api/metrics
 ```json
 {
   "benchmark": "Frontier benchmark, results 2",
-  "source": "benchmarks/frontier/results/test/results.csv and results/p-app/results.csv on the frontier-benchmark-b1 branch at 94041dc; RESULTS.md defines each column",
-  "date": "2026-11-03",
+  "source": "benchmarks/frontier/results/test/results.csv and results/p-app/results.csv on the frontier-benchmark-b1 branch at df1323e; RESULTS.md defines each column",
+  "date": "2026-11-07",
   "sets": [
     {
       "id": "G5",
@@ -146,7 +154,7 @@ curl $BASE/api/metrics
 
 ### `POST /api/detect`
 
-Detect struck-through words in a page scan or a PDF with `pdf-strikethrough-detect` 0.14.0 and its
+Detect struck-through words in a page scan or a PDF with `pdf-strikethrough-detect` 0.14.2 and its
 shipped model. A born-digital PDF page is read exactly from its drawings. A scanned page or image
 goes through RapidOCR word boxes, stroke geometry and StrikeNet. An image is read at the
 resolution its metadata gives, or 200 dpi if none; one claiming under 100 dpi (a camera's
@@ -156,7 +164,9 @@ Each file is detected in its own process, stopped if it runs past 300 s. A scann
 seconds to minutes on a CPU, most of it in OCR. Each server worker detects one file at a time and
 holds at most 2, counting the one running; past that it answers 503.
 
-On GKE (1 vCPU), a small born-digital PDF page took 0.3 s and a small scanned page about 7 s.
+On Cloud Run (2 vCPU), a 1600 × 2400 scanned page took 21 to 24 s, and the first request after
+the service scaled to zero a few seconds more for the cold start; a small born-digital PDF page
+takes well under a second.
 
 **Request** — `multipart/form-data`, at most 32 MiB with a `Content-Length`
 

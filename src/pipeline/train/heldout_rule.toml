@@ -1,0 +1,18 @@
+# hwg's training writers that train holds out of the fit, drawn once from split.json's train part.
+#
+# Niles set the seed; `python -m src.pipeline.train.draw --in <hwg's output>` then writes
+# heldout.json, which is committed. Neither changes afterwards, and no seed is tried first.
+seed = 20261105
+
+# The writers left after calibration are dealt round-robin into this many folds, which choose the
+# recipe by cross-validation; the final model fits on all of them.
+folds = 3
+
+# Sorted by their real (collected) struck crops into `strata` blocks; each block gives one writer to
+# calibration, which sets the new model's thresholds and is never trained or tuned on.
+[gobo]
+calibration = 6
+strata = 6
+
+[written]
+calibration = 2
