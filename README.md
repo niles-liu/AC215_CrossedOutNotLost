@@ -16,6 +16,8 @@ fine-tune did not ([its results](experiments/2026-11-04-fine-tune.md)).
   printed scans and PDFs, in place of ship logbooks alone.
 - **Working API:** `POST /api/detect` runs `pdf-strikethrough-detect` 0.14.2 on an uploaded scan or
   PDF and returns each word's verdict, the clean text and the deletions. See [API.md](API.md).
+- **Benchmark tab:** `/api/metrics` and the app's Benchmark tab show the frontier benchmark's
+  results 2 on G2 and G5, in place of MS2's placeholder numbers.
 - **Uploads and storage:** hardened, with the review contract for MS4 in `model/review.py`.
 - **Monitoring:** structured JSON logs to Cloud Logging, log-based metrics and a dashboard. See
   [MONITORING.md](MONITORING.md).
