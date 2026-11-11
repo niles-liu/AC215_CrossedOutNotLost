@@ -1,6 +1,6 @@
 openapi: 3.1.0
 info:
-  title: Climate Data Rescue
+  title: Crossed Out, Not Lost
   description: Strikethrough detection and review API for scanned and photographed documents.
   version: 0.1.0
 servers:
@@ -135,15 +135,22 @@ components:
         benchmark:
           type: string
           title: Benchmark
+        source:
+          type: string
+          title: Source
         date:
           type: string
           title: Date
-        dataset:
-          type: string
-          title: Dataset
-        num_pages:
-          type: integer
-          title: Num Pages
+        sets:
+          items:
+            $ref: '#/components/schemas/BenchmarkSet'
+          type: array
+          title: Sets
+        notes:
+          items:
+            type: string
+          type: array
+          title: Notes
         models:
           items:
             $ref: '#/components/schemas/ModelMetrics'
@@ -152,11 +159,37 @@ components:
       type: object
       required:
       - benchmark
+      - source
       - date
-      - dataset
-      - num_pages
+      - sets
+      - notes
       - models
       title: BenchmarkResponse
+    BenchmarkSet:
+      properties:
+        id:
+          type: string
+          title: Id
+        name:
+          type: string
+          title: Name
+        description:
+          type: string
+          title: Description
+        pages:
+          type: integer
+          title: Pages
+        struck:
+          type: integer
+          title: Struck
+      type: object
+      required:
+      - id
+      - name
+      - description
+      - pages
+      - struck
+      title: BenchmarkSet
     Body_detect_api_detect_post:
       properties:
         file:
@@ -271,44 +304,63 @@ components:
       title: HTTPValidationError
     ModelMetrics:
       properties:
-        name:
+        system:
           type: string
-          title: Name
+          title: System
         provider:
           type: string
           title: Provider
-        type:
+        kind:
           type: string
-          title: Type
-        accuracy:
+          enum:
+          - package
+          - frontier
+          title: Kind
+        setting:
+          type: string
+          title: Setting
+        arm:
+          type: string
+          title: Arm
+        set:
+          type: string
+          title: Set
+        unmarked:
           type: number
-          title: Accuracy
-        f1_score:
+          title: Unmarked
+        leakage:
           type: number
-          title: F1 Score
-        precision:
+          title: Leakage
+        over_marked:
           type: number
-          title: Precision
-        recall:
+          title: Over Marked
+        over_absent:
           type: number
-          title: Recall
-        latency_ms:
+          title: Over Absent
+        f1:
           type: number
-          title: Latency Ms
-        cost_per_1k_pages:
+          title: F1
+        usd_per_1000_list:
           type: number
-          title: Cost Per 1K Pages
+          title: Usd Per 1000 List
+        s_per_page:
+          type: number
+          title: S Per Page
       type: object
       required:
-      - name
+      - system
       - provider
-      - type
-      - accuracy
-      - f1_score
-      - precision
-      - recall
-      - latency_ms
-      - cost_per_1k_pages
+      - kind
+      - setting
+      - arm
+      - set
+      - unmarked
+      - leakage
+      - over_marked
+      - over_absent
+      - f1
+      - usd_per_1000_list
+      - s_per_page
       title: ModelMetrics
     Passage:
       properties:
