@@ -8,7 +8,9 @@ What is open for MS3, due Thu 11/12 at 10:00 PM ET, as of 2026-11-10. Each item 
     screenshots are in `docs/evidence/`.
   - A clean-checkout run of README's tests and backend. Her Intel Mac can't install onnxruntime
     1.31.0 (no `macosx_x86_64` wheel), so it runs on Apple Silicon, Linux or a Linux container.
-- **All:** `milestone3` at `main`'s final commit on Wed 11/11, and its hash on Canvas by Thu 11/12.
+- **Niles:** `milestone3`'s full hash on Canvas by Thu 11/12, 10:00 PM ET. The branch is cut at
+  `main` as of 11/10; if a graded file changes on `main` before the deadline, move `milestone3` to
+  it and submit the new hash.
 
 Moved to MS4, the frontend milestone: the upload worker and the text as reviewed in the export
 (each file's result saved with package 0.14.0's `page_words`, rebuilt with `render_text`) (Niles);
