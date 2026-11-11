@@ -6,8 +6,6 @@ What is open for MS3, due Thu 11/12 at 10:00 PM ET, as of 2026-11-10. Each item 
   - The MS3 deck in `docs/slides/ms3/`, for Thu 11/12. The fine-tune's numbers, and any chart made
     from its tables, are in `experiments/2026-11-04-fine-tune.md`; the W&B and Cloud Run
     screenshots are in `docs/evidence/`.
-  - A clean-checkout run of README's tests and backend. Her Intel Mac can't install onnxruntime
-    1.31.0 (no `macosx_x86_64` wheel), so it runs on Apple Silicon, Linux or a Linux container.
 - **Niles:** `milestone3`'s full hash on Canvas by Thu 11/12, 10:00 PM ET. The branch is cut at
   `main` as of 11/10; if a graded file changes on `main` before the deadline, move `milestone3` to
   it and submit the new hash.
