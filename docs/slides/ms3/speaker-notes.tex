@@ -1,0 +1,206 @@
+\documentclass[11pt]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage{libertinus}
+\usepackage[default]{sourcesanspro}
+\usepackage[margin=0.85in]{geometry}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{enumitem}
+\usepackage{needspace}
+
+\definecolor{ink}{HTML}{1F2328}
+\definecolor{muted}{HTML}{5F6670}
+\definecolor{fix}{HTML}{1E5AA8}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\color{ink}
+
+\newcommand{\slide}[4]{%
+  \par\needspace{5\baselineskip}\vspace{8pt}\noindent
+  {\large\rmfamily\bfseries #1\enspace #2}\hfill{\small\bfseries\color{fix}#3\quad\color{muted}#4}\par
+  \vspace{2pt}}
+\newcommand{\handoff}[1]{\par{\small\itshape\color{muted}Hand-off: #1}\par}
+
+\title{\rmfamily\bfseries MS3 speaker notes}
+\author{Crossed Out, Not Lost \textperiodcentered{} Niles Liu, Wilson Zhu, Vivian Liu}
+\date{AC215 MS3 presentation, 15 minutes, 17 slides}
+
+\begin{document}
+\maketitle
+
+\section*{Who presents what}
+
+Each person presents the slides for the work they built, going by the git history.
+
+\renewcommand{\arraystretch}{1.3}
+\begin{tabularx}{\textwidth}{@{}l l >{\raggedright\arraybackslash}X r@{}}
+  \toprule
+  \textbf{Speaker} & \textbf{Slides} & \textbf{What they built} & \textbf{Time} \\
+  \midrule
+  Vivian & 1--3 & The deck; opening, changes since MS2 and the rubric map & 1:45 \\
+  Wilson & 4--10 & W\&B, the Vertex custom job and pipeline, Cloud Run and CI, the evidence,
+    monitoring & 5:40 \\
+  Niles & 11--13 & The frontier benchmark, StrikeNet's fine-tune and its experiment log & 3:15 \\
+  Vivian & 14--17 & The frontend and its benchmark tab, \texttt{API.md}, the tests; closing:
+    MS4 & 2:50 \\
+  \bottomrule
+\end{tabularx}
+
+Totals: Vivian 4:35, Wilson 5:40, Niles 3:15, so 13:30 in all, which leaves 1:30 for hand-offs
+and a question. Slide numbers match the deck's page numbers.
+
+% ---------------------------------------------------------------------------
+\section*{Notes}
+
+\slide{1}{Title}{Vivian}{0:15}
+Hi, we're Niles, Wilson and Vivian, and our project is Crossed Out, Not Lost: we read documents
+with strikethroughs and keep the crossed-out text from coming back as if it were current. This is
+MS3, integration and deployment.
+
+\slide{2}{Changes since MS2}{Vivian}{0:50}
+On the left is what's new. Training now runs on Vertex AI as one pipeline run, every run is
+tracked in W\&B, and the API and web app serve from Cloud Run, deployed by CI on every merge. The
+benchmark tab shows real results now, and the API has a committed OpenAPI document. On the right
+is what changed: we read handwritten notes and drafts first rather than ship logbooks alone, the
+API runs package 0.14.2, monitoring moved with the app to Cloud Run, and GKE was retired on
+November 9.
+
+\slide{3}{Rubric map}{Vivian}{0:40}
+This table maps each MS3 rubric item to the slide that shows it and to where it lives in the repo,
+so you can follow along or check afterwards. Multi-GPU training doesn't apply to us: our model has
+79 thousand parameters and trains on a CPU in minutes. Wilson will start with how it all fits
+together.
+\handoff{Vivian to Wilson.}
+
+\slide{4}{Architecture}{Wilson}{0:45}
+There are two paths on Google Cloud. On top is training: three data steps, \texttt{hwg},
+\texttt{printed} and \texttt{printtrain}, feed \texttt{train}, which runs as a Vertex custom job
+and logs to W\&B. In the middle, GCS holds each run's folders, and Secret Manager holds the W\&B
+key and the API keys. At the bottom is serving: the React app calls FastAPI on Cloud Run, which
+runs our detection package, and every request is logged to Cloud Logging.
+
+\slide{5}{W\&B}{Wilson}{0:50}
+This is the evidence run in W\&B, \texttt{faithful-universe-5}, in our team's
+\texttt{climate-data-rescue} project. It ran on a Vertex worker and finished in about nine and a
+half minutes. Every step logs the loss and learning rate, and the run's summary holds the verdict.
+Runs start through one helper, \texttt{init\_run}, which records the commit, and without a key
+they log offline and sync later.
+
+\slide{6}{Vertex custom job}{Wilson}{0:50}
+The table is the job's configuration. \texttt{train} runs as a Vertex AI custom job on an
+\texttt{e2-standard-4}, CPU only, from an image Cloud Build puts in Artifact Registry. The W\&B key
+comes from Secret Manager. Each run writes the weights, a metrics file and a manifest that ties it
+to its W\&B run, its inputs and its commit. Reproducing the run is the one command at the bottom;
+the README has the image build and the smoke run before it.
+
+\slide{7}{Vertex AI Pipelines}{Wilson}{0:50}
+The whole fine-tune is one Vertex AI Pipelines run. The three data steps build handwriting split
+by writer, a printed check and print to learn from. \texttt{train} then fine-tunes the model and
+evaluates it against the shipped one, so the pipeline covers data, training and evaluation. Each
+step is the same container we run locally. A small wrapper moves each step's folder through GCS,
+because Vertex's GCS mount refused the rename our stages do.
+
+\slide{8}{Cloud Run}{Wilson}{0:50}
+The API and the web app serve from this public Cloud Run URL. The table is
+\texttt{cloudrun/service.yaml}: 2 vCPUs, 2 GiB, four requests per instance, a ten-minute timeout
+and zero to two instances, with the API keys from Secret Manager. Redeploying is merging: every
+merge to \texttt{main} builds an image tagged with the commit and deploys it. By hand,
+\texttt{deploy.sh} does the same in one command.
+
+\slide{9}{Evidence}{Wilson}{0:45}
+Here is the deployed service answering three requests. The health check returns 200, which is the
+response in the screenshot. Detect without a key is refused with a 401. Detect with the key reads
+a scanned page and returns 45 words, 10 of them struck, in about 23 seconds. The full transcript is
+committed next to the screenshot.
+
+\slide{10}{Monitoring}{Wilson}{0:50}
+We monitor four things. Every request except the health check writes one JSON log line, which Cloud
+Run ships to Cloud Logging. Two log-based metrics count errors and measure latency, and a dashboard
+shows them with CPU and memory. The command at the bottom reads the logs;
+\texttt{MONITORING.md} has the console steps and more queries. Niles will show what the model
+found.
+\handoff{Wilson to Niles.}
+
+\slide{11}{Benchmark}{Niles}{1:00}
+These are results from our frontier benchmark, now in the app's benchmark tab. On Senate bills,
+our package's PDF path misses nothing, at a fraction of a cent per thousand pages, where the
+frontier models cost tens of dollars. But on handwriting, the scan path misses 96\% of strikes,
+where the best model, Gemini, misses 12\%. That gap is why we tried fine-tuning our model on
+handwriting.
+
+\slide{12}{Fine-tune result}{Niles}{1:15}
+We fine-tuned StrikeNet from its shipped weights on HWG's handwriting, split by writer, and fixed
+the rule for beating the shipped model before the run. It cuts the shipped model's biggest error:
+clean handwritten words called struck fall from 26 of 48 to 4. AUC rises from 0.85 to 0.97. Print
+holds up. But it caught 345 of 384 real handwritten strikes, and the rule needed 350, so by our own
+rule it doesn't beat the shipped model, and the app keeps the shipped weights.
+
+\slide{13}{Reproducible}{Niles}{1:00}
+The Vertex run repeated the verdict run from my laptop, and every call came out the same: the
+same threshold and the same counts. The weights differ in their bits, because another CPU's
+kernels round differently, but no decision moved. Across three recipes, each rule was committed
+before its run, and the third stopped on its own simulation. These validation writers are now
+spent, so a later fine-tune needs new ones. Vivian will show the app.
+\handoff{Niles to Vivian.}
+
+\slide{14}{Frontend}{Vivian}{0:45}
+This is the updated frontend. The benchmark tab now reads live from \texttt{/api/metrics}: the
+results Niles just showed, by set and by measure, sorted best first, with every metric in a table
+view. To be clear about what's real: the benchmark tab and uploads use the live API. The batch
+list, review and export still run on mock rows; MS4 connects them to the review API, and usability
+testing comes after that.
+
+\slide{15}{API}{Vivian}{0:45}
+The API has four endpoints: health, detect, upload, and metrics, which feeds the benchmark tab. Detect and upload need the API key. \texttt{API.md} documents each endpoint's
+input and output with \texttt{curl} examples run against Cloud Run, and \texttt{openapi.yaml} is the
+full OpenAPI document; the live service also has interactive docs at \texttt{/docs}.
+
+\slide{16}{Tests}{Vivian}{0:50}
+Every pull request runs the tests. On \texttt{main}, 194 backend and pipeline tests pass, plus 132
+for the training stage and 5 for the Vertex pipeline in their own environments, and 19 frontend
+tests. The API tests cover detect, upload, auth, storage and logging. A contract test keeps the
+backend's models and the frontend's types in step, and CI fails if \texttt{openapi.yaml} drifts
+from the app.
+
+\slide{17}{MS4}{Vivian}{0:30}
+For MS4 we build the review flow end to end: an upload worker on the real detect endpoint, the
+review API and its frontend to the contract we've already written, and exporting the text as
+reviewed, with test coverage toward 50\%. Thanks, we're happy to take questions.
+
+% ---------------------------------------------------------------------------
+\section*{Likely questions}
+
+How we answer, from the MS2 feedback: start with a one-sentence direct answer to each part of the
+question, then give the example or the design reason. One person answers; a teammate adds only a
+detail that is relevant. Keep what is built, what is mocked and what is planned separate.
+
+\begin{description}[leftmargin=0pt,itemsep=3pt,style=nextline,font=\normalfont\bfseries]
+  \item[Why no GPU or distributed training? \textmd{\color{fix}(Wilson)}] It isn't needed:
+    StrikeNet has 79k parameters and \texttt{train} takes minutes on a CPU. A GPU would add quota
+    and cost for no gain.
+  \item[Why keep the shipped model if the fine-tune is better on most counts?
+    \textmd{\color{fix}(Niles)}] Because it failed the rule we fixed before the run, by five
+    strikes. Changing the rule after seeing the result would make the test meaningless.
+  \item[Is the fine-tune reproducible? \textmd{\color{fix}(Niles)}] Yes: the Vertex run matched
+    the laptop run on every call. The commands for every run are at the end of
+    \texttt{experiments/2026-11-04-fine-tune.md}.
+  \item[Why did you leave GKE? \textmd{\color{fix}(Wilson)}] MS3 asks for serverless deployment.
+    Cloud Run also scales to zero and gives HTTPS without a domain, so we retired GKE on 11/9.
+  \item[Why does a page take 23 seconds? \textmd{\color{fix}(Wilson)}] It's a large scan on 2
+    vCPUs: OCR plus the strike model on a 1600 by 2400 page, and a cold start after scaling to zero.
+    A born-digital PDF page takes well under a second.
+  \item[Who can call the API? \textmd{\color{fix}(Vivian)}] Anyone can reach it; detect and upload
+    need a key. Health and metrics are open, the key goes in the \texttt{X-API-Key} header, and we
+    can share one with the teaching staff.
+  \item[Which parts of the app are real? \textmd{\color{fix}(Vivian)}] The benchmark tab and
+    uploads use the live API; the batch list, review and export are mocked. MS4 connects them to
+    the review API, and user testing follows once the review flow runs on real pages.
+  \item[How do you know the benchmark isn't trained on? \textmd{\color{fix}(Niles)}] Its test data
+    never reaches a model we train or tune. The fine-tune used HWG's training writers and print
+    from our own seeds, never the benchmark's sets.
+\end{description}
+
+\end{document}

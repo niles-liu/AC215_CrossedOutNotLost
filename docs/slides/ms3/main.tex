@@ -1,0 +1,536 @@
+\documentclass[aspectratio=169,11pt]{beamer}
+
+\usepackage[T1]{fontenc}
+\usepackage{libertinus}
+\usepackage[default]{sourcesanspro}
+\usepackage{colortbl}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{graphicx}
+\usepackage[normalem]{ulem}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,calc}
+\usepackage{amssymb}
+\usepackage[most]{tcolorbox}
+
+\definecolor{ink}{HTML}{1F2328}
+\definecolor{muted}{HTML}{5F6670}
+\definecolor{paper}{HTML}{FAFAFA}
+\definecolor{dark}{HTML}{1D2B36}
+\definecolor{strike}{HTML}{B3261E}
+\definecolor{fix}{HTML}{1E5AA8}
+\definecolor{tint}{HTML}{EEF0F2}
+\definecolor{bluetint}{HTML}{E7EEF7}
+\definecolor{redtint}{HTML}{F8E7E5}
+\definecolor{rule}{HTML}{D5D9DE}
+\definecolor{grey}{HTML}{9AA1AA}
+\definecolor{codebg}{HTML}{263238}
+\definecolor{codefg}{HTML}{E8EAED}
+
+\setbeamercolor{background canvas}{bg=paper}
+\setbeamercolor{normal text}{fg=ink}
+\setbeamercolor{frametitle}{fg=ink}
+\setbeamercolor{itemize item}{fg=muted}
+\setbeamerfont{frametitle}{family=\rmfamily,series=\bfseries,size=\LARGE}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{itemize item}{\small\raise0.2ex\hbox{\textbullet}}
+\setbeamertemplate{frametitle}{%
+  \vspace*{0.35cm}%
+  \parbox{\textwidth}{\raggedright\usebeamerfont{frametitle}\usebeamercolor[fg]{frametitle}\insertframetitle}%
+  \vspace*{0.05cm}}
+\setbeamertemplate{footline}{%
+  \hfill{\scriptsize\color{muted}\insertframenumber}\hspace*{0.45cm}\vspace*{0.3cm}}
+\setbeamersize{text margin left=0.8cm,text margin right=0.8cm}
+\setlength{\leftmargini}{1.1em}
+\addtolength{\itemsep}{0.35em}
+
+\newtcolorbox{card}[1][]{enhanced,colback=tint,colframe=tint,boxrule=0pt,arc=1.5mm,
+  left=2.5mm,right=2.5mm,top=2mm,bottom=2mm,before upper=\raggedright,#1}
+\newtcolorbox{codebox}[1][]{enhanced,colback=codebg,colframe=codebg,boxrule=0pt,arc=1.5mm,
+  left=3mm,right=3mm,top=2mm,bottom=2mm,fontupper=\ttfamily\scriptsize\color{codefg},#1}
+
+\newcommand{\hd}[1]{\textcolor{muted}{\textbf{#1}}}
+\newcommand{\struck}[1]{\textcolor{strike}{\sout{#1}}}
+\newcommand{\fixed}[1]{\textcolor{fix}{\textbf{#1}}}
+\newcommand{\tbd}[1]{\textcolor{muted}{\textit{[#1]}}}
+\newcommand{\source}[1]{\vfill{\tiny\color{muted}#1\par}\vspace*{-0.15cm}}
+\newcommand{\numdot}[2][fix]{\tikz[baseline=-0.6ex]\node[circle,fill=#1,text=white,
+  inner sep=0pt,minimum size=1.35em,font=\small\bfseries]{#2};}
+
+\newcommand{\zstep}[5]{%
+  \begin{minipage}[t]{0.09\linewidth}\numdot[#5]{#1}\end{minipage}%
+  \begin{minipage}[t]{0.89\linewidth}\raggedright
+    \textbf{#2}\enspace{\scriptsize\bfseries\color{#5}#4}\\
+    {\footnotesize\color{muted}#3}
+  \end{minipage}\par\vspace{2.2mm}}
+
+\newcommand{\flowcard}[4]{%
+  \begin{column}{0.3\textwidth}
+    \begin{card}[colback=#2,colframe=#2,height=3.0cm]
+      \numdot[#3]{#1}\par\vspace{3mm}
+      {\rmfamily\bfseries\Large #4}
+    \end{card}
+  \end{column}}
+\newcommand{\flowarrow}{\begin{column}{0.035\textwidth}\centering\textcolor{muted}{$\rightarrow$}\end{column}}
+
+\newcommand{\panel}[3]{%
+  \begin{tikzpicture}
+    \draw[grey,dashed,fill=white,rounded corners=1mm] (0,0) rectangle (6.95,2.45);
+    \node[anchor=north west,font=\normalsize\bfseries,text width=6.4cm] at (0.25,2.25) {#1};
+    \node[anchor=north west,font=\small,text=muted,text width=6.4cm] at (0.25,1.55) {#2};
+    \node[anchor=south east,font=\scriptsize\itshape,text=muted] at (6.8,0.12) {#3};
+  \end{tikzpicture}}
+
+\tikzset{
+  box/.style={rounded corners=1.5mm,fill=white,align=center,font=\small},
+  lane/.style={rounded corners=1.5mm,fill=tint},
+  flow/.style={-{Triangle[length=1.6mm,width=1.6mm]},muted,line width=0.7pt},
+}
+
+
+\newcommand{\who}[1]{{\scriptsize\color{muted}#1}}
+
+\title{Crossed Out, Not Lost}
+\author{Niles Liu \and Wilson Zhu \and Vivian Liu}
+\date{November 2026}
+
+\begin{document}
+
+% 1 Title -----------------------------------------------------------------
+{
+\setbeamercolor{background canvas}{bg=dark}
+\setbeamertemplate{footline}{}
+\begin{frame}
+  \vspace*{0.3cm}
+  {\rmfamily\bfseries\fontsize{40}{44}\selectfont
+    \textcolor[HTML]{E57373}{\sout{14}}\hspace{0.4em}\textcolor[HTML]{8AB4F8}{17}\par}
+  \vspace{0.6cm}
+  {\rmfamily\bfseries\fontsize{30}{34}\selectfont\color{white}Crossed Out, Not Lost\par}
+  \vspace{0.25cm}
+  {\large\color[HTML]{C9D3DC}Strikethrough-aware document reading\par}
+  \vspace{0.9cm}
+  {\bfseries\color{white}Milestone 3: Integration and deployment\par}
+  \vspace{0.15cm}
+  {\small\color[HTML]{C9D3DC}Niles Liu · Wilson Zhu · Vivian Liu\\
+    AC215, Fall 2026 · \texttt{milestone3} at \texttt{f5bfccc}\par}
+\end{frame}
+}
+
+% 2 Changes since MS2 -----------------------------------------------------
+\begin{frame}{What changed since MS2}
+  \vspace{0.1cm}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.48\textwidth}
+      \hd{\small New in MS3}\par\vspace{1mm}
+      \begin{itemize}\small\setlength{\itemsep}{0.35em}
+        \item \textbf{Training on Vertex AI:} StrikeNet's fine-tune as one Vertex AI Pipelines run,
+          \texttt{train} a Vertex custom job
+        \item \textbf{Experiment tracking:} every training run in W\&B
+        \item \textbf{Cloud Run:} the API and web app, deployed by CI on every merge
+        \item \textbf{Benchmark tab:} real results on bills and handwriting, in place of MS2's
+          placeholder numbers
+        \item \textbf{API document:} \texttt{openapi.yaml}, checked against the app by a test
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \hd{\small Changed from MS2}\par\vspace{1mm}
+      \begin{itemize}\small\setlength{\itemsep}{0.35em}
+        \item \textbf{Direction:} handwritten notes and drafts first, then printed scans and PDFs,
+          not ship logbooks alone
+        \item \textbf{Working API:} \texttt{POST /api/detect} runs pdf-strikethrough-detect 0.14.2
+        \item \textbf{Monitoring:} Cloud Logging filters, metrics and dashboard moved from GKE to
+          Cloud Run
+        \item \textbf{GKE retired} on 11/9; \texttt{k8s/} stays as MS2's history
+      \end{itemize}
+    \end{column}
+  \end{columns}
+  \source{README.md, ``Changes since MS2''; \texttt{git diff --stat origin/milestone2 main}.}
+\end{frame}
+
+% 3 Rubric map ------------------------------------------------------------
+\begin{frame}{MS3 rubric: where to find each item}
+  \vspace{0.25cm}
+  \renewcommand{\arraystretch}{1.5}
+  \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{5.2cm}>{\raggedright\arraybackslash}Xr@{}}
+    \hd{Rubric item} & \hd{In the repo} & \hd{Slide} \\ \midrule
+    Experiment tracking & README ``Experiment Tracking'' & 5 \\
+    Training on Vertex AI & README ``Training on Vertex AI'' & 6, 12--13 \\
+    Vertex AI Pipelines & \texttt{src/pipeline/vertex/} & 7 \\
+    Cloud Run deployment & README ``Deployment'' & 8 \\
+    Evidence screenshots & \texttt{docs/evidence/} & 5, 9 \\
+    Monitoring & \texttt{MONITORING.md} & 10 \\
+    API: documented, tested & \texttt{API.md}, \texttt{tests/} & 15--16 \\
+    Changes since MS2 & README ``Changes since MS2'' & 2 \\
+    \bottomrule
+  \end{tabularx}
+  \source{No multi-GPU training: StrikeNet has 79k parameters and trains on a CPU in minutes.}
+\end{frame}
+
+% 4 Architecture ----------------------------------------------------------
+\begin{frame}{Two paths on Google Cloud: training and serving}
+  \vspace{0.15cm}
+  \begin{tikzpicture}[x=1cm,y=1cm]
+    \fill[lane] (0,2.75) rectangle (14.4,4.7);
+    \node[font=\scriptsize\bfseries,text=muted,anchor=north west] at (0.15,4.65)
+      {Training · Vertex AI Pipelines \quad$\rightarrow$ W\&B};
+    \foreach \i/\n/\y in {0/hwg/3.85,1/printed/3.2} {
+      \node[box,minimum width=2.4cm,minimum height=0.5cm,font=\small\ttfamily\bfseries] (d\i) at (1.6,\y) {\n};
+    }
+    \node[box,minimum width=2.4cm,minimum height=0.5cm,font=\small\ttfamily\bfseries] (d2) at (4.5,3.2) {printtrain};
+    \draw[flow] (d1) -- (d2);
+    \node[box,fill=bluetint,minimum width=3.3cm,minimum height=1.0cm,font=\small] (tr) at (8.4,3.5)
+      {\texttt{\textbf{train}}\\[-0.5mm]{\scriptsize Vertex custom job}};
+    \draw[flow] (d0.east) -- (tr.west |- d0.east);
+    \draw[flow] (d2.east) -- (tr.west |- d2.east);
+    \node[box,minimum width=2.9cm,minimum height=1.0cm,font=\small] (wb) at (12.6,3.5)
+      {\textbf{W\&B}\\[-0.5mm]{\scriptsize metrics, run link}};
+    \draw[flow] (tr) -- (wb);
+    \fill[bluetint,rounded corners=1.5mm] (0,1.9) rectangle (14.4,2.55);
+    \node[font=\footnotesize,anchor=west] at (0.2,2.225) {\textbf{GCS}\enspace
+      \texttt{gs://ac215-group8-pipeline-data/training/<run>/}\qquad\textbf{Secret Manager}\enspace
+      W\&B and API keys};
+    \fill[lane] (0,0) rectangle (14.4,1.7);
+    \node[font=\scriptsize\bfseries,text=muted,anchor=north west] at (0.15,1.65)
+      {Serving · Cloud Run \quad$\rightarrow$ Cloud Logging};
+    \node[box,minimum width=2.9cm,minimum height=0.8cm] (ui) at (1.9,0.6) {\textbf{React UI}};
+    \node[box,minimum width=2.9cm,minimum height=0.8cm] (api) at (5.3,0.6) {\textbf{FastAPI}};
+    \node[box,fill=redtint,minimum width=4.1cm,minimum height=0.8cm] (pkg) at (9.3,0.6)
+      {\textbf{pdf-strikethrough-detect}};
+    \node[box,minimum width=2.1cm,minimum height=0.8cm] (logs) at (13.3,0.6) {\textbf{Logs}};
+    \draw[flow] (ui) -- (api);
+    \draw[flow] (api) -- (pkg);
+    \draw[flow] (pkg) -- (logs);
+  \end{tikzpicture}
+  \source{CI on every PR: lint, type-check, tests, Docker build. On merge to \texttt{main}: Cloud
+    Build image, deploy to Cloud Run.}
+\end{frame}
+
+% 5 W&B -------------------------------------------------------------------
+\begin{frame}{Every training run is tracked in W\&B}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.62\textwidth}
+      \hd{\small The Vertex run, \texttt{faithful-universe-5}}\par\vspace{1mm}
+      \fcolorbox{rule}{white}{\includegraphics[height=5.3cm]{figures/wandb-train-run-crop.png}}
+    \end{column}
+    \begin{column}{0.34\textwidth}
+      \begin{itemize}\small\setlength{\itemsep}{0.4em}
+        \item \textbf{Project:} \texttt{climate-data-rescue}, team \texttt{wilpappi-harvard-university}
+        \item \textbf{Logged:} loss and learning rate at every step; the verdict by the rule in the
+          run's summary; the commit
+        \item \textbf{Run:} \texttt{ik1hh7ux}, job type \texttt{train}, finished in 9m 27s on a
+          Vertex worker
+        \item \textbf{Setup:} \texttt{init\_run} in \texttt{src/pipeline/tracking.py}; offline
+          without a key
+      \end{itemize}
+    \end{column}
+  \end{columns}
+  \source{\texttt{docs/evidence/wandb-train-run.png}; the run's URL is in
+    \texttt{train/manifest.json} in GCS.}
+\end{frame}
+
+% 6 Vertex training -------------------------------------------------------
+\begin{frame}[fragile]{Training runs as a Vertex AI custom job}
+  \vspace{0.15cm}
+  \renewcommand{\arraystretch}{1.4}
+  \begin{tabularx}{\textwidth}{@{}>{\bfseries\raggedright\arraybackslash}p{3.0cm}>{\raggedright\arraybackslash}X@{}}
+    \hd{Setting} & \hd{Value} \\ \midrule
+    Machine & \texttt{e2-standard-4}, CPU only \\
+    Image & \texttt{pipeline-train} in Artifact Registry, built by Cloud Build \\
+    Secrets & W\&B key from Secret Manager (\texttt{wandb-api-key}) \\
+    Outputs & ONNX weights, \texttt{metrics.json}, \texttt{manifest.json} (W\&B link, input hashes,
+      seed, commit) \\
+    Evidence run & \texttt{2026-11-10-3ab73f9}, after a smoke run with \texttt{--steps 0} \\
+    \bottomrule
+  \end{tabularx}
+  \vspace{0.3cm}
+\begin{codebox}[fontupper=\ttfamily\small\color{codefg}]
+\begin{verbatim}
+$ uv run --project src/pipeline/vertex \
+    python -m src.pipeline.vertex.submit --wait
+\end{verbatim}
+\end{codebox}
+  \source{Image build and smoke-run commands: README.md, ``Training on Vertex AI''.}
+\end{frame}
+
+% 7 Pipelines -------------------------------------------------------------
+\begin{frame}{Vertex AI Pipelines: data to evaluation in one run}
+  \vspace{0.2cm}
+  \begin{tikzpicture}
+    \foreach \i/\n/\fill/\out in {
+      0/hwg/tint/{HWG handwriting, split by writer},
+      1/printed/tint/{A printed check, G0's generator},
+      2/printtrain/tint/{Print to learn from}} {
+      \node[rounded corners=1.5mm,fill=\fill,inner sep=2.5mm,anchor=north west] (s\i) at (0,-\i*1.55)
+        {\parbox[t][0.95cm][t]{4.2cm}{\raggedright{\small\ttfamily\bfseries \n}\par\vspace{1mm}
+         {\scriptsize \out}}};
+    }
+    \node[rounded corners=1.5mm,fill=bluetint,inner sep=3mm,anchor=west] (t) at (6.0,-2.0)
+      {\parbox[t][2.2cm][t]{3.8cm}{\raggedright{\normalsize\ttfamily\bfseries train}\par\vspace{2mm}
+       {\small Fine-tunes StrikeNet, then scores it and the shipped model on validation writers
+       and the printed check}}};
+    \foreach \i in {0,1,2} {\draw[flow] (s\i.east) -- (t.west);}
+    \node[rounded corners=1.5mm,fill=tint,inner sep=3mm,anchor=west] (o) at (11.3,-2.0)
+      {\parbox[t][2.2cm][t]{2.4cm}{\raggedright{\normalsize\bfseries Outputs}\par\vspace{2mm}
+       {\small GCS, W\&B, \texttt{metrics.json}}}};
+    \draw[flow] (t) -- (o);
+  \end{tikzpicture}
+  \vspace{0.3cm}
+  \begin{itemize}\small\setlength{\itemsep}{0.2em}
+    \item KFP pipeline in \texttt{src/pipeline/vertex/}; each stage is MS3's container, unchanged
+    \item A step wrapper moves each stage's folder through GCS, since Vertex's \texttt{/gcs/}
+      mount refuses a stage's rename
+  \end{itemize}
+  \source{Data steps took 1 to 4 minutes each, mostly provisioning; \texttt{train} 13 minutes,
+    download and upload included.}
+\end{frame}
+
+% 8 Cloud Run ------------------------------------------------------------
+\begin{frame}[fragile]{The API and web app serve from Cloud Run}
+  \vspace{0.15cm}
+  \renewcommand{\arraystretch}{1.4}
+  \begin{tabularx}{\textwidth}{@{}>{\bfseries\raggedright\arraybackslash}p{3.0cm}>{\raggedright\arraybackslash}X@{}}
+    \hd{Setting} & \hd{Value} \\ \midrule
+    URL (public) & \texttt{\small climate-data-rescue-407207039939.us-central1.run.app} \\
+    Resources & 2 vCPU, 2 GiB, 4 requests per instance, 600 s timeout, 0 to 2 instances \\
+    Secrets & \texttt{API\_KEYS} from Secret Manager; detect and upload need a key \\
+    Redeploy & Every merge to \texttt{main}: CI builds \texttt{app:<commit>} and deploys it \\
+    \bottomrule
+  \end{tabularx}
+  \vspace{0.3cm}
+\begin{codebox}[fontupper=\ttfamily\small\color{codefg}]
+\begin{verbatim}
+$ bash deploy.sh      # build, deploy, check /health
+\end{verbatim}
+\end{codebox}
+  \source{Configuration: \texttt{cloudrun/service.yaml}. Rollback to any built commit: README.md,
+    ``Deployment''.}
+\end{frame}
+
+% 9 Evidence -------------------------------------------------------------
+\begin{frame}{Evidence: the deployed service answers}
+  \vspace{0.1cm}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.47\textwidth}
+      \hd{\small \texttt{curl -v .../health}: the response}\par\vspace{1mm}
+      \fcolorbox{rule}{white}{\includegraphics[width=0.95\linewidth,trim=0 0 1000 1180,clip]{figures/cloud-run-curl.png}}
+    \end{column}
+    \begin{column}{0.5\textwidth}
+      \renewcommand{\arraystretch}{1.4}\small
+      \begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{2.5cm}>{\raggedright\arraybackslash}X@{}}
+        \hd{Request} & \hd{Result} \\ \midrule
+        \texttt{GET /health} & \fixed{200}, \texttt{\{"status":"ok"\}} over HTTPS \\
+        \texttt{POST /api/detect}, no key & \textcolor{strike}{\textbf{401}}, missing or invalid
+          API key \\
+        \texttt{POST /api/detect}, with key & \fixed{200}: a 2400 px scan, 45 words, 10 struck, in
+          23 s \\
+        \bottomrule
+      \end{tabularx}
+    \end{column}
+  \end{columns}
+  \source{Cloud Run, us-central1, 2026-11-10 and 11-11 UTC. Screenshot
+    \texttt{docs/evidence/cloud-run-curl.png}; full transcript \texttt{cloud-run-curl.txt}.}
+\end{frame}
+
+% 10 Monitoring -----------------------------------------------------------
+\begin{frame}[fragile]{Monitoring: logs, two metrics, a dashboard}
+  \vspace{0.15cm}
+  \renewcommand{\arraystretch}{1.4}
+  \begin{tabularx}{\textwidth}{@{}>{\bfseries\raggedright\arraybackslash}p{3.0cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{3.6cm}@{}}
+    \hd{What} & \hd{What it records} & \hd{Where} \\ \midrule
+    Request logs & One JSON line per request: method, path, status, duration, request ID &
+      Cloud Logging \\
+    \texttt{api-error-rate} & ERROR-severity entries per minute & Log-based metric \\
+    \texttt{api-latency} & Request duration, p50 and p95 & Log-based metric \\
+    Dashboard & Both metrics, with CPU and memory & Cloud Monitoring \\
+    \bottomrule
+  \end{tabularx}
+  \vspace{0.3cm}
+\begin{codebox}[fontupper=\ttfamily\small\color{codefg}]
+\begin{verbatim}
+$ gcloud logging read --project ac215-group8 \
+    'resource.type="cloud_run_revision"'
+\end{verbatim}
+\end{codebox}
+  \source{\texttt{MONITORING.md}: console steps, sample queries, dashboard setup.}
+\end{frame}
+
+% 11 Benchmark tab --------------------------------------------------------
+\begin{frame}{The benchmark tab now shows real results}
+  \vspace{0.05cm}
+  \renewcommand{\arraystretch}{1.18}
+  {\small
+  \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}Xrrrr@{}}
+    \hd{System} & \hd{Bills: misses} & \hd{Handwriting: misses} & \hd{\$ / 1k pages} &
+      \hd{s / page} \\ \midrule
+    \textbf{pdf-strikethrough-detect 0.14.2, PDF} & \fixed{0.0\%} & no PDF & \$0.00 & 0.02 \\
+    \textbf{pdf-strikethrough-detect 0.14.2, scan} & 2.5\% & \textcolor{strike}{96.4\%} & \$0.10--0.13 & 6--7 \\
+    Claude Opus 5.5 & 0.0\% & 27.4\% & \$14--34 & 11 \\
+    Gemini 4 Argon & 0.2\% & \fixed{12.3\%} & \$82--168 & 161 \\
+    GPT-6 Astra & 0.0\% & 38.6\% & \$49--172 & 55 \\
+    Grok 4.7 & 89.1\% & 62.4\% & \$35--139 & 144 \\
+    \bottomrule
+  \end{tabularx}}
+  \vspace{0.25cm}
+
+  \begin{card}
+    \small On bills, the package's PDF path misses nothing, at a fraction of a cent per 1,000
+    pages. \textbf{On handwriting, its scan path misses almost every strike}, which is why we tried
+    the fine-tune.
+  \end{card}
+  \source{Frontier benchmark, results 2: G2 (51 Senate bill pages), G5 (143 handwritten pages).
+    Misses: struck text not marked struck. The package's cost is its CPU time.}
+\end{frame}
+
+% 12 Fine-tune result ------------------------------------------------------
+\begin{frame}{The fine-tune cuts false strikes, but misses its rule by five}
+  \vspace{0.05cm}
+  \renewcommand{\arraystretch}{1.25}
+  {\small
+  \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}Xlrrrc@{}}
+    \hd{Clause, fixed before the run} & \hd{Group} & \hd{n} & \hd{Shipped} & \hd{Fine-tuned} &
+      \hd{Holds} \\ \midrule
+    1. Clean words called struck & written & 48 & 26 & \fixed{4} & $\checkmark$ \\
+     & synthetic & 5,544 & 2,417 & \fixed{1,261} & \\
+    2. Real strikes caught & written & 384 & 362 & \textcolor{strike}{\textbf{345}} &
+      \textcolor{strike}{needs 350} \\
+     & GoBo & 33 & 23 & 27 & $\checkmark$ \\
+    3. Print recall & struck & 2,040 & 1,841 & 1,882 & $\checkmark$ \\
+    4. Live print called struck & live & 8,291 & 0 & 1 & $\checkmark$ \\
+    \bottomrule
+  \end{tabularx}}
+  \vspace{0.3cm}
+
+  \begin{card}
+    \small AUC rose from 0.854 to 0.969 on written and from 0.718 to 0.897 on synthetic.
+    \textbf{By the rule, it does not beat the shipped model, so the app keeps 0.14's weights.}
+  \end{card}
+  \source{Validation writers and the printed check, never G3's test writers.
+    \texttt{experiments/2026-11-04-fine-tune.md}, recipe 2.}
+\end{frame}
+
+% 13 Reproducible ----------------------------------------------------------
+\begin{frame}{The Vertex run matched the laptop run on every count}
+  \vspace{0.2cm}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.48\textwidth}
+      \begin{card}[colback=bluetint,colframe=bluetint]
+        \hd{\small Same calls}\par\vspace{1mm}
+        \small Threshold 0.654 again; 4 and 1,261 clean words called struck; 345 of 384 strikes;
+        1,882 of 2,040 print strikes; 1 live print word
+      \end{card}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \begin{card}
+        \hd{\small Different bits}\par\vspace{1mm}
+        \small The weights differ (another CPU's kernels and thread count): conformal threshold
+        0.254 against 0.253. No call moved at the package's 3 decimals.
+      \end{card}
+    \end{column}
+  \end{columns}
+  \vspace{0.4cm}
+  \begin{itemize}\small\setlength{\itemsep}{0.4em}
+    \item Three recipes, each rule committed before its run; recipe 3 stopped by its own
+      simulation (73.3\% against 73.7\%)
+    \item The validation writers are now spent: a later fine-tune needs writers no model has been
+      judged on
+  \end{itemize}
+  \source{Mac run: 11/4, 3.3 minutes. Vertex run: 11/9, \texttt{2026-11-10-3ab73f9}.}
+\end{frame}
+
+% 14 Frontend -------------------------------------------------------------
+\begin{frame}{Frontend: a live benchmark tab, review still mocked}
+  \vspace{0.05cm}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.6\textwidth}
+      \hd{\small Benchmark tab on bills, from \texttt{GET /api/metrics}}\par\vspace{1mm}
+      \fcolorbox{rule}{white}{\includegraphics[width=0.95\linewidth]{figures/benchmark-tab-crop.png}}
+    \end{column}
+    \begin{column}{0.37\textwidth}
+      \renewcommand{\arraystretch}{1.35}
+      {\small
+      \begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}Xl@{}}
+        \hd{Tab} & \hd{Data} \\ \midrule
+        Benchmark & \fixed{live API} \\
+        A. Batches: upload & \fixed{live API} \\
+        A. Batches: list & mock rows \\
+        B. Review & mock rows \\
+        C. Export & mock rows \\
+        \bottomrule
+      \end{tabularx}}
+      \vspace{3mm}
+      {\footnotesize\color{muted}Upload is real (\texttt{POST /api/upload}); the batch list,
+        review and export run on mock rows until MS4's review API.\par}
+    \end{column}
+  \end{columns}
+  \source{New since MS2: real results by set and measure, sorted best first, every metric in a
+    table view.}
+\end{frame}
+
+% 15 API ------------------------------------------------------------------
+\begin{frame}{The API: four endpoints, documented}
+  \vspace{0.15cm}
+  \renewcommand{\arraystretch}{1.4}
+  \begin{tabularx}{\textwidth}{@{}>{\ttfamily}p{3.6cm}>{\raggedright\arraybackslash}Xl@{}}
+    \hd{Endpoint} & \hd{What it does} & \hd{Key} \\ \midrule
+    GET /health & Health check, Cloud Run's startup probe & no \\
+    POST /api/detect & A scan or PDF in; each word's verdict, the clean text and the deletions out
+      & yes \\
+    POST /api/upload & Saves a batch to the uploads bucket (local disk without credentials) & yes \\
+    GET /api/metrics & The benchmark tab's numbers & no \\
+    \bottomrule
+  \end{tabularx}
+  \vspace{0.3cm}
+  \begin{itemize}\small\setlength{\itemsep}{0.3em}
+    \item \texttt{API.md}: every endpoint's input and output, with \texttt{curl} examples run
+      against Cloud Run
+    \item \texttt{openapi.yaml}: the OpenAPI 3.1 document, and interactive docs at \texttt{/docs}
+  \end{itemize}
+\end{frame}
+
+% 16 Tests ----------------------------------------------------------------
+\begin{frame}{The API is tested on every pull request}
+  \vspace{0.2cm}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.48\textwidth}
+      \renewcommand{\arraystretch}{1.35}
+      \begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}Xr@{}}
+        \hd{CI step on \texttt{main}} & \hd{Passed} \\ \midrule
+        Backend and pipeline (pytest) & 194 \\
+        \texttt{train} stage, its own environment & 132 \\
+        Vertex pipeline, its own environment & 5 \\
+        Frontend (Vitest) & 19 \\
+        \bottomrule
+      \end{tabularx}
+    \end{column}
+    \begin{column}{0.46\textwidth}
+      \begin{itemize}\small\setlength{\itemsep}{0.45em}
+        \item \textbf{API tests:} detect, upload, auth, storage, logging and metrics, with
+          FastAPI's test client
+        \item \textbf{Contract:} the Pydantic models match the frontend's types key for key
+        \item \textbf{Spec:} \texttt{openapi.yaml} fails CI when it drifts from the app
+        \item Plus ruff, mypy and Biome
+      \end{itemize}
+    \end{column}
+  \end{columns}
+  \source{CI run on \texttt{main} at \texttt{417469f}, \texttt{.github/workflows/ci.yaml}.}
+\end{frame}
+
+% 17 MS4 ------------------------------------------------------------------
+\begin{frame}{MS4 builds the review flow end to end}
+  \vspace{0.3cm}
+  \begin{columns}[c,onlytextwidth]
+    \flowcard{A}{tint}{muted}{Upload worker on the real \texttt{/api/detect}}
+    \flowarrow
+    \flowcard{B}{bluetint}{fix}{Review API and its frontend}
+    \flowarrow
+    \flowcard{C}{tint}{muted}{Export the text as reviewed}
+  \end{columns}
+  \vspace{0.5cm}
+  \begin{itemize}\small\setlength{\itemsep}{0.3em}
+    \item The review API to the contract in \texttt{model/review.py}: batches, items, page images,
+      decisions, undo, export
+    \item Test coverage toward MS4's 50\%
+  \end{itemize}
+\end{frame}
+
+\end{document}
