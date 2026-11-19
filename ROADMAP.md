@@ -1,23 +1,35 @@
 # Roadmap
 
-What is open for MS3, due Thu 11/12 at 10:00 PM ET, as of 2026-11-10. Each item has one owner.
+What is open for MS4, due Tue 12/1 at 10:00 PM ET, as of 2026-11-19. Broad for now; owners and
+dates get filled in as the work is split. Rubric: `milestone-guidelines/milestone4.md`.
 
-- **Vivian:**
-  - The MS3 deck in `docs/slides/ms3/`, for Thu 11/12. The fine-tune's numbers, and any chart made
-    from its tables, are in `experiments/2026-11-04-fine-tune.md`; the W&B and Cloud Run
-    screenshots are in `docs/evidence/`.
-- **Niles:** `milestone3`'s full hash on Canvas by Thu 11/12, 10:00 PM ET. The branch is cut at
-  `main` as of 11/10; if a graded file changes on `main` before the deadline, move `milestone3` to
-  it and submit the new hash.
+MS4's bar: the app is deployment-ready locally. One command brings every service up, the frontend
+works with the backend end to end, and nothing needs manual setup.
 
-Moved to MS4, the frontend milestone: the upload worker and the text as reviewed in the export
-(each file's result saved with package 0.14.0's `page_words`, rebuilt with `render_text`) (Niles);
-the whole review API (batch list, items, page images, decisions, undo, export) and its frontend, to
-the contract in `model/review.py` (Vivian); the upload flow pointed at the real `/api/detect`;
-`pytest-cov` toward MS4's 50%.
+## Build (through ~11/24)
 
-Cut: Z0's hand-label audit. `src/labeling/` stays as tooling, though its README still reads as if
-the audit were owed. Also cut from MS3: a separate `score` stage (`train` scores both models, and
-MS5's deploy gate is where one belongs) and `train --smoke`'s self-drawn crops (`--limit` covers
-quick runs). Also cut: a package release with fine-tuned weights, since MS3's fine-tune did not beat
-the shipped model.
+- **Upload worker (Niles):** each uploaded file runs through detection once, and its result is
+  saved with `page_words` so the export can rebuild the text as reviewed with `render_text`.
+- **Review API and its frontend (Vivian):** batches, items, page images, decisions, undo and export,
+  to the contract in `model/review.py`; the mocked batch list, review and export screens move onto it.
+- **One-command local run:** the API and web app join `docker-compose.yml`, with their local URLs
+  in the README.
+
+## Prove it (~11/24 to 11/30)
+
+- **End-to-end tests** of the upload, review and export flow, run in CI.
+- **Coverage:** `pytest-cov` in CI, at least 50% on the API and backend.
+- **Usability pass:** loading, error and empty states on every screen.
+- **Application design doc:** wireframes and user flow, solution and technical architecture, data
+  flow and sequence diagrams, API contract summary, code organization.
+- **Test doc:** tools used and how to run each suite locally.
+- **Demo:** a screenshot or short recording of the frontend working end to end.
+
+## Submit (12/1)
+
+- Cut `milestone4`, put its full hash on Canvas, and present the MS4 deck.
+
+## Cut
+
+- Z0's hand-label audit: `src/labeling/` stays as tooling.
+- A package release with fine-tuned weights: MS3's fine-tune did not beat the shipped model.
