@@ -26,6 +26,12 @@ works with the backend end to end, and nothing needs manual setup.
 ## Vivian: frontend and presentation
 
 - **Frontend on the API:** the batch list, review and export screens move off `mockBatches.ts`.
+  The API is merged: routes in `API.md` ("Review"), shapes in `types.ts`. The mock screens'
+  old shapes are in `mockTypes.ts`; switch each screen's imports to `types.ts` as it moves, and
+  delete `mockTypes.ts` with the last. An upload returns `processing`: poll the batch until
+  `ready`. Reviewers are lowercase (`vl`). With `API_KEYS` set, page images need the key header,
+  so fetch them, not `<img src>`. A handwritten page is one `unsure` item with empty `text`, and
+  its decision's `value` is the transcription.
 - **Usability pass:** loading, error and empty states on every screen.
 - **Demo:** a screenshot or short recording of the frontend working end to end (by Sun 11/29).
 - **MS4 deck**, presented on 12/1.
