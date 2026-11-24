@@ -6,13 +6,16 @@ import multiprocessing
 import os
 import time
 import uuid
+from collections import defaultdict
 from collections.abc import AsyncIterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import Annotated, Any, BinaryIO, Literal
 
-from fastapi import FastAPI, HTTPException, Request, Security, UploadFile
+from fastapi import FastAPI, HTTPException, Query, Request, Response, Security, UploadFile
+from fastapi import Path as PathParam
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.security import APIKeyHeader
@@ -20,7 +23,16 @@ from fastapi.staticfiles import StaticFiles
 
 from model.detect import DetectResult, Passage, StruckWord
 from model.metrics import BenchmarkResponse
-from model.review import Batch
+from model.review import (
+    BATCH_ID,
+    ITEM_ID,
+    REVIEWER,
+    Batch,
+    Decision,
+    DecisionIn,
+    ExportRow,
+    ReviewItem,
+)
 from src.backend import batches, detection
 from src.backend.logging_config import setup_logging
 from src.backend.storage import make_storage
@@ -91,14 +103,15 @@ api_key_header = Security(APIKeyHeader(name="X-API-Key", auto_error=False))
 PROTECTED = {"/api/upload", "/api/detect"}
 
 
+def _protected(request: Request) -> bool:
+    path = request.url.path
+    return (request.method == "POST" and path in PROTECTED) or path.startswith("/api/batches")
+
+
 # Registered before log_requests, so it runs inside it and its refusals are logged too.
 @app.middleware("http")
 async def guard_posts(request: Request, call_next: Any) -> Any:
-    if (
-        request.method == "POST"
-        and request.url.path in PROTECTED
-        and not _key_ok(request.headers.get("x-api-key"))
-    ):
+    if _protected(request) and not _key_ok(request.headers.get("x-api-key")):
         return JSONResponse(
             {"detail": "Missing or invalid API key"},
             status_code=401,
@@ -161,7 +174,7 @@ _cors_origins = os.environ.get("CORS_ORIGINS", "http://localhost:5173").split(",
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins,
-    allow_methods=["GET", "POST"],
+    allow_methods=["GET", "POST", "PUT", "DELETE"],
     allow_headers=["*"],
 )
 
@@ -412,6 +425,142 @@ def _discard(keys: list[str]) -> None:
             store.delete(key)
         except Exception:
             logger.warning("Removing %s failed", key, exc_info=True)
+
+
+BatchId = Annotated[str, PathParam(pattern=BATCH_ID)]
+ItemId = Annotated[str, PathParam(pattern=ITEM_ID)]
+EXPORT_TYPES = {"csv": "text/csv", "markdown": "text/markdown", "text": "text/plain"}
+
+
+def _record(batch_id: str) -> dict:
+    try:
+        return store.get_json(_key(batch_id, "batch.json"))
+    except KeyError:
+        raise HTTPException(404, "No such batch")
+
+
+def _ready_record(batch_id: str) -> dict:
+    record = _record(batch_id)
+    if record["batch"]["status"] == "processing":
+        raise HTTPException(409, "The batch is still processing")
+    return record
+
+
+def _saved_items(batch_id: str) -> list[dict]:
+    try:
+        return store.get_json(_key(batch_id, "items.json"))
+    except KeyError:
+        return []  # a batch that failed before its items were saved
+
+
+def _items(batch_id: str) -> list[ReviewItem]:
+    decisions = defaultdict(list)
+    for key in store.list_prefix(_key(batch_id, "decisions", "")):
+        item_id = key.split("/")[-2]
+        decisions[item_id].append(Decision.model_validate(store.get_json(key)))
+    items = [ReviewItem.model_validate(i["item"]) for i in _saved_items(batch_id)]
+    for item in items:
+        item.decisions = sorted(decisions[item.id], key=lambda d: d.at)
+    return items
+
+
+def _decision_key(batch_id: str, item_id: str, reviewer: str) -> str:
+    if item_id not in {i["item"]["id"] for i in _saved_items(batch_id)}:
+        raise HTTPException(404, "No such item")
+    return _key(batch_id, "decisions", item_id, f"{reviewer}.json")
+
+
+@app.get("/api/batches", dependencies=[api_key_header])
+def list_batches() -> list[Batch]:
+    keys = [k for k in store.list_prefix("uploads/") if k.endswith("/batch.json")]
+    # Batch ids are UUIDv7s, so they sort by upload time.
+    return [Batch.model_validate(store.get_json(k)["batch"]) for k in sorted(keys, reverse=True)]
+
+
+@app.get("/api/batches/{batch_id}", dependencies=[api_key_header])
+def get_batch(batch_id: BatchId) -> Batch:
+    return Batch.model_validate(_record(batch_id)["batch"])
+
+
+@app.get("/api/batches/{batch_id}/items", dependencies=[api_key_header])
+def get_items(batch_id: BatchId) -> list[ReviewItem]:
+    _ready_record(batch_id)
+    return _items(batch_id)
+
+
+@app.get(
+    "/api/batches/{batch_id}/pages/{page}",
+    dependencies=[api_key_header],
+    response_class=Response,
+    responses={200: {"content": {"image/png": {}}}},
+)
+def get_page(batch_id: BatchId, page: Annotated[int, PathParam(ge=1)]) -> Response:
+    try:
+        png = store.get(_key(batch_id, "pages", f"{page}.png"))
+    except KeyError:
+        raise HTTPException(404, "No such page")
+    return Response(png, media_type="image/png")
+
+
+@app.put("/api/batches/{batch_id}/decisions/{item_id}", dependencies=[api_key_header])
+def put_decision(batch_id: BatchId, item_id: ItemId, body: DecisionIn) -> Decision:
+    _ready_record(batch_id)
+    decision = Decision(**body.model_dump(), at=datetime.now(UTC))
+    store.put_json(
+        _decision_key(batch_id, item_id, body.reviewer), decision.model_dump(mode="json")
+    )
+    return decision
+
+
+@app.delete(
+    "/api/batches/{batch_id}/decisions/{item_id}",
+    dependencies=[api_key_header],
+    status_code=204,
+)
+def delete_decision(
+    batch_id: BatchId, item_id: ItemId, reviewer: Annotated[str, Query(pattern=REVIEWER)]
+) -> None:
+    _ready_record(batch_id)
+    key = _decision_key(batch_id, item_id, reviewer)
+    try:
+        store.get(key)
+    except KeyError:
+        raise HTTPException(404, "No decision by this reviewer")
+    store.delete(key)
+
+
+@app.get(
+    "/api/batches/{batch_id}/export",
+    dependencies=[api_key_header],
+    response_model=list[ExportRow],
+    responses={200: {"content": {t: {} for t in EXPORT_TYPES.values()}}},
+)
+def export(
+    batch_id: BatchId, format: Literal["json", "csv", "markdown", "text"] = "json"
+) -> Response:
+    record = _ready_record(batch_id)
+    saved = _saved_items(batch_id)
+    rows = batches.export_rows(_items(batch_id), [i["final"] for i in saved])
+    if format == "json":
+        return JSONResponse([r.model_dump(mode="json") for r in rows])
+    if format == "csv":
+        body = batches.to_csv(rows)
+    else:
+        parts = []
+        for f in record["files"]:
+            if "result" not in f:
+                continue
+            reviewed = {i["record"]: r for i, r in zip(saved, rows) if i["file"] == f["key"]}
+            text = batches.reviewed_text(store.get_json(f["result"]), reviewed)
+            body = text["clean_text" if format == "text" else "markdown"]
+            parts.append(f"# {f['name']}\n\n{body}")
+        body = "\n\n".join(parts) + "\n"
+    ext = "md" if format == "markdown" else "txt" if format == "text" else format
+    return Response(
+        body,
+        media_type=EXPORT_TYPES[format],
+        headers={"Content-Disposition": f'attachment; filename="{batch_id}.{ext}"'},
+    )
 
 
 _static_dir = Path(__file__).parent / "static"

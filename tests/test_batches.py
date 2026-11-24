@@ -2,7 +2,6 @@
 
 import copy
 
-import pytest
 from fastapi.testclient import TestClient
 
 import src.backend.app as backend
@@ -57,11 +56,6 @@ def fake_detector(ext, data, mode="detect"):
     if mode == "pages":
         return 200, {"page_count": pages, "page_pngs": res["page_pngs"]}
     return 200, res
-
-
-@pytest.fixture
-def fake(monkeypatch):
-    monkeypatch.setattr(backend, "_answer_in_child", fake_detector)
 
 
 def drain() -> None:

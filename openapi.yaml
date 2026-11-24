@@ -80,6 +80,232 @@ paths:
                 $ref: '#/components/schemas/HTTPValidationError'
       security:
       - APIKeyHeader: []
+  /api/batches:
+    get:
+      summary: List Batches
+      operationId: list_batches_api_batches_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/Batch'
+                type: array
+                title: Response List Batches Api Batches Get
+      security:
+      - APIKeyHeader: []
+  /api/batches/{batch_id}:
+    get:
+      summary: Get Batch
+      operationId: get_batch_api_batches__batch_id__get
+      security:
+      - APIKeyHeader: []
+      parameters:
+      - name: batch_id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9a-f]{32}$
+          title: Batch Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Batch'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/batches/{batch_id}/items:
+    get:
+      summary: Get Items
+      operationId: get_items_api_batches__batch_id__items_get
+      security:
+      - APIKeyHeader: []
+      parameters:
+      - name: batch_id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9a-f]{32}$
+          title: Batch Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ReviewItem'
+                title: Response Get Items Api Batches  Batch Id  Items Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/batches/{batch_id}/pages/{page}:
+    get:
+      summary: Get Page
+      operationId: get_page_api_batches__batch_id__pages__page__get
+      security:
+      - APIKeyHeader: []
+      parameters:
+      - name: batch_id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9a-f]{32}$
+          title: Batch Id
+      - name: page
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+          title: Page
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            image/png: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/batches/{batch_id}/decisions/{item_id}:
+    put:
+      summary: Put Decision
+      operationId: put_decision_api_batches__batch_id__decisions__item_id__put
+      security:
+      - APIKeyHeader: []
+      parameters:
+      - name: batch_id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9a-f]{32}$
+          title: Batch Id
+      - name: item_id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^p[1-9][0-9]*-w[1-9][0-9]*$
+          title: Item Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DecisionIn'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Decision'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    delete:
+      summary: Delete Decision
+      operationId: delete_decision_api_batches__batch_id__decisions__item_id__delete
+      security:
+      - APIKeyHeader: []
+      parameters:
+      - name: batch_id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9a-f]{32}$
+          title: Batch Id
+      - name: item_id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^p[1-9][0-9]*-w[1-9][0-9]*$
+          title: Item Id
+      - name: reviewer
+        in: query
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-z0-9_-]{1,64}$
+          title: Reviewer
+      responses:
+        '204':
+          description: Successful Response
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/batches/{batch_id}/export:
+    get:
+      summary: Export
+      operationId: export_api_batches__batch_id__export_get
+      security:
+      - APIKeyHeader: []
+      parameters:
+      - name: batch_id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9a-f]{32}$
+          title: Batch Id
+      - name: format
+        in: query
+        required: false
+        schema:
+          enum:
+          - json
+          - csv
+          - markdown
+          - text
+          type: string
+          default: json
+          title: Format
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ExportRow'
+                title: Response Export Api Batches  Batch Id  Export Get
+            text/csv: {}
+            text/markdown: {}
+            text/plain: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
 components:
   schemas:
     Batch:
@@ -218,6 +444,52 @@ components:
       required:
       - files
       title: Body_upload_api_upload_post
+    Decision:
+      properties:
+        verdict:
+          type: string
+          enum:
+          - struck
+          - not_struck
+          title: Verdict
+        value:
+          type: string
+          title: Value
+        reviewer:
+          type: string
+          title: Reviewer
+        at:
+          type: string
+          format: date-time
+          title: At
+      type: object
+      required:
+      - verdict
+      - value
+      - reviewer
+      - at
+      title: Decision
+    DecisionIn:
+      properties:
+        verdict:
+          type: string
+          enum:
+          - struck
+          - not_struck
+          title: Verdict
+        value:
+          type: string
+          title: Value
+        reviewer:
+          type: string
+          pattern: ^[a-z0-9_-]{1,64}$
+          title: Reviewer
+      type: object
+      required:
+      - verdict
+      - value
+      - reviewer
+      title: DecisionIn
     DetectResult:
       properties:
         filename:
@@ -299,6 +571,49 @@ components:
           page: 1
           partial: false
           text: Thermometer
+    ExportRow:
+      properties:
+        file:
+          type: string
+          title: File
+        page:
+          type: integer
+          title: Page
+        text:
+          type: string
+          title: Text
+        chars:
+          type: string
+          title: Chars
+        final:
+          type: string
+          enum:
+          - struck
+          - not_struck
+          title: Final
+        value:
+          type: string
+          title: Value
+        decidedBy:
+          type: string
+          title: Decidedby
+        at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: At
+      type: object
+      required:
+      - file
+      - page
+      - text
+      - chars
+      - final
+      - value
+      - decidedBy
+      - at
+      title: ExportRow
     HTTPValidationError:
       properties:
         detail:
@@ -393,6 +708,70 @@ components:
       - text
       - bbox_frac
       title: Passage
+    ReviewItem:
+      properties:
+        id:
+          type: string
+          title: Id
+        batchId:
+          type: string
+          title: Batchid
+        file:
+          type: string
+          title: File
+        page:
+          type: integer
+          title: Page
+        text:
+          type: string
+          title: Text
+        chars:
+          type: string
+          title: Chars
+        partial:
+          type: boolean
+          title: Partial
+        bbox_frac:
+          prefixItems:
+          - type: number
+          - type: number
+          - type: number
+          - type: number
+          type: array
+          maxItems: 4
+          minItems: 4
+          title: Bbox Frac
+        confidence:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Confidence
+        detector:
+          type: string
+          enum:
+          - struck
+          - not_struck
+          - unsure
+          title: Detector
+        decisions:
+          items:
+            $ref: '#/components/schemas/Decision'
+          type: array
+          title: Decisions
+      type: object
+      required:
+      - id
+      - batchId
+      - file
+      - page
+      - text
+      - chars
+      - partial
+      - bbox_frac
+      - confidence
+      - detector
+      - decisions
+      title: ReviewItem
     StruckWord:
       properties:
         page:
