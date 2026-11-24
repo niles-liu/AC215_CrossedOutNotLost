@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any, BinaryIO, Literal
 
-from fastapi import FastAPI, HTTPException, Query, Request, Response, Security, UploadFile
+from fastapi import FastAPI, Form, HTTPException, Query, Request, Response, Security, UploadFile
 from fastapi import Path as PathParam
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -308,7 +308,7 @@ async def detect(file: UploadFile) -> DetectResult:
 
 
 @app.post("/api/upload", dependencies=[api_key_header])
-def upload(files: list[UploadFile]) -> Batch:
+def upload(files: list[UploadFile], handwritten: Annotated[bool, Form()] = False) -> Batch:
     if len(files) > MAX_FILES:
         raise HTTPException(413, f"At most {MAX_FILES} files per upload")
     _check_names([f.filename or "" for f in files])
@@ -344,6 +344,8 @@ def upload(files: list[UploadFile]) -> Batch:
     record = {
         "batch": batch.model_dump(),
         "files": [{"key": k, "name": f.filename or "upload"} for k, f in zip(stored, files)],
+        # The package misses most strikes on handwriting, so those pages go straight to a reviewer.
+        "handwritten": handwritten,
     }
     try:
         store.put_json(_key(batch_id, "batch.json"), record)
@@ -375,7 +377,7 @@ def _process_batch(batch_id: str) -> None:
     try:
         items: list[dict] = []
         for done, f in enumerate(record["files"], 1):
-            items += _process_file(batch_id, batch, f)
+            items += _process_file(batch_id, batch, f, record["handwritten"])
             batch["processed"] = done / len(record["files"])
             if done < len(record["files"]):
                 store.put_json(_key(batch_id, "batch.json"), record)
@@ -400,11 +402,12 @@ def _process_batch(batch_id: str) -> None:
     )
 
 
-def _process_file(batch_id: str, batch: dict, f: dict) -> list[dict]:
+def _process_file(batch_id: str, batch: dict, f: dict, handwritten: bool) -> list[dict]:
     """Detects one file and saves its result and page images; f and batch are updated in place."""
     ext = Path(f["key"]).suffix
     data = store.get(f["key"])
-    status, res = _detector.submit(_answer_in_child, ext, data, "review").result()
+    mode: detection.Mode = "pages" if handwritten else "review"
+    status, res = _detector.submit(_answer_in_child, ext, data, mode).result()
     if status != 200:
         f["error"] = res
         batch["warnings"].append(f"{f['name']}: {res}")
@@ -412,9 +415,13 @@ def _process_file(batch_id: str, batch: dict, f: dict) -> list[dict]:
     first = batch["pages"] + 1
     for page, png in enumerate(res.pop("page_pngs"), first):
         store.put(_key(batch_id, "pages", f"{page}.png"), png, "image/png")
+    batch["pages"] += res["page_count"]
+    if handwritten:
+        f["first_page"] = first
+        items = batches.manual_items(batch_id, f["name"], first, res["page_count"])
+        return [i | {"file": f["key"]} for i in items]
     f.update(first_page=first, result=_key(batch_id, "results", Path(f["key"]).stem + ".json"))
     store.put_json(f["result"], res)
-    batch["pages"] += res["page_count"]
     return [i | {"file": f["key"]} for i in batches.items_for_file(batch_id, f["name"], first, res)]
 
 
@@ -548,11 +555,16 @@ def export(
     else:
         parts = []
         for f in record["files"]:
-            if "result" not in f:
+            file_rows = [(i, r) for i, r in zip(saved, rows) if i["file"] == f["key"]]
+            if "result" in f:
+                reviewed = {i["record"]: r for i, r in file_rows}
+                text = batches.reviewed_text(store.get_json(f["result"]), reviewed)
+                body = text["clean_text" if format == "text" else "markdown"]
+            elif "first_page" in f:
+                # A handwritten page reads as its reviewer transcribed it.
+                body = "\n\n".join(r.value for _, r in file_rows if r.value)
+            else:
                 continue
-            reviewed = {i["record"]: r for i, r in zip(saved, rows) if i["file"] == f["key"]}
-            text = batches.reviewed_text(store.get_json(f["result"]), reviewed)
-            body = text["clean_text" if format == "text" else "markdown"]
             parts.append(f"# {f['name']}\n\n{body}")
         body = "\n\n".join(parts) + "\n"
     ext = "md" if format == "markdown" else "txt" if format == "text" else format

@@ -37,6 +37,31 @@ def items_for_file(batch_id: str, name: str, first_page: int, result: dict[str, 
     return items
 
 
+def manual_items(batch_id: str, name: str, first_page: int, pages: int) -> list[dict]:
+    """A page the package is not run on is one unsure item covering the page, for a reviewer to
+    transcribe in its decision's value."""
+    return [
+        {
+            "item": ReviewItem(
+                id=f"p{page}-w1",
+                batchId=batch_id,
+                file=name,
+                page=page,
+                text="",
+                chars="",
+                partial=False,
+                bbox_frac=(0.0, 0.0, 1.0, 1.0),
+                confidence=None,
+                detector="unsure",
+                decisions=[],
+            ).model_dump(),
+            "record": None,
+            "final": False,
+        }
+        for page in range(first_page, first_page + pages)
+    ]
+
+
 def latest(decisions: list[Decision]) -> Decision | None:
     return max(decisions, key=lambda d: d.at, default=None)
 

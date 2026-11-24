@@ -440,6 +440,10 @@ components:
             contentMediaType: application/octet-stream
           type: array
           title: Files
+        handwritten:
+          type: boolean
+          title: Handwritten
+          default: false
       type: object
       required:
       - files
