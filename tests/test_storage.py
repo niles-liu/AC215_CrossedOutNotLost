@@ -127,3 +127,19 @@ def test_make_storage_empty_string_is_local(monkeypatch):
     monkeypatch.setenv("GCS_BUCKET", "")
     s = make_storage()
     assert isinstance(s, LocalStorage)
+
+
+def test_gcs_delete_of_a_missing_object_is_done_as_local():
+    exceptions = pytest.importorskip("google.api_core.exceptions")
+
+    class Blob:
+        def delete(self):
+            raise exceptions.NotFound("gone")
+
+    class Bucket:
+        def blob(self, key):
+            return Blob()
+
+    s = GcsStorage("ac215-test-bucket")
+    s.__dict__["_bucket"] = Bucket()
+    s.delete("no/such/key")

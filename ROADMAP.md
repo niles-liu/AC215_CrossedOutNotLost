@@ -8,12 +8,6 @@ works with the backend end to end, and nothing needs manual setup.
 
 ## Niles: backend and the cut
 
-- **Upload worker:** each uploaded file runs through detection once, and its result is saved with
-  `page_words` so the export can rebuild the text as reviewed with `render_text`.
-- **Review API:** batches, items, page images, decisions, undo and export, to the contract in
-  `model/review.py`. Merged by Thu 11/26 so the frontend can move onto it.
-- **Handwriting:** a "handwritten" choice at upload. With no model key set, those files skip the
-  package and enter the queue as needing manual review. The model route is MS5.
 - **Cut** `milestone4` on 12/1 and put its full hash on Canvas.
 
 ## Wilson: tests, CI, containers, git and docs

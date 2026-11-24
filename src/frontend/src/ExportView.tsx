@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { BatchPicker } from "./ReviewQueue";
 import { DATA_VERSION, MODEL_VERSION, batchData } from "./mockBatches";
-import type { Batch, Decision } from "./types";
+import type { Decision } from "./mockTypes";
+import type { Batch } from "./types";
 
 interface Row {
   page: number;

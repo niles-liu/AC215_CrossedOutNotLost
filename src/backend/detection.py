@@ -8,9 +8,9 @@ import signal
 import warnings
 from collections.abc import Iterable, Iterator
 from multiprocessing.connection import Connection
-from typing import Any
+from typing import Any, Literal
 
-from PIL import Image, ImageSequence
+from PIL import Image, ImageOps, ImageSequence
 
 from src.backend.logging_config import setup_logging
 
@@ -22,6 +22,11 @@ MAX_MPIX = 60
 IMAGE_FORMATS = ("PNG", "JPEG", "TIFF")
 NOT_AN_IMAGE = "The file is not a readable image"
 NOT_A_PDF = "The file is not a readable PDF"
+# Page images for review are sized for a screen, not for detection.
+PAGE_PX = 1600
+# detect: the package's result. review: that, with page_words and a PNG per page. pages: only
+# the PNGs and the page count, for files the package is not run on.
+Mode = Literal["detect", "review", "pages"]
 
 
 class Refused(Exception):
@@ -31,7 +36,7 @@ class Refused(Exception):
         self.detail = detail
 
 
-def run(conn: Connection, ext: str, data: bytes, deadline_s: float) -> None:
+def run(conn: Connection, ext: str, data: bytes, deadline_s: float, mode: Mode = "detect") -> None:
     """The child process's entry point."""
     # Ends itself a little past the parent's deadline, should the parent die before killing it.
     if hasattr(signal, "alarm"):
@@ -46,7 +51,7 @@ def run(conn: Connection, ext: str, data: bytes, deadline_s: float) -> None:
     # The result carries the detector's warnings, and the parent logs them with the request.
     warnings.simplefilter("ignore")
     try:
-        conn.send(answer(ext, data))
+        conn.send(answer(ext, data, mode))
     finally:
         conn.close()
 
@@ -61,10 +66,10 @@ def _first_to_go_on_oom() -> None:
         pass  # not Linux
 
 
-def answer(ext: str, data: bytes) -> tuple[int, Any]:
+def answer(ext: str, data: bytes, mode: Mode = "detect") -> tuple[int, Any]:
     """(200, the detector's result), or the status and detail to refuse the file with."""
     try:
-        return 200, detect(ext, data)
+        return 200, detect(ext, data, mode)
     except Refused as e:
         return e.status, e.detail
     except Exception:
@@ -72,8 +77,8 @@ def answer(ext: str, data: bytes) -> tuple[int, Any]:
         return 500, "Detection failed"
 
 
-def detect(ext: str, data: bytes) -> dict[str, Any]:
-    return _detect_pdf(data) if ext == ".pdf" else _detect_image(data)
+def detect(ext: str, data: bytes, mode: Mode = "detect") -> dict[str, Any]:
+    return _detect_pdf(data, mode) if ext == ".pdf" else _detect_image(data, mode)
 
 
 def _ocr() -> Any:
@@ -108,7 +113,16 @@ def _frame_sizes(img: Image.Image) -> Iterator[tuple[float, float]]:
         frame.load()
 
 
-def _detect_image(data: bytes) -> dict[str, Any]:
+def _image_png(frame: Image.Image) -> bytes:
+    # The package reads a frame upright, so its boxes are fractions of the upright page.
+    img = ImageOps.exif_transpose(frame).convert("L")
+    img.thumbnail((PAGE_PX, PAGE_PX))
+    out = io.BytesIO()
+    img.save(out, "PNG")
+    return out.getvalue()
+
+
+def _detect_image(data: bytes, mode: Mode) -> dict[str, Any]:
     import pdf_strikethrough as st
 
     try:
@@ -125,10 +139,24 @@ def _detect_image(data: bytes) -> dict[str, Any]:
         # A malformed file surfaces as almost any exception from a Pillow decoder.
         except Exception:
             raise Refused(422, NOT_AN_IMAGE)
-        return st.detect_image_file(img, ocr=_ocr())
+        if mode == "detect":
+            return st.detect_image_file(img, ocr=_ocr())
+        pngs = [_image_png(frame) for frame in ImageSequence.Iterator(img)]
+        if mode == "pages":
+            return {"page_count": len(pngs), "page_pngs": pngs}
+        return st.detect_image_file(img, ocr=_ocr(), page_words=True) | {"page_pngs": pngs}
 
 
-def _detect_pdf(data: bytes) -> dict[str, Any]:
+def _pdf_png(page: Any) -> bytes:
+    import pymupdf
+
+    zoom = min(150 / 72, PAGE_PX / max(page.rect.width, page.rect.height))
+    return page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), colorspace=pymupdf.csGRAY).tobytes(
+        "png"
+    )
+
+
+def _detect_pdf(data: bytes, mode: Mode) -> dict[str, Any]:
     import pdf_strikethrough as st
 
     try:
@@ -148,7 +176,12 @@ def _detect_pdf(data: bytes) -> dict[str, Any]:
                 else None
                 for page in doc
             )
-            return st.detect_pdf(doc, ocr=_ocr())
+            if mode == "detect":
+                return st.detect_pdf(doc, ocr=_ocr())
+            pngs = [_pdf_png(page) for page in doc]
+            if mode == "pages":
+                return {"page_count": len(pngs), "page_pngs": pngs}
+            return st.detect_pdf(doc, ocr=_ocr(), page_words=True) | {"page_pngs": pngs}
         # MuPDF can repair a damaged file while reading it, changing its page tree.
         except st.InvalidPdfError:
             raise Refused(422, NOT_A_PDF)

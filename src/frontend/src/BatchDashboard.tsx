@@ -1,6 +1,7 @@
 import { type DragEvent, useState } from "react";
 import { PROJECT, batchData } from "./mockBatches";
-import type { Batch, Decision } from "./types";
+import type { Decision } from "./mockTypes";
+import type { Batch } from "./types";
 
 const ACCEPTED = [".pdf", ".tif", ".tiff", ".jpg", ".jpeg", ".png"];
 

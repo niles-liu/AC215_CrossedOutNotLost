@@ -1,9 +1,15 @@
+import pytest
 from fastapi.testclient import TestClient
 
 import src.backend.app as backend
 from src.backend.storage import GcsStorage
 
 client = TestClient(backend.app)
+
+
+@pytest.fixture(autouse=True)
+def no_detection(monkeypatch):
+    monkeypatch.setattr(backend, "_answer_in_child", lambda *a: (422, "not detected"))
 
 
 def _files(*names: str):
@@ -17,7 +23,8 @@ def test_upload_stores_each_file_and_returns_a_batch(local_store):
     assert batch["status"] == "processing"
     assert batch["name"] == "2 files"
     assert batch["error"] is None
-    keys = local_store.list_prefix(f"uploads/{batch['id']}/")
+    keys = [k for k in local_store.list_prefix(f"uploads/{batch['id']}/") if k.count("/") == 2]
+    keys.remove(f"uploads/{batch['id']}/batch.json")
     assert len(keys) == 2
     assert {k.rsplit(".", 1)[1] for k in keys} == {"png", "pdf"}
     assert all(local_store.get(k) == b"scan bytes" for k in keys)
@@ -27,14 +34,14 @@ def test_upload_streams_rather_than_reading_whole_files(local_store, monkeypatch
     put = local_store.put
 
     def whole_file(key, data, content_type):
-        if key.startswith("uploads/"):
+        if key.startswith("uploads/") and not key.endswith(".json"):
             raise AssertionError("an upload went to storage as one in-memory bytes object")
         put(key, data, content_type)
 
     monkeypatch.setattr(local_store, "put", whole_file)
     r = client.post("/api/upload", files=_files("log-p1.png"))
     assert r.status_code == 200
-    assert len(local_store.list_prefix(f"uploads/{r.json()['id']}/")) == 1
+    assert len(local_store.list_prefix(f"uploads/{r.json()['id']}/")) == 2
 
 
 def test_storage_failure_is_an_error_not_a_batch(local_store, monkeypatch):

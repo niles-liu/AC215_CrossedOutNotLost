@@ -41,35 +41,47 @@ export interface Batch {
   autoAccepted: number;
   queued: number;
   error?: string | null;
+  warnings?: string[];
 }
 
-// The review contract in model/review.py replaces ReviewItem, AutoCell and Verdict.
-export interface ReviewItem {
-  id: string;
-  batchId: string;
-  page: number;
-  field: string;
-  struck: string;
-  replacement: string;
-  p: number;
-  reason: string;
-  partial: boolean;
-  bbox_frac: [number, number, number, number];
-}
-
-export interface AutoCell {
-  page: number;
-  field: string;
-  value: string;
-}
-
-export type Verdict = "struck" | "not_struck" | "edited";
+export type Verdict = "struck" | "not_struck";
 
 export interface Decision {
   verdict: Verdict;
   value: string;
   reviewer: string;
   at: string;
+}
+
+export interface DecisionIn {
+  verdict: Verdict;
+  value: string;
+  reviewer: string;
+}
+
+export interface ReviewItem {
+  id: string;
+  batchId: string;
+  file: string;
+  page: number;
+  text: string;
+  chars: string;
+  partial: boolean;
+  bbox_frac: [number, number, number, number];
+  confidence: number | null;
+  detector: "struck" | "not_struck" | "unsure";
+  decisions: Decision[];
+}
+
+export interface ExportRow {
+  file: string;
+  page: number;
+  text: string;
+  chars: string;
+  final: Verdict;
+  value: string;
+  decidedBy: string;
+  at: string | null;
 }
 
 export interface StruckWord {
