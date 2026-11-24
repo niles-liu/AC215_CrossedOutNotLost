@@ -119,6 +119,12 @@ components:
           - type: string
           - type: 'null'
           title: Error
+        warnings:
+          items:
+            type: string
+          type: array
+          title: Warnings
+          default: []
       type: object
       required:
       - id

@@ -1,4 +1,5 @@
-import type { AutoCell, Batch, ReviewItem } from "./types";
+import type { AutoCell, ReviewItem } from "./mockTypes";
+import type { Batch } from "./types";
 
 export const MODEL_VERSION = "strikenet-cs v0.3";
 export const DATA_VERSION = "dvc@a41f";

@@ -5,7 +5,8 @@ import ExportView from "./ExportView";
 import ReviewQueue from "./ReviewQueue";
 import { uploadFiles } from "./api";
 import { INITIAL_BATCHES, PROJECT } from "./mockBatches";
-import type { Batch, Decision } from "./types";
+import type { Decision } from "./mockTypes";
+import type { Batch } from "./types";
 
 type Route =
   | { name: "batches" }

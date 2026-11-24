@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { REVIEWER, ROWS_PER_PAGE, ROW_H, TOP, batchData } from "./mockBatches";
-import type { Batch, Decision, ReviewItem, Verdict } from "./types";
+import type { Decision, ReviewItem, Verdict } from "./mockTypes";
+import type { Batch } from "./types";
 
 const PAGE_ROWS = Array.from({ length: ROWS_PER_PAGE }, (_, r) => r);
 
