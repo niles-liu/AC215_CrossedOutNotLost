@@ -102,7 +102,7 @@ def _nested_forms(depth: int) -> bytes:
     )
 
 
-def _die(conn, ext, data, deadline_s):
+def _die(*args):
     os._exit(3)
 
 

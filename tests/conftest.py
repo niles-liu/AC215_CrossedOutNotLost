@@ -10,4 +10,6 @@ def local_store(tmp_path, monkeypatch):
 
     s = LocalStorage(tmp_path)
     monkeypatch.setattr(backend, "store", s)
-    return s
+    yield s
+    # An upload's batch is still being detected in the background; it must not outlive its store.
+    backend._batches.submit(lambda: None).result()

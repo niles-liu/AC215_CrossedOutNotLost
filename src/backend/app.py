@@ -21,7 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from model.detect import DetectResult, Passage, StruckWord
 from model.metrics import BenchmarkResponse
 from model.review import Batch
-from src.backend import detection
+from src.backend import batches, detection
 from src.backend.logging_config import setup_logging
 from src.backend.storage import make_storage
 
@@ -203,11 +203,11 @@ def _check_names(names: list[str]) -> None:
         raise HTTPException(422, f"File names are at most {MAX_NAME_CHARS} characters")
 
 
-def _answer_in_child(ext: str, data: bytes) -> tuple[int, Any]:
+def _answer_in_child(ext: str, data: bytes, mode: detection.Mode = "detect") -> tuple[int, Any]:
     """detection.answer() in a child process, which is killed past the deadline."""
     receiver, sender = multiprocessing.Pipe(duplex=False)
     child = multiprocessing.Process(
-        target=detection.run, args=(sender, ext, data, DETECT_TIMEOUT_S), daemon=True
+        target=detection.run, args=(sender, ext, data, DETECT_TIMEOUT_S, mode), daemon=True
     )
     child.start()
     sender.close()
@@ -306,7 +306,6 @@ def upload(files: list[UploadFile]) -> Batch:
 
     batch_id = uuid.uuid7().hex
     logger.info("Upload started", extra={"batch_id": batch_id, "file_count": len(files)})
-    total_pages = 0
     stored: list[str] = []
     for f, ext in zip(files, exts):
         blob_name = f"uploads/{batch_id}/{uuid.uuid4().hex[:8]}{ext}"
@@ -317,20 +316,93 @@ def upload(files: list[UploadFile]) -> Batch:
             _discard(stored)
             raise HTTPException(503, "Upload storage is unavailable")
         stored.append(blob_name)
-        total_pages += 3 if ext == ".pdf" else 1
 
     name = (files[0].filename or "upload") if len(files) == 1 else f"{len(files)} files"
-    logger.info("Upload complete", extra={"batch_id": batch_id, "pages": total_pages})
-    return Batch(
+    batch = Batch(
         id=batch_id,
         name=name,
         project="Climate Data Rescue",
-        pages=total_pages,
+        pages=0,
         status="processing",
         processed=0,
         autoAccepted=0,
         queued=0,
     )
+    record = {
+        "batch": batch.model_dump(),
+        "files": [{"key": k, "name": f.filename or "upload"} for k, f in zip(stored, files)],
+    }
+    try:
+        store.put_json(_key(batch_id, "batch.json"), record)
+    except Exception:
+        logger.exception("Saving batch %s failed", batch_id)
+        _discard(stored)
+        raise HTTPException(503, "Upload storage is unavailable")
+    _batches.submit(_process_batch, batch_id)
+    logger.info("Upload complete", extra={"batch_id": batch_id})
+    return batch
+
+
+def _key(batch_id: str, *parts: str) -> str:
+    return "/".join(("uploads", batch_id, *parts))
+
+
+# Batches are detected one at a time, in upload order, each file through _detector, so a batch
+# never holds up /api/detect for more than one file.
+_batches = ThreadPoolExecutor(max_workers=1, thread_name_prefix="batch")
+
+
+def _process_batch(batch_id: str) -> None:
+    try:
+        record = store.get_json(_key(batch_id, "batch.json"))
+    except Exception:
+        logger.exception("Reading batch %s failed", batch_id)
+        return
+    batch = record["batch"]
+    try:
+        items: list[dict] = []
+        for done, f in enumerate(record["files"], 1):
+            items += _process_file(batch_id, batch, f)
+            batch["processed"] = done / len(record["files"])
+            if done < len(record["files"]):
+                store.put_json(_key(batch_id, "batch.json"), record)
+        store.put_json(_key(batch_id, "items.json"), items)
+        unsure = sum(i["item"]["detector"] == "unsure" for i in items)
+        batch.update(autoAccepted=len(items) - unsure, queued=unsure)
+        if all("error" in f for f in record["files"]):
+            batch.update(status="failed", error="No file could be read")
+        else:
+            batch["status"] = "ready"
+    except Exception:
+        logger.exception("Processing batch %s failed", batch_id)
+        batch.update(status="failed", error="Processing failed")
+    try:
+        store.put_json(_key(batch_id, "batch.json"), record)
+    except Exception:
+        logger.exception("Saving batch %s failed", batch_id)
+        return
+    logger.info(
+        "Batch processed",
+        extra={"batch_id": batch_id, "status": batch["status"], "pages": batch["pages"]},
+    )
+
+
+def _process_file(batch_id: str, batch: dict, f: dict) -> list[dict]:
+    """Detects one file and saves its result and page images; f and batch are updated in place."""
+    ext = Path(f["key"]).suffix
+    data = store.get(f["key"])
+    status, res = _detector.submit(_answer_in_child, ext, data, "review").result()
+    if status != 200:
+        f["error"] = res
+        batch["warnings"].append(f"{f['name']}: {res}")
+        return []
+    first = batch["pages"] + 1
+    for page, png in enumerate(res.pop("page_pngs"), first):
+        store.put(_key(batch_id, "pages", f"{page}.png"), png, "image/png")
+    f.update(first_page=first, result=_key(batch_id, "results", Path(f["key"]).stem + ".json"))
+    store.put_json(f["result"], res)
+    batch["pages"] += res["page_count"]
+    return [i | {"file": f["key"]} for i in batches.items_for_file(batch_id, f["name"], first, res)]
 
 
 def _discard(keys: list[str]) -> None:
