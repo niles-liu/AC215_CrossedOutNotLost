@@ -66,6 +66,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             "api_key_required": bool(_api_keys()),
         },
     )
+    _resume_batches()
     yield
 
 
@@ -374,13 +375,23 @@ def _process_batch(batch_id: str) -> None:
         logger.exception("Reading batch %s failed", batch_id)
         return
     batch = record["batch"]
+    # A batch resumed after a restart starts over, so a second run gives what one run would.
+    batch.update(pages=0, processed=0, warnings=[])
+    for f in record["files"]:
+        for k in ("error", "first_page", "result"):
+            f.pop(k, None)
     try:
         items: list[dict] = []
         for done, f in enumerate(record["files"], 1):
-            items += _process_file(batch_id, batch, f, record["handwritten"])
+            try:
+                items += _process_file(batch_id, batch, f, record["handwritten"])
+            except Exception:
+                logger.exception("Processing %s failed", f["key"])
+                f["error"] = "Processing failed"
+                batch["warnings"].append(f"{f['name']}: Processing failed")
             batch["processed"] = done / len(record["files"])
             if done < len(record["files"]):
-                store.put_json(_key(batch_id, "batch.json"), record)
+                _save_progress(batch_id, record)
         store.put_json(_key(batch_id, "items.json"), items)
         unsure = sum(i["item"]["detector"] == "unsure" for i in items)
         batch.update(autoAccepted=len(items) - unsure, queued=unsure)
@@ -394,6 +405,7 @@ def _process_batch(batch_id: str) -> None:
     try:
         store.put_json(_key(batch_id, "batch.json"), record)
     except Exception:
+        # Left processing, and resumed when the app next starts.
         logger.exception("Saving batch %s failed", batch_id)
         return
     logger.info(
@@ -402,8 +414,16 @@ def _process_batch(batch_id: str) -> None:
     )
 
 
+def _save_progress(batch_id: str, record: dict) -> None:
+    try:
+        store.put_json(_key(batch_id, "batch.json"), record)
+    except Exception:
+        logger.warning("Saving progress of batch %s failed", batch_id, exc_info=True)
+
+
 def _process_file(batch_id: str, batch: dict, f: dict, handwritten: bool) -> list[dict]:
-    """Detects one file and saves its result and page images; f and batch are updated in place."""
+    """Detects one file and saves its result and page images; f and batch are updated in place,
+    the page count last, so a file that fails partway leaves its pages to the next file."""
     ext = Path(f["key"]).suffix
     data = store.get(f["key"])
     mode: detection.Mode = "pages" if handwritten else "review"
@@ -415,14 +435,25 @@ def _process_file(batch_id: str, batch: dict, f: dict, handwritten: bool) -> lis
     first = batch["pages"] + 1
     for page, png in enumerate(res.pop("page_pngs"), first):
         store.put(_key(batch_id, "pages", f"{page}.png"), png, "image/png")
-    batch["pages"] += res["page_count"]
     if handwritten:
-        f["first_page"] = first
         items = batches.manual_items(batch_id, f["name"], first, res["page_count"])
-        return [i | {"file": f["key"]} for i in items]
-    f.update(first_page=first, result=_key(batch_id, "results", Path(f["key"]).stem + ".json"))
-    store.put_json(f["result"], res)
-    return [i | {"file": f["key"]} for i in batches.items_for_file(batch_id, f["name"], first, res)]
+    else:
+        f["result"] = _key(batch_id, "results", Path(f["key"]).stem + ".json")
+        store.put_json(f["result"], res)
+        items = batches.items_for_file(batch_id, f["name"], first, res)
+    f["first_page"] = first
+    batch["pages"] += res["page_count"]
+    return [i | {"file": f["key"]} for i in items]
+
+
+def _resume_batches() -> None:
+    """Requeues batches a restart left processing."""
+    try:
+        for key in sorted(k for k in store.list_prefix("uploads/") if k.endswith("/batch.json")):
+            if store.get_json(key)["batch"]["status"] == "processing":
+                _batches.submit(_process_batch, key.split("/")[1])
+    except Exception:
+        logger.exception("Resuming batches failed")
 
 
 def _discard(keys: list[str]) -> None:

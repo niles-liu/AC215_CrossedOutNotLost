@@ -120,7 +120,12 @@ class GcsStorage:
             raise KeyError(key)
 
     def delete(self, key: str) -> None:
-        self._bucket.blob(key).delete()
+        from google.api_core.exceptions import NotFound
+
+        try:
+            self._bucket.blob(key).delete()
+        except NotFound:
+            pass  # as LocalStorage: deleting what is gone is done
 
     def list_prefix(self, prefix: str) -> list[str]:
         return sorted(b.name for b in self._bucket.list_blobs(prefix=prefix))

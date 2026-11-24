@@ -136,18 +136,34 @@ def test_a_batch_fails_only_when_every_file_does(local_store, fake):
     assert len(saved["warnings"]) == 2
 
 
-def test_a_storage_failure_mid_batch_fails_it(local_store, fake, monkeypatch):
+def test_a_storage_failure_fails_only_its_file(local_store, fake, monkeypatch):
     put = local_store.put
+    failed = []
 
-    def no_pages(key, data, content_type):
-        if "/pages/" in key:
-            raise RuntimeError("bucket gone")
+    def first_page_fails_once(key, data, content_type):
+        if key.endswith("/pages/1.png") and not failed:
+            failed.append(key)
+            raise RuntimeError("bucket blip")
         put(key, data, content_type)
 
-    monkeypatch.setattr(local_store, "put", no_pages)
-    batch = upload(("a.png", b"scan"))
-    saved = record(local_store, batch["id"])["batch"]
-    assert (saved["status"], saved["error"]) == ("failed", "Processing failed")
+    monkeypatch.setattr(local_store, "put", first_page_fails_once)
+    batch = upload(("a.png", b"scan"), ("b.png", b"scan"))
+    saved = record(local_store, batch["id"])
+    assert (saved["batch"]["status"], saved["batch"]["pages"]) == ("ready", 1)
+    assert saved["batch"]["warnings"] == ["a.png: Processing failed"]
+    items = client.get(f"/api/batches/{batch['id']}/items").json()
+    assert {(i["page"], i["file"]) for i in items} == {(1, "b.png")}
+
+
+def test_a_batch_a_restart_interrupted_is_run_again_from_the_start(local_store, fake):
+    batch = upload(("a.png", b"scan"), ("b.pdf", b"pdf"))
+    saved = record(local_store, batch["id"])
+    saved["batch"].update(status="processing", processed=0.5, warnings=["stale"])
+    local_store.put_json(f"uploads/{batch['id']}/batch.json", saved)
+    backend._resume_batches()
+    drain()
+    resumed = record(local_store, batch["id"])["batch"]
+    assert (resumed["status"], resumed["pages"], resumed["warnings"]) == ("ready", 3, [])
 
 
 def test_the_upload_answers_before_detection_runs(local_store, monkeypatch):
