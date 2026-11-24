@@ -12,8 +12,8 @@ to the project and service name, so it stays the same across deploys, and it is 
 Google's certificate. The web app is served from the same URL. MS2's GKE deployment at
 `http://35.232.173.5` was retired on 11/9.
 
-The examples below call `$BASE`, and `$KEY` for detect and upload (see Auth), so set them
-first:
+The examples below call `$BASE`, and `$KEY` for the routes that need it (see Auth), so set
+them first:
 
 ```bash
 BASE=http://localhost:8000    # or https://climate-data-rescue-407207039939.us-central1.run.app
@@ -25,7 +25,7 @@ KEY='paste-the-key-here'      # see "Read the key"; not needed locally
 | Endpoint | Auth |
 |----------|------|
 | `GET /health`, `GET /api/metrics`, `/docs`, `/redoc`, `/openapi.json` | none |
-| `POST /api/detect`, `POST /api/upload` | `X-API-Key: <key>` header |
+| `POST /api/detect`, `POST /api/upload`, every method under `/api/batches` | `X-API-Key: <key>` header |
 
 A missing or wrong key is refused before the body is read:
 
@@ -242,17 +242,24 @@ curl -X POST $BASE/api/detect \
 
 Upload one or more page scans, photos or PDFs as a batch for review.
 
-For now it only stores the files: in the GCS bucket named by `GCS_BUCKET`, or under `UPLOAD_DIR`
-(default `_uploads/`) when that is unset. Nothing runs the detector on them until the upload
-worker lands in MS4, so the batch it returns is a placeholder: `status` stays `processing`, and
-`processed`, `autoAccepted` and `queued` stay 0. `pages` is a guess, 1 for each image and 3 for
-each PDF, whatever their real page counts.
+The files are stored in the GCS bucket named by `GCS_BUCKET`, or under `UPLOAD_DIR` (default
+`_uploads/`) when that is unset, and the batch comes back at once with `status: "processing"`.
+A background worker then runs each file through detection once, in upload order, sharing
+`/api/detect`'s single detector and its page, size and 300 s limits. As each file finishes,
+`pages` and `processed` rise. When all are done the batch is `ready`, or `failed` if no file could
+be read; a file that fails alone is named in `warnings`. A batch a restart interrupted is run
+again when the app starts.
+
+With `handwritten=true`, the files skip the detector, which misses most strikes on handwriting:
+each page comes back as one `unsure` item covering the page (`text` empty, `bbox_frac`
+`[0, 0, 1, 1]`), for a reviewer to transcribe in the decision's `value`.
 
 **Request** — `multipart/form-data`, at most 100 MiB and 50 files, with a `Content-Length`
 
 | Field | Type | Description |
 |-------|------|-------------|
 | `files` | file[] | One or more page images (PNG, JPEG, TIFF, or PDF) |
+| `handwritten` | boolean | Optional, default `false`: send every file to manual review |
 
 **Example**
 ```bash
@@ -268,12 +275,13 @@ curl -X POST $BASE/api/upload \
   "id": "01a1a499fbe273a3a1391803005715d6",
   "name": "2 files",
   "project": "Climate Data Rescue",
-  "pages": 4,
+  "pages": 0,
   "status": "processing",
   "processed": 0.0,
   "autoAccepted": 0,
   "queued": 0,
-  "error": null
+  "error": null,
+  "warnings": []
 }
 ```
 
@@ -287,9 +295,81 @@ curl -X POST $BASE/api/upload \
 | 413 | Upload larger than 100 MiB, or more than 50 files |
 | 415 | Unsupported file type (only `.png`, `.jpg`, `.jpeg`, `.tif`, `.tiff`, `.pdf`) |
 | 422 | Missing `files`, or a file name over 255 characters |
-| 503 | GCS storage is unavailable |
+| 503 | Storage is unavailable |
 
 Its id is a UUIDv7, so ids sort by upload time.
+
+---
+
+## Review
+
+The review routes read what the worker saved. Every one needs the key when the server has
+`API_KEYS`; a page image is then fetched with the header too, not by a plain `<img src>`.
+
+Ids are checked before they reach storage: a batch id is 32 hex characters, an item id is
+`p{page}-w{n}` (the batch's page, counted from 1 across its files, then the word's place among
+that page's flags), and a reviewer is 1 to 64 of `a-z`, `0-9`, `_` and `-`. Anything else is a
+`422`; an unknown batch, item or page is a `404`.
+
+| Method | Path | Request | Response |
+|--------|------|---------|----------|
+| `GET` | `/api/batches` | | `Batch[]`, newest first |
+| `GET` | `/api/batches/{id}` | | `Batch` |
+| `GET` | `/api/batches/{id}/items` | | `ReviewItem[]` |
+| `GET` | `/api/batches/{id}/pages/{n}` | | the page as `image/png` |
+| `PUT` | `/api/batches/{id}/decisions/{item_id}` | `DecisionIn` | `Decision` |
+| `DELETE` | `/api/batches/{id}/decisions/{item_id}?reviewer=vl` | | `204` |
+| `GET` | `/api/batches/{id}/export?format=json\|csv\|markdown\|text` | | rows or a file |
+
+Items, decisions and export answer `409` while the batch is processing.
+
+### Items
+
+One item per word the detector flagged. `detector` is the package's call: `struck`,
+`not_struck` or `unsure`. Only `unsure` items are queued (`Batch.queued`); the rest count in
+`autoAccepted`, and a reviewer can overturn them. `decisions` holds every reviewer's decision on
+the item, oldest first. The newest counts, else the detector's call.
+
+```json
+{
+  "id": "p1-w1",
+  "batchId": "01a1a499fbe273a3a1391803005715d6",
+  "file": "page1.png",
+  "page": 1,
+  "text": "Thermometer",
+  "chars": "Thermometer",
+  "partial": false,
+  "bbox_frac": [0.53, 0.19, 0.89, 0.47],
+  "confidence": 0.97,
+  "detector": "struck",
+  "decisions": []
+}
+```
+
+### Decisions and undo
+
+`PUT` saves one reviewer's decision on an item, replacing only that reviewer's earlier one;
+`verdict` is `struck` or `not_struck`, and `value` is the word as it should read. The server
+dates it. `DELETE` with the reviewer undoes it, and the item falls back to the next newest
+decision, or the detector's call; with no decision by that reviewer it is a `404`.
+
+```bash
+curl -X PUT $BASE/api/batches/$ID/decisions/p1-w1 \
+  -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
+  -d '{"verdict": "not_struck", "value": "Thermometer", "reviewer": "vl"}'
+curl -X DELETE "$BASE/api/batches/$ID/decisions/p1-w1?reviewer=vl" -H "X-API-Key: $KEY"
+```
+
+### Export
+
+| `format` | Response |
+|----------|----------|
+| `json` (default) | `ExportRow[]`: per item `file`, `page`, `text`, `chars`, its `final` call, `value`, `decidedBy` (`detector` or the reviewer) and `at` |
+| `csv` | The same rows as `text/csv`; a cell starting with `=`, `+`, `-`, `@`, a tab or a CR gets a leading `'`, unless it is a plain number |
+| `markdown` | Each file's text as reviewed, struck words as `~~word~~`, rebuilt by the package's `render_text` |
+| `text` | The same, with the struck words left out |
+
+A handwritten file's text is its pages' transcriptions.
 
 ## Response headers
 
@@ -303,5 +383,5 @@ All responses except `/health` and CORS preflights include:
 
 Full schema definitions are in the OpenAPI spec at `/openapi.json`. The Pydantic source models
 live in `model/detect.py` (StruckWord, Passage, DetectResult), `model/review.py` (Batch,
-ReviewItem, AutoCell, Decision), and `model/metrics.py` (ModelMetrics,
+ReviewItem, Decision, DecisionIn, ExportRow), and `model/metrics.py` (ModelMetrics,
 BenchmarkResponse).
