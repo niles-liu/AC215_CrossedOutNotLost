@@ -1,24 +1,32 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ExportView from "../ExportView";
-import { INITIAL_BATCHES, batchData } from "../mockBatches";
-import type { Decision } from "../mockTypes";
-import type { Batch } from "../types";
+import type { ExportRow } from "../types";
+import { BATCH, json } from "./fixtures";
 
-const batch = INITIAL_BATCHES.find((b) => b.status === "ready") as Batch;
-const blobs: Blob[] = [];
-const createObjectURL = vi.fn((obj: Blob | MediaSource) => {
-  blobs.push(obj as Blob);
-  return `blob:test/${blobs.length}`;
-});
+const ROWS: ExportRow[] = [
+  {
+    file: "page1.png",
+    page: 1,
+    text: "north",
+    chars: "north",
+    final: "struck",
+    value: "north",
+    decidedBy: "vl",
+    at: "2026-11-25T00:00:00Z",
+  },
+];
+
+const fetchMock = vi.fn();
 const revokeObjectURL = vi.fn();
 
 beforeEach(() => {
-  vi.useFakeTimers();
-  blobs.length = 0;
-  createObjectURL.mockClear();
-  revokeObjectURL.mockClear();
-  vi.spyOn(URL, "createObjectURL").mockImplementation(createObjectURL);
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  fetchMock.mockReset();
+  revokeObjectURL.mockReset();
+  fetchMock.mockResolvedValue(json(ROWS));
+  vi.stubGlobal("fetch", fetchMock);
+  vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:test/1");
   vi.spyOn(URL, "revokeObjectURL").mockImplementation(revokeObjectURL);
   vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
 });
@@ -26,35 +34,33 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 
-function renderExport(decisions: Record<string, Decision> = {}) {
-  render(<ExportView batch={batch} batches={[batch]} decisions={decisions} />);
-}
-
-describe("ExportView downloads", () => {
-  it("quotes a value holding a carriage return, so it stays one CSV cell", async () => {
-    const item = batchData(batch).items[0];
-    if (!item) throw new Error("the mock batch has no flagged items");
-    renderExport({
-      [item.id]: { verdict: "edited", value: "21\r22", reviewer: "VL", at: "2026-10-18T00:00Z" },
-    });
-
-    fireEvent.click(screen.getByText("Clean CSV"));
-
-    const csv = await blobs[0]?.text();
-    expect(csv).toContain(`${item.page},${item.field},"21\r22"\n`);
+describe("ExportView", () => {
+  it("previews the server's export rows", async () => {
+    render(<ExportView batch={BATCH} batches={[BATCH]} />);
+    expect(await screen.findByText("north")).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith(
+      `/api/batches/${BATCH.id}/export?format=json`,
+      expect.objectContaining({ method: "GET" }),
+    );
   });
 
-  it("keeps the blob URL alive after the click, revoking it later", () => {
-    renderExport();
-
-    fireEvent.click(screen.getByText("Provenance JSON"));
-
-    expect(createObjectURL).toHaveBeenCalledTimes(1);
+  it("downloads a format from the API and revokes its blob URL later", async () => {
+    render(<ExportView batch={BATCH} batches={[BATCH]} />);
+    await screen.findByText("north");
+    fireEvent.click(screen.getByText("Clean text"));
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        `/api/batches/${BATCH.id}/export?format=text`,
+        expect.objectContaining({ method: "GET" }),
+      ),
+    );
+    await waitFor(() => expect(URL.createObjectURL).toHaveBeenCalled());
     expect(revokeObjectURL).not.toHaveBeenCalled();
-    vi.runAllTimers();
+    vi.advanceTimersByTime(40_000);
     expect(revokeObjectURL).toHaveBeenCalledWith("blob:test/1");
   });
 });

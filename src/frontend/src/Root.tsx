@@ -1,12 +1,13 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import App from "./App";
 import BatchDashboard from "./BatchDashboard";
 import ExportView from "./ExportView";
 import ReviewQueue from "./ReviewQueue";
-import { uploadFiles } from "./api";
-import { INITIAL_BATCHES, PROJECT } from "./mockBatches";
-import type { Decision } from "./mockTypes";
+import { listBatches, uploadFiles } from "./api";
 import type { Batch } from "./types";
+
+const POLL_MS = 2000;
+const REVIEWER_STORAGE = "reviewer";
 
 type Route =
   | { name: "batches" }
@@ -22,10 +23,39 @@ function parseRoute(): Route {
   return { name: "benchmark" };
 }
 
+function storedReviewer(): string {
+  try {
+    return localStorage.getItem(REVIEWER_STORAGE) ?? "";
+  } catch {
+    return "";
+  }
+}
+
 export default function Root() {
   const [route, setRoute] = useState(parseRoute);
-  const [batches, setBatches] = useState<Batch[]>(INITIAL_BATCHES);
-  const [decisions, setDecisions] = useState<Record<string, Decision>>({});
+  const [batches, setBatches] = useState<Batch[] | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  // An upload the server refused never becomes a batch, so it is kept here to show its reason.
+  const [failedUploads, setFailedUploads] = useState<Batch[]>([]);
+  const [reviewer, setReviewerState] = useState(storedReviewer);
+
+  function setReviewer(r: string) {
+    setReviewerState(r);
+    try {
+      localStorage.setItem(REVIEWER_STORAGE, r);
+    } catch {
+      // storage blocked: the name lasts for this page load
+    }
+  }
+
+  const refresh = useCallback(async () => {
+    try {
+      setBatches(await listBatches());
+      setLoadError(null);
+    } catch (e: unknown) {
+      setLoadError(e instanceof Error ? e.message : "Loading batches failed");
+    }
+  }, []);
 
   useEffect(() => {
     const onChange = () => setRoute(parseRoute());
@@ -33,80 +63,63 @@ export default function Root() {
     return () => window.removeEventListener("hashchange", onChange);
   }, []);
 
-  const readyBatches = batches.filter((b) => b.status === "ready");
-  const routeBatchId = "batchId" in route ? route.batchId : undefined;
-  const batch = readyBatches.find((b) => b.id === routeBatchId) ?? readyBatches[0];
+  const needsBatches = route.name !== "benchmark";
+  useEffect(() => {
+    if (needsBatches) void refresh();
+  }, [needsBatches, refresh]);
 
-  async function upload(files: File[]) {
-    const placeholderId = `upload-${Date.now()}`;
-    const pages = Math.max(2, files.length * 3);
-    setBatches((bs) => [
-      {
-        id: placeholderId,
-        name: files.length === 1 ? (files[0]?.name ?? "upload") : `${files.length} files`,
-        project: PROJECT,
-        pages,
-        status: "processing",
-        processed: 0,
-        autoAccepted: 0,
-        queued: 0,
-      },
-      ...bs,
-    ]);
+  const processing = batches?.some((b) => b.status === "processing") ?? false;
+  useEffect(() => {
+    if (!processing) return;
+    const timer = setInterval(() => void refresh(), POLL_MS);
+    return () => clearInterval(timer);
+  }, [processing, refresh]);
 
+  async function upload(files: File[], handwritten: boolean) {
     try {
-      const batch = await uploadFiles(files);
-      setBatches((bs) =>
-        bs.map((b) => (b.id === placeholderId ? { ...batch, status: "processing" } : b)),
-      );
-      const timer = setInterval(() => {
-        setBatches((bs) =>
-          bs.map((b) => {
-            if (b.id !== batch.id) return b;
-            const processed = Math.min(1, b.processed + 0.2);
-            if (processed < 1) return { ...b, processed };
-            clearInterval(timer);
-            return {
-              ...b,
-              processed,
-              status: "ready",
-              autoAccepted: b.pages * 70,
-              queued: Math.ceil(b.pages * 1.5),
-            };
-          }),
-        );
-      }, 600);
+      const batch = await uploadFiles(files, handwritten);
+      setBatches((bs) => [batch, ...(bs ?? []).filter((b) => b.id !== batch.id)]);
     } catch (e: unknown) {
       const error = e instanceof Error ? e.message : "Upload failed";
-      setBatches((bs) =>
-        bs.map((b) => (b.id === placeholderId ? { ...b, status: "failed", error } : b)),
-      );
+      const name = files.length === 1 ? (files[0]?.name ?? "upload") : `${files.length} files`;
+      setFailedUploads((fs) => [
+        {
+          id: `failed-${Date.now()}`,
+          name,
+          project: "",
+          pages: 0,
+          status: "failed",
+          processed: 0,
+          autoAccepted: 0,
+          queued: 0,
+          error,
+        },
+        ...fs,
+      ]);
     }
   }
 
-  function decide(itemId: string, decision: Decision | null) {
-    setDecisions((ds) => {
-      const next = { ...ds };
-      if (decision) next[itemId] = decision;
-      else delete next[itemId];
-      return next;
-    });
-  }
+  const readyBatches = (batches ?? []).filter((b) => b.status === "ready");
+  const routeBatchId = "batchId" in route ? route.batchId : undefined;
+  const batch = readyBatches.find((b) => b.id === routeBatchId) ?? readyBatches[0];
 
   const tabs: { label: string; href: string; active: boolean }[] = [
     { label: "A. Batches", href: "#/batches", active: route.name === "batches" },
-    {
-      label: "B. Review",
-      href: `#/review/${batch?.id ?? ""}`,
-      active: route.name === "review",
-    },
-    {
-      label: "C. Export",
-      href: `#/export/${batch?.id ?? ""}`,
-      active: route.name === "export",
-    },
+    { label: "B. Review", href: `#/review/${batch?.id ?? ""}`, active: route.name === "review" },
+    { label: "C. Export", href: `#/export/${batch?.id ?? ""}`, active: route.name === "export" },
     { label: "Benchmark", href: "#/", active: route.name === "benchmark" },
   ];
+
+  function batchScreen(empty: string, screen: (b: Batch) => JSX.Element) {
+    if (batches === null) {
+      return loadError ? (
+        <p className="error">{loadError}</p>
+      ) : (
+        <p className="subtitle">Loading batches…</p>
+      );
+    }
+    return batch ? screen(batch) : <p className="subtitle">{empty}</p>;
+  }
 
   return (
     <>
@@ -129,25 +142,26 @@ export default function Root() {
       </nav>
       {route.name === "benchmark" && <App />}
       {route.name === "batches" && (
-        <BatchDashboard batches={batches} decisions={decisions} onUpload={upload} />
+        <BatchDashboard
+          batches={batches === null ? null : [...failedUploads, ...batches]}
+          loadError={loadError}
+          onUpload={upload}
+          onRetry={refresh}
+        />
       )}
       {route.name === "review" &&
-        (batch ? (
+        batchScreen("No batches are ready for review yet.", (b) => (
           <ReviewQueue
-            key={batch.id}
-            batch={batch}
+            key={b.id}
+            batch={b}
             batches={readyBatches}
-            decisions={decisions}
-            onDecide={decide}
+            reviewer={reviewer}
+            onReviewerChange={setReviewer}
           />
-        ) : (
-          <p className="subtitle">No batches are ready for review yet.</p>
         ))}
       {route.name === "export" &&
-        (batch ? (
-          <ExportView batch={batch} batches={readyBatches} decisions={decisions} />
-        ) : (
-          <p className="subtitle">No batches are ready to export yet.</p>
+        batchScreen("No batches are ready to export yet.", (b) => (
+          <ExportView key={b.id} batch={b} batches={readyBatches} />
         ))}
     </>
   );

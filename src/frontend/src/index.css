@@ -334,34 +334,58 @@ button.link {
   }
 }
 
-.page-mock {
-  position: relative;
-  aspect-ratio: 8.5 / 11;
-  border: 1px solid var(--border);
-}
-
-.page-row {
-  position: absolute;
-  left: 6%;
-  right: 6%;
+.zoom-bar {
   display: flex;
-  gap: 8%;
   align-items: center;
-  border-bottom: 1px solid var(--border);
+  gap: 8px;
+  margin-bottom: 8px;
 }
 
-.page-row span {
-  height: 3px;
-  background: var(--muted);
-  opacity: 0.6;
+/* The page moves inside this window instead of scrolling it. "touch-action: none" passes a
+   touch drag or pinch to the viewer, not the browser's own page zoom, and "user-select: none"
+   stops a drag from highlighting text around the page. */
+.page-viewport {
+  position: relative;
+  height: 75vh;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: var(--border);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
 }
 
-.page-row span:first-child {
-  margin-left: 2%;
+.page-viewport:active {
+  cursor: grabbing;
 }
 
-.page-row span:last-child {
-  margin-left: 6%;
+.page-view {
+  position: absolute;
+  top: 0;
+  left: 0;
+  line-height: 0;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+
+.page-view .strike-box {
+  border-width: calc(2px * var(--inv, 1));
+}
+
+.page-view .strike-box.current {
+  outline-width: calc(3px * var(--inv, 1));
+  outline-offset: calc(3px * var(--inv, 1));
+}
+
+.page-view img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.edit-form textarea {
+  width: 100%;
+  font: inherit;
 }
 
 .strike-box {
