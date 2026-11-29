@@ -22,6 +22,7 @@ dev = [
     "pdf-strikethrough-detect==0.14.2",
     "dvc[gs]>=3.50",
     "pyyaml>=6.0.3",
+    "pytest-cov>=7.1.0",
 ]
 deploy = [
     "gunicorn>=22.0",
