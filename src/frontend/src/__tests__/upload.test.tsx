@@ -12,14 +12,21 @@ describe("upload", () => {
   it("keeps a failed upload on the dashboard with the server's reason", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn().mockResolvedValue({
-        ok: false,
-        status: 503,
-        json: () => Promise.resolve({ detail: "Upload storage is unavailable" }),
-      }),
+      vi.fn((url: string) =>
+        Promise.resolve(
+          url === "/api/upload"
+            ? {
+                ok: false,
+                status: 503,
+                json: () => Promise.resolve({ detail: "Upload storage is unavailable" }),
+              }
+            : { ok: true, status: 200, json: () => Promise.resolve([]) },
+        ),
+      ),
     );
     window.location.hash = "#/batches";
     const { container } = render(<Root />);
+    await screen.findByText(/No batches yet/);
 
     const input = container.querySelector('input[type="file"]') as HTMLInputElement;
     const file = new File(["scan"], "logbook-p1.png", { type: "image/png" });

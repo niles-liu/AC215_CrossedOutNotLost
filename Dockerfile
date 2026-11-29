@@ -39,6 +39,14 @@ WORKDIR /app
 
 COPY --from=builder --chown=app:app /app /app
 
+# Without GCS_BUCKET, the app writes uploads under UPLOAD_DIR, default /app/_uploads. WORKDIR
+# made /app as root, and COPY --chown above gives `app` the files in it but not /app itself, so
+# `app` could not create _uploads. Every local upload then answered 503 "Upload storage is
+# unavailable". Cloud Run never hit this because it writes to GCS. Made here, owned by `app`, a
+# plain `docker run` works with no flags. A compose volume mounted here should be a named one:
+# Docker copies this ownership into a new named volume, but a bind mount keeps the host's owner.
+RUN mkdir -p /app/_uploads && chown app:app /app/_uploads
+
 USER app
 
 ENV PATH="/app/.venv/bin:$PATH"

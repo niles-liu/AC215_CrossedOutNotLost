@@ -1,6 +1,4 @@
 import { type DragEvent, useState } from "react";
-import { PROJECT, batchData } from "./mockBatches";
-import type { Decision } from "./mockTypes";
 import type { Batch } from "./types";
 
 const ACCEPTED = [".pdf", ".tif", ".tiff", ".jpg", ".jpeg", ".png"];
@@ -11,45 +9,50 @@ function accepted(files: FileList | null) {
   );
 }
 
-export function remaining(batch: Batch, decisions: Record<string, Decision>) {
-  return batchData(batch).items.filter((i) => !decisions[i.id]).length;
-}
-
 interface Props {
-  batches: Batch[];
-  decisions: Record<string, Decision>;
-  onUpload: (files: File[]) => void;
+  batches: Batch[] | null;
+  loadError: string | null;
+  onUpload: (files: File[], handwritten: boolean) => Promise<void>;
+  onRetry: () => void;
 }
 
-export default function BatchDashboard({ batches, decisions, onUpload }: Props) {
+export default function BatchDashboard({ batches, loadError, onUpload, onRetry }: Props) {
   const [dragging, setDragging] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [handwritten, setHandwritten] = useState(false);
+  const [uploading, setUploading] = useState(false);
 
-  function take(files: FileList | null) {
+  async function take(files: FileList | null) {
     const ok = accepted(files);
     if (ok.length === 0) {
       setError(`No supported files. Upload ${ACCEPTED.join(", ")}`);
       return;
     }
     setError(null);
-    onUpload(ok);
+    setUploading(true);
+    try {
+      await onUpload(ok, handwritten);
+    } finally {
+      setUploading(false);
+    }
   }
 
   function onDrop(e: DragEvent<HTMLLabelElement>) {
     e.preventDefault();
     setDragging(false);
-    take(e.dataTransfer.files);
+    void take(e.dataTransfer.files);
   }
 
-  const autoAccepted = batches.reduce((n, b) => n + b.autoAccepted, 0);
-  const queued = batches
-    .filter((b) => b.status === "ready")
-    .reduce((n, b) => n + remaining(b, decisions), 0);
+  const list = batches ?? [];
+  const autoAccepted = list.reduce((n, b) => n + b.autoAccepted, 0);
+  const queued = list.reduce((n, b) => n + b.queued, 0);
 
   return (
     <>
       <h1>Batch dashboard</h1>
-      <p className="subtitle">Upload scanned datasheets; only flagged words go to review.</p>
+      <p className="subtitle">
+        Upload scans or photos; only the words the detector is unsure of go to review.
+      </p>
 
       <div className="card">
         <label
@@ -65,37 +68,65 @@ export default function BatchDashboard({ batches, decisions, onUpload }: Props) 
             type="file"
             multiple
             accept={ACCEPTED.join(",")}
+            disabled={uploading}
             onChange={(e) => {
-              take(e.target.files);
+              void take(e.target.files);
               e.target.value = "";
             }}
           />
-          <strong>Drop scanned datasheets</strong>
-          <span>PDF / TIFF / JPG · project: {PROJECT}</span>
+          <strong>{uploading ? "Uploading…" : "Drop scans or photos"}</strong>
+          <span>PDF / TIFF / JPG / PNG · up to 50 files, 100 MB</span>
+        </label>
+        <label className="muted-small">
+          <input
+            type="checkbox"
+            checked={handwritten}
+            onChange={(e) => setHandwritten(e.target.checked)}
+          />{" "}
+          Handwritten: skip detection and transcribe each page by hand
         </label>
         {error && <p className="error">{error}</p>}
 
-        <div style={{ overflowX: "auto", marginTop: 20 }}>
-          <table>
-            <thead>
-              <tr>
-                <th>Batch</th>
-                <th>Progress</th>
-                <th className="num">To review</th>
-              </tr>
-            </thead>
-            <tbody>
-              {batches.map((b) => {
-                const left = b.status === "ready" ? remaining(b, decisions) : null;
-                return (
+        {batches === null ? (
+          loadError ? (
+            <p className="error">
+              {loadError} ·{" "}
+              <button type="button" className="link" onClick={onRetry}>
+                retry
+              </button>
+            </p>
+          ) : (
+            <p className="subtitle">Loading batches…</p>
+          )
+        ) : list.length === 0 ? (
+          <p className="subtitle">No batches yet. Upload a scan above to start.</p>
+        ) : (
+          <div style={{ overflowX: "auto", marginTop: 20 }}>
+            <table>
+              <thead>
+                <tr>
+                  <th>Batch</th>
+                  <th>Progress</th>
+                  <th className="num">To review</th>
+                </tr>
+              </thead>
+              <tbody>
+                {list.map((b) => (
                   <tr key={b.id}>
                     <td>
                       {b.status === "ready" ? <a href={`#/review/${b.id}`}>{b.name}</a> : b.name}
                       {b.status === "failed" ? (
                         <div className="failed">{b.error ?? "Upload failed"}</div>
                       ) : (
-                        <div className="muted-small">{b.pages} pages</div>
+                        <div className="muted-small">
+                          {b.pages} {b.pages === 1 ? "page" : "pages"}
+                        </div>
                       )}
+                      {b.warnings?.map((w) => (
+                        <div key={w} className="warning-inline">
+                          {w}
+                        </div>
+                      ))}
                     </td>
                     <td style={{ width: "40%" }}>
                       <div
@@ -108,27 +139,27 @@ export default function BatchDashboard({ batches, decisions, onUpload }: Props) 
                     <td className="num">
                       {b.status === "failed" ? (
                         <span className="failed">failed</span>
-                      ) : left === null ? (
+                      ) : b.status === "processing" ? (
                         <span className="muted-small">processing…</span>
-                      ) : left > 0 ? (
+                      ) : b.queued > 0 ? (
                         <a className="to-review" href={`#/review/${b.id}`}>
-                          {left}
+                          {b.queued}
                         </a>
                       ) : (
                         <a className="done" href={`#/export/${b.id}`}>
-                          Done · export
+                          Nothing flagged · export
                         </a>
                       )}
                     </td>
                   </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
 
         <p className="footnote">
-          Auto-accepted: {autoAccepted.toLocaleString()} words · queued: {queued}
+          Auto-accepted: {autoAccepted.toLocaleString()} words · flagged for review: {queued}
         </p>
       </div>
     </>

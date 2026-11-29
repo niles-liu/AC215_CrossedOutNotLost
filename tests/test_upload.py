@@ -16,6 +16,11 @@ def _files(*names: str):
     return [("files", (name, b"scan bytes", "application/octet-stream")) for name in names]
 
 
+def _scans(keys: list[str]) -> list[str]:
+    # The uploaded files only: by the time a test looks, the worker may have written items.json.
+    return [k for k in keys if k.count("/") == 2 and not k.endswith(".json")]
+
+
 def test_upload_stores_each_file_and_returns_a_batch(local_store):
     r = client.post("/api/upload", files=_files("log-p1.png", "log.pdf"))
     assert r.status_code == 200
@@ -23,11 +28,12 @@ def test_upload_stores_each_file_and_returns_a_batch(local_store):
     assert batch["status"] == "processing"
     assert batch["name"] == "2 files"
     assert batch["error"] is None
-    keys = [k for k in local_store.list_prefix(f"uploads/{batch['id']}/") if k.count("/") == 2]
-    keys.remove(f"uploads/{batch['id']}/batch.json")
-    assert len(keys) == 2
-    assert {k.rsplit(".", 1)[1] for k in keys} == {"png", "pdf"}
-    assert all(local_store.get(k) == b"scan bytes" for k in keys)
+    keys = local_store.list_prefix(f"uploads/{batch['id']}/")
+    assert f"uploads/{batch['id']}/batch.json" in keys
+    scans = _scans(keys)
+    assert len(scans) == 2
+    assert {k.rsplit(".", 1)[1] for k in scans} == {"png", "pdf"}
+    assert all(local_store.get(k) == b"scan bytes" for k in scans)
 
 
 def test_upload_streams_rather_than_reading_whole_files(local_store, monkeypatch):
@@ -41,7 +47,7 @@ def test_upload_streams_rather_than_reading_whole_files(local_store, monkeypatch
     monkeypatch.setattr(local_store, "put", whole_file)
     r = client.post("/api/upload", files=_files("log-p1.png"))
     assert r.status_code == 200
-    assert len(local_store.list_prefix(f"uploads/{r.json()['id']}/")) == 2
+    assert len(_scans(local_store.list_prefix(f"uploads/{r.json()['id']}/"))) == 1
 
 
 def test_storage_failure_is_an_error_not_a_batch(local_store, monkeypatch):
