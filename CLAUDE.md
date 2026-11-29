@@ -11,6 +11,7 @@ Application repo (not a publishable Python package). Python 3.14+, managed with 
 - Install: `uv sync --group deploy` (core, dev and the API's FastAPI, as CI; the tests need it) or `uv sync --all-groups` (everything)
 - Run dev server: `uv run uvicorn src.backend.app:app --reload`
 - Test: `uv run pytest`
+- Test with coverage, as CI: `uv run pytest --cov=src/backend --cov=model --cov-report=term-missing --cov-report=xml --cov-fail-under=50`
 - Lint: `uv run ruff check .`
 - Format: `uv run ruff format .`
 - Format check: `uv run ruff format --check .`
@@ -21,6 +22,7 @@ Application repo (not a publishable Python package). Python 3.14+, managed with 
 - Biome: `pnpm lint` / `pnpm lint:fix`, `pnpm format` / `pnpm format:fix`
 
 ### Docker & Cloud Run
+- Run the app: `docker compose up --build app` (http://localhost:8000; stop with `docker compose down app`, since the service is behind a profile)
 - Docker build: `docker build -t climate-data-rescue .`
 - Deploy: `bash deploy.sh` (Cloud Build → Artifact Registry → Cloud Run, from `cloudrun/service.yaml`)
 
@@ -31,8 +33,8 @@ Application repo (not a publishable Python package). Python 3.14+, managed with 
 
 ## Dependency groups
 
-- Default (`[project.dependencies]`): core runtime — numpy, pillow, scipy, onnxruntime
-- `dev`: ruff (pinned 0.16.10), pytest, mypy — local development only
+- Default (`[project.dependencies]`): core runtime — numpy, pillow, scipy, onnxruntime, pydantic
+- `dev`: ruff (pinned 0.16.10), pytest, pytest-cov, mypy, httpx, the detector, dvc — local development only
 - `deploy`: gunicorn, uvicorn, fastapi and the detector (`pdf-strikethrough-detect[rapidocr]`) — production serving and the API tests
 - `tracking`: wandb — experiment tracking (`src/pipeline/tracking.py`)
 - `frontier`: provider SDKs (anthropic, google-genai, openai) — benchmark experiments
@@ -44,15 +46,16 @@ Add deps with `uv add <pkg>` (core) or `uv add --group <group> <pkg>`.
 - `src/backend/` — Python FastAPI backend (`app.py`; `detection.py`, which `/api/detect` runs in a child process per file; `benchmark.json`, the benchmark tab's numbers)
 - `src/frontend/` — TypeScript React frontend (Vite); built output goes to `src/frontend/dist/`
 - `model/` — shared Pydantic data schemas (`metrics.py`; `review.py` and `detect.py`, which mirror `src/frontend/src/types.ts` key for key, pinned by `tests/test_contract.py`)
-- `src/pipeline/` — the data pipeline, one container per stage (ingest, preprocess, baseline Z0, evaluate), each with its own `pyproject.toml`, `uv.lock` and `Dockerfile`; orchestrated by `docker-compose.yml` at the root; stage contract and run commands in its `README.md`. The training stages (`hwg`, `printed`, `printtrain`, `train`) chain on Vertex AI Pipelines through `src/pipeline/vertex/` (KFP pipeline, submit script, the in-container step wrapper and its Cloud Build config)
+- `src/pipeline/` — the data pipeline, one container per stage (ingest, preprocess, baseline Z0, evaluate), each with its own `pyproject.toml`, `uv.lock` and `Dockerfile`; orchestrated by `docker-compose.yml` at the root (which also holds the `app` service, behind a profile); stage contract and run commands in its `README.md`. The training stages (`hwg`, `printed`, `printtrain`, `train`) chain on Vertex AI Pipelines through `src/pipeline/vertex/` (KFP pipeline, submit script, the in-container step wrapper and its Cloud Build config)
 - `src/labeling/` — Label Studio tooling for hand labels; Z0's audit, its one project, was cut, so nothing is owed
 - `experiments/` — one committed log per experiment (`YYYY-MM-DD-<name>.md`): Z0's with its histogram, and the fine-tune's, every run's results, with its decision record (`-decisions.md`) beside it
 - `samples/` — one-page pipeline run artifacts (UoS CC-BY 4.0)
 - `benchmarks/frontier/` — frontier model comparison experiments (PLAN.md, PREREG.md); has its own pinned venv (`benchmarks/frontier/.venv`) and `requirements.txt`, separate from the project root
 - `cloudrun/` — the Cloud Run service spec (`service.yaml`), what `deploy.sh` and CI apply
 - `k8s/` — MS2's GKE manifests, kept as history; the cluster was deleted on 2026-11-09 and nothing applies them
+- `docs/design.md`, `docs/testing.md` — MS4's application design document and test documentation
 - `docs/evidence/` — MS3's screenshots (the W&B run, a curl against Cloud Run), linked from README
-- `tests/` — pytest test suite
+- `tests/` — pytest test suite (`test_system.py` is the system test: upload, review, export)
 - `milestone-guidelines/` — AC215 course requirements (read-only reference)
 - `ROADMAP.md` — open work for the current milestone, by owner; a finished item's decisions and results move to `experiments/`
 
@@ -104,7 +107,7 @@ runs log offline) and log to team `wilpappi-harvard-university` (in the
   local run commands in `src/pipeline/README.md`
 - `DATA_DIR` env var overrides the data mount (default `./data`); set it when Docker can't access the project dir
 - DVC tracks `data/ingest/` with GCS remote `gs://ac215-group8-pipeline-data`; push with `uv run dvc push`
-- MS3's Vertex evidence run (Wilson's item in `ROADMAP.md`) runs the training stages unchanged: what each step needs, and what was checked in their images, is in `src/pipeline/README.md`'s "The training stages on Vertex AI". It reruns recipe 2 once and decides nothing
+- MS3's Vertex evidence run ran the training stages unchanged: what each step needs, and what was checked in their images, is in `src/pipeline/README.md`'s "The training stages on Vertex AI". It reran recipe 2 once and decided nothing
 
 ## Deployment
 
@@ -112,12 +115,12 @@ runs log offline) and log to team `wilpappi-harvard-university` (in the
 - Serves on port 8000 via gunicorn with one uvicorn worker; health endpoint at `/health`
 - Cloud Run service `climate-data-rescue` in `us-central1`, public, from `cloudrun/service.yaml`:
   2 vCPU / 2 GiB, concurrency 4, 600 s timeout, 0–2 instances, gen2; the API key still guards
-  detect and upload. URL: `https://climate-data-rescue-407207039939.us-central1.run.app`
+  detect, upload and the review routes (`/api/batches`). URL: `https://climate-data-rescue-407207039939.us-central1.run.app`
 - Image registry: Artifact Registry at `us-central1-docker.pkg.dev/ac215-group8/climate-data-rescue/`
   (`app:<sha>` and the pipeline's `pipeline-<stage>:<sha>`)
 - Deploy: `bash deploy.sh` (Cloud Build builds and pushes `app:<sha>`, creates the bucket, secret
   and service account if missing, applies the spec with the image pinned to HEAD)
-- CI/CD: GitHub Actions (`.github/workflows/ci.yaml`) — lint, test, build on PRs; on push to main,
+- CI/CD: GitHub Actions (`.github/workflows/ci.yaml`) — lint, test with coverage (fails under 50%), build and start the app with compose on PRs; on push to main,
   builds, pushes and applies `cloudrun/service.yaml` with the image pinned to the commit
 - CI deploy requires `GCP_SA_KEY` GitHub secret (the service account JSON contents)
 - Secrets go in Secret Manager (`climate-data-rescue-api-keys`, `wandb-api-key`), non-sensitive
