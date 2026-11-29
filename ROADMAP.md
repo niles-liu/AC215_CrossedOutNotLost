@@ -8,8 +8,6 @@ works with the backend end to end, and nothing needs manual setup.
 
 ## Niles: the cut
 
-- **Flaky upload tests:** the first two in `tests/test_upload.py` count a batch's files while the
-  worker may already have added `items.json`; one failed CI on 11/29. Fixed before the cut.
 - **Cut** `milestone4` on 12/1 and put its full hash on Canvas.
 
 ## Wilson: tests, CI, containers, git and docs
