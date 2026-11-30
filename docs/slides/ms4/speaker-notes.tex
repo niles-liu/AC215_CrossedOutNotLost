@@ -1,0 +1,193 @@
+\documentclass[11pt]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage{libertinus}
+\usepackage[default]{sourcesanspro}
+\usepackage[margin=0.85in]{geometry}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{enumitem}
+\usepackage{needspace}
+
+\definecolor{ink}{HTML}{1F2328}
+\definecolor{muted}{HTML}{5F6670}
+\definecolor{fix}{HTML}{1E5AA8}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\color{ink}
+
+\newcommand{\slide}[4]{%
+  \par\needspace{5\baselineskip}\vspace{8pt}\noindent
+  {\large\rmfamily\bfseries #1\enspace #2}\hfill{\small\bfseries\color{fix}#3\quad\color{muted}#4}\par
+  \vspace{2pt}}
+\newcommand{\handoff}[1]{\par{\small\itshape\color{muted}Hand-off: #1}\par}
+
+\title{\rmfamily\bfseries MS4 speaker notes}
+\author{Crossed Out, Not Lost \textperiodcentered{} Niles Liu, Wilson Zhu, Vivian Liu}
+\date{AC215 MS4 presentation, 15 minutes, 16 slides}
+
+\begin{document}
+\maketitle
+
+\section*{Who presents what}
+
+Each person presents the slides for the work they built, going by the git history.
+
+\renewcommand{\arraystretch}{1.3}
+\begin{tabularx}{\textwidth}{@{}l l >{\raggedright\arraybackslash}X r@{}}
+  \toprule
+  \textbf{Speaker} & \textbf{Slides} & \textbf{What they built} & \textbf{Time} \\
+  \midrule
+  Vivian & 1--7 & The deck; the frontend on the review API (PR \#32): batches, review with the
+    zoomable page, export; the usability states; the flow's screenshots (PR \#34) & 5:05 \\
+  Niles & 8--10 & The review backend (PR \#30): the upload worker, the review API, handwritten
+    uploads; \texttt{API.md}'s review routes (PR \#31) & 2:40 \\
+  Wilson & 11--15 & Compose as one command, the system test, coverage in CI, \texttt{docs/design.md}
+    and \texttt{docs/testing.md}, the README (PR \#33) & 4:00 \\
+  Vivian & 16 & Closing: MS5 & 0:30 \\
+  \bottomrule
+\end{tabularx}
+
+Totals: Vivian 5:35, Niles 2:40, Wilson 4:00, so 12:15 in all, which leaves 2:45 for hand-offs
+and questions. Slide numbers match the deck's page numbers.
+
+% ---------------------------------------------------------------------------
+\section*{Notes}
+
+\slide{1}{Title}{Vivian}{0:15}
+Hi, we're Niles, Wilson and Vivian, and our project is Crossed Out, Not Lost: we read scanned
+documents with strikethroughs, find the crossed-out words, and send the uncertain ones to a person.
+This is MS4, design and development.
+
+\slide{2}{Changes since MS3}{Vivian}{0:50}
+At MS3, the review screens ran on mock data. Now the whole review flow is real. On the left: a
+review API with an upload worker behind it, the frontend running on it, a handwritten mode, the app
+up with one command, and design and testing documents. On the right: the mocks are gone, CI now
+gates coverage at 50\% and starts the composed app on every pull request, and a system test runs
+upload, review and export end to end.
+
+\slide{3}{Rubric map}{Vivian}{0:30}
+This maps each MS4 rubric item to its slide and to where it lives in the repo, so you can follow
+along or check afterwards. I'll start by showing the app in use.
+
+\slide{4}{The flow, 1--2}{Vivian}{0:50}
+Step one: a reviewer drops in scans or photos, here a 1946 ship's logbook page. Ticking
+``Handwritten'' first skips the detector, because it misses most strikes on handwriting. Step two:
+the upload comes back at once as ``processing'', and the page checks every two seconds. When it's
+ready, ``To review'' shows how many words the detector was unsure of: 39 of 214 on this page. The
+rest are accepted automatically.
+
+\slide{5}{The flow, 3: review}{Vivian}{1:10}
+This is the review screen, on the real scan. Every word the detector called has a box, and the
+current one is dashed. Logbook digits are tiny, so the page zooms like a map: scroll or pinch to
+zoom where the pointer is, up to ten times, and drag to move. As the reviewer decides, the next word
+glides to the middle. Y confirms struck, N says not struck, E edits the word; each decision saves at
+once and can be undone. Here ``SHEET'' was flagged as partly struck, and I've said it isn't. All 39
+are done. A handwritten page is one item instead, transcribed in a text box.
+
+\slide{6}{The flow, 4: export}{Vivian}{0:45}
+Export lists every word with its final call and who decided it: the detector, or a reviewer, here
+\texttt{vl}. It downloads four ways: clean text with the struck words left out, Markdown with them
+struck through, and CSV or JSON with the provenance of every call.
+
+\slide{7}{Usability}{Vivian}{0:45}
+Every screen says what's happening. Loading shows ``Uploading'', ``processing'', ``Saving'' or
+``Preparing''; errors show the server's reason with a retry; empty screens say what to do next. I
+tried each with the server stopped, with no batches, with an unsupported file and with a very large
+scan, which fails with the detector's reason rather than hanging. Niles will show what's behind it.
+\handoff{Vivian to Niles.}
+
+\slide{8}{Solution architecture}{Niles}{0:50}
+Everything runs in one container. The image builds the React app and FastAPI serves it, so it's one
+port and one origin. An upload is stored and handed to a batch worker, which runs our detection
+package on one file at a time, each in a child process with a five-minute limit, so a bad file can't
+hang the server. Everything is kept in storage: a named volume locally, GCS on Cloud Run.
+
+\slide{9}{Sequence}{Niles}{1:00}
+Here's one upload over time. The frontend posts the files; the API stores them and answers
+``processing'' straight away, then hands off to the worker, which writes the pages and the flagged
+words. The frontend polls until the batch is ready, loads the items and the page, and each decision
+is a PUT, saved as its own file per reviewer. Export reads the items and the decisions and rebuilds
+the text as reviewed.
+
+\slide{10}{API contract}{Niles}{0:50}
+These are the review routes: upload, the batch list, a batch's items, its page images, a decision
+and its undo, and export in four formats. They sit beside MS3's health, detect and metrics. With API
+keys set, as on Cloud Run, everything but health and metrics needs the key. \texttt{API.md} has
+each one with \texttt{curl}, and \texttt{openapi.yaml} the full spec. Wilson will cover how it's
+built and tested.
+\handoff{Niles to Wilson.}
+
+\slide{11}{Technical architecture}{Wilson}{0:50}
+On the left is the stack: React and TypeScript on Vite, FastAPI on Python 3.14, our package for
+detection, Pydantic schemas mirrored in TypeScript, local or GCS storage, Docker and GitHub
+Actions. On the right are the patterns that matter and why: a background worker because a page
+takes seconds, a child process so a stuck file can't hang the server, storage behind one interface
+so it runs without cloud credentials, and shared schemas with a test that fails if the two drift.
+
+\slide{12}{Code organization}{Wilson}{0:40}
+The repo keeps the frontend, backend and data science apart: \texttt{src/frontend},
+\texttt{src/backend} with \texttt{model} for the schemas, and the pipeline, benchmark and
+experiments on their own, each pipeline stage in its own container. Infrastructure, tests and docs
+each have their place.
+
+\slide{13}{One command}{Wilson}{0:40}
+This is the deployment-ready part: one command, \texttt{docker compose up --build app}, and the
+frontend, API and docs are all on \texttt{localhost:8000}, with no keys or cloud credentials
+needed. Uploads go to a named volume. The same image is what CI deploys to Cloud Run.
+
+\slide{14}{CI}{Wilson}{0:50}
+Every pull request runs three jobs: the backend's lint, type check and tests with coverage; the
+frontend's lint, tests and build; and a job that starts the composed app and checks the API and the
+frontend answer. Coverage below 50\% fails the job, and each run's summary has the coverage table.
+On a merge to \texttt{main}, the same workflow deploys to Cloud Run.
+
+\slide{15}{Tests}{Wilson}{1:00}
+The tests go from one module to the whole app: unit tests with no detector or network, integration
+tests of the API with the real detector and storage, a system test of one user's upload, review and
+export, frontend tests in a simulated browser, and a smoke test of the composed image. On
+\texttt{main}, 234 backend and pipeline tests pass, plus 132 and 5 for the training stage and
+Vertex pipeline, and 24 frontend tests. Backend coverage is 91\%, against the 50\% bar.
+\texttt{docs/testing.md} explains how to run each suite.
+\handoff{Wilson to Vivian.}
+
+\slide{16}{MS5}{Vivian}{0:30}
+For MS5 we take the review flow to Cloud Run for real use, with GCS storage, add scaling and a
+deploy gate, and test it with users on real pages. Thanks, we're happy to take questions.
+
+% ---------------------------------------------------------------------------
+\section*{Likely questions}
+
+Answer each part in one sentence first, then give the example or the reason. One person answers; a
+teammate adds only a detail that is relevant. The TF may ask any of us about any part, so each of
+us should be able to give these answers.
+
+\begin{description}[leftmargin=0pt,itemsep=3pt,style=nextline,font=\normalfont\bfseries]
+  \item[Why poll instead of waiting on the upload? \textmd{\color{fix}(Niles)}] A scanned page takes
+    seconds to minutes, mostly OCR. Holding the request open would time out, so the upload returns
+    at once and the page checks every two seconds.
+  \item[Why only review the unsure words? \textmd{\color{fix}(Vivian)}] The detector is confident on
+    most words, so a person checks about one in five: 39 of 214 here. The others can still be
+    overturned from the review screen.
+  \item[Why skip detection for handwriting? \textmd{\color{fix}(Niles)}] On our benchmark the scan
+    path misses 96\% of handwritten strikes, and MS3's fine-tune didn't beat the shipped model. A
+    person transcribing is more reliable for now.
+  \item[Why one container for the frontend and API? \textmd{\color{fix}(Wilson)}] One port and one
+    origin: no CORS setup, and one command brings the whole app up. The same image runs on Cloud
+    Run.
+  \item[What does the system test actually exercise? \textmd{\color{fix}(Wilson)}] Nothing is
+    faked: it uploads a PDF and a scan, waits for the real detector, reviews, exports in all four
+    formats and checks the exports change with the decisions, then undoes one.
+  \item[Why does the page zoom like a map? \textmd{\color{fix}(Vivian)}] Fitted to the screen, a
+    logbook's digits are too small to judge a strike. Zoom buttons with scrollbars jumped away
+    from the word; zooming about the pointer keeps it in place.
+  \item[What happens if the server restarts mid-batch? \textmd{\color{fix}(Niles)}] All state is
+    in storage, so nothing is lost but the file in flight, and an interrupted batch is run again
+    when the app starts.
+  \item[Is the frontend covered by the 50\%? \textmd{\color{fix}(Wilson)}] The bar is for the API
+    and backend, at 91\%. The frontend's 24 tests run in CI, without a coverage number.
+\end{description}
+
+\end{document}

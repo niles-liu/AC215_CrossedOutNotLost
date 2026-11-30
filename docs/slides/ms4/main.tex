@@ -1,0 +1,493 @@
+\documentclass[aspectratio=169,11pt]{beamer}
+
+\usepackage[T1]{fontenc}
+\usepackage{libertinus}
+\usepackage[default]{sourcesanspro}
+\usepackage{colortbl}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{graphicx}
+\usepackage[normalem]{ulem}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,calc}
+\usepackage{amssymb}
+\usepackage[most]{tcolorbox}
+
+\definecolor{ink}{HTML}{1F2328}
+\definecolor{muted}{HTML}{5F6670}
+\definecolor{paper}{HTML}{FAFAFA}
+\definecolor{dark}{HTML}{1D2B36}
+\definecolor{strike}{HTML}{B3261E}
+\definecolor{fix}{HTML}{1E5AA8}
+\definecolor{tint}{HTML}{EEF0F2}
+\definecolor{bluetint}{HTML}{E7EEF7}
+\definecolor{redtint}{HTML}{F8E7E5}
+\definecolor{rule}{HTML}{D5D9DE}
+\definecolor{grey}{HTML}{9AA1AA}
+\definecolor{codebg}{HTML}{263238}
+\definecolor{codefg}{HTML}{E8EAED}
+
+\setbeamercolor{background canvas}{bg=paper}
+\setbeamercolor{normal text}{fg=ink}
+\setbeamercolor{frametitle}{fg=ink}
+\setbeamercolor{itemize item}{fg=muted}
+\setbeamerfont{frametitle}{family=\rmfamily,series=\bfseries,size=\LARGE}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{itemize item}{\small\raise0.2ex\hbox{\textbullet}}
+\setbeamertemplate{frametitle}{%
+  \vspace*{0.35cm}%
+  \parbox{\textwidth}{\raggedright\usebeamerfont{frametitle}\usebeamercolor[fg]{frametitle}\insertframetitle}%
+  \vspace*{0.05cm}}
+\setbeamertemplate{footline}{%
+  \hfill{\scriptsize\color{muted}\insertframenumber}\hspace*{0.45cm}\vspace*{0.3cm}}
+\setbeamersize{text margin left=0.8cm,text margin right=0.8cm}
+\setlength{\leftmargini}{1.1em}
+\addtolength{\itemsep}{0.35em}
+
+\newtcolorbox{card}[1][]{enhanced,colback=tint,colframe=tint,boxrule=0pt,arc=1.5mm,
+  left=2.5mm,right=2.5mm,top=2mm,bottom=2mm,before upper=\raggedright,#1}
+\newtcolorbox{codebox}[1][]{enhanced,colback=codebg,colframe=codebg,boxrule=0pt,arc=1.5mm,
+  left=3mm,right=3mm,top=2mm,bottom=2mm,fontupper=\ttfamily\scriptsize\color{codefg},#1}
+
+\newcommand{\hd}[1]{\textcolor{muted}{\textbf{#1}}}
+\newcommand{\fixed}[1]{\textcolor{fix}{\textbf{#1}}}
+\newcommand{\tbd}[1]{\textcolor{muted}{\textit{[#1]}}}
+\newcommand{\source}[1]{\vfill{\tiny\color{muted}#1\par}\vspace*{-0.15cm}}
+\newcommand{\numdot}[2][fix]{\tikz[baseline=-0.6ex]\node[circle,fill=#1,text=white,
+  inner sep=0pt,minimum size=1.35em,font=\small\bfseries]{#2};}
+\newcommand{\shot}[2]{\fcolorbox{rule}{white}{\includegraphics[#1]{figures/#2}}}
+
+\newcommand{\flowcard}[4]{%
+  \begin{column}{0.3\textwidth}
+    \begin{card}[colback=#2,colframe=#2,height=3.0cm]
+      \numdot[#3]{#1}\par\vspace{3mm}
+      {\rmfamily\bfseries\Large #4}
+    \end{card}
+  \end{column}}
+\newcommand{\flowarrow}{\begin{column}{0.035\textwidth}\centering\textcolor{muted}{$\rightarrow$}\end{column}}
+
+\tikzset{
+  box/.style={rounded corners=1.5mm,fill=white,align=center,font=\small},
+  lane/.style={rounded corners=1.5mm,fill=tint},
+  flow/.style={-{Triangle[length=1.6mm,width=1.6mm]},muted,line width=0.7pt},
+  back/.style={-{Triangle[length=1.6mm,width=1.6mm]},fix,line width=0.7pt,dashed},
+  msg/.style={font=\scriptsize,fill=paper,inner sep=1pt},
+}
+
+\title{Crossed Out, Not Lost}
+\author{Niles Liu \and Wilson Zhu \and Vivian Liu}
+\date{December 2026}
+
+\begin{document}
+
+% 1 Title -----------------------------------------------------------------
+{
+\setbeamercolor{background canvas}{bg=dark}
+\setbeamertemplate{footline}{}
+\begin{frame}
+  \vspace*{0.3cm}
+  {\rmfamily\bfseries\fontsize{40}{44}\selectfont
+    \textcolor[HTML]{E57373}{\sout{14}}\hspace{0.4em}\textcolor[HTML]{8AB4F8}{17}\par}
+  \vspace{0.6cm}
+  {\rmfamily\bfseries\fontsize{30}{34}\selectfont\color{white}Crossed Out, Not Lost\par}
+  \vspace{0.25cm}
+  {\large\color[HTML]{C9D3DC}Strikethrough-aware document reading\par}
+  \vspace{0.9cm}
+  {\bfseries\color{white}Milestone 4: Design and development\par}
+  \vspace{0.15cm}
+  {\small\color[HTML]{C9D3DC}Niles Liu · Wilson Zhu · Vivian Liu\\
+    AC215, Fall 2026 · \texttt{milestone4} at \tbd{hash after the cut}\par}
+\end{frame}
+}
+
+% 2 Changes since MS3 -----------------------------------------------------
+\begin{frame}{What changed since MS3}
+  \vspace{0.1cm}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.48\textwidth}
+      \hd{\small New in MS4}\par\vspace{1mm}
+      \begin{itemize}\small\setlength{\itemsep}{0.35em}
+        \item \textbf{Review API:} batches, items, page images, decisions, undo and export in four
+          formats
+        \item \textbf{Upload worker:} each file detected once in the background, then saved
+        \item \textbf{Frontend on the API:} batches, review and export run on real data; the page
+          zooms and pans like a map
+        \item \textbf{Handwritten mode:} skips the detector; a reviewer transcribes the page
+        \item \textbf{One command:} \texttt{docker compose up -{}-build app}
+        \item \textbf{Design and test docs:} \texttt{docs/design.md}, \texttt{docs/testing.md}
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \hd{\small Changed from MS3}\par\vspace{1mm}
+      \begin{itemize}\small\setlength{\itemsep}{0.35em}
+        \item \textbf{Mocks gone:} MS3's batch list, review and export ran on mock rows
+        \item \textbf{CI:} coverage gate at 50\% (we are at 91\%), and the composed app started and
+          checked on every PR
+        \item \textbf{Tests:} a system test of upload, review and export, end to end
+        \item \textbf{Local uploads in Docker:} fixed; the image owns its upload folder
+      \end{itemize}
+    \end{column}
+  \end{columns}
+  \source{Merged PRs \#30--\#34. README.md lists the app's components, setup and local URLs.}
+\end{frame}
+
+% 3 Rubric map ------------------------------------------------------------
+\begin{frame}{MS4 rubric: where to find each item}
+  \vspace{0.2cm}
+  \renewcommand{\arraystretch}{1.42}
+  \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{5.2cm}>{\raggedright\arraybackslash}Xr@{}}
+    \hd{Rubric item} & \hd{In the repo} & \hd{Slide} \\ \midrule
+    Application design document & \texttt{docs/design.md} & 8--12 \\
+    Frontend on the API, end to end & \texttt{src/frontend/}, \texttt{docs/slides/ms4/figures/} & 4--6 \\
+    Usability: loading, error, empty & \texttt{docs/design.md} §1 & 7 \\
+    Containerized, one command & \texttt{docker-compose.yml}, \texttt{Dockerfile} & 13 \\
+    CI: build, lint, test & \texttt{.github/workflows/ci.yaml} & 14 \\
+    Unit, integration, system tests; 50\% & \texttt{tests/}, coverage in CI & 15 \\
+    Test documentation & \texttt{docs/testing.md} & 15 \\
+    \bottomrule
+  \end{tabularx}
+\end{frame}
+
+% 4 Flow 1-2 --------------------------------------------------------------
+\begin{frame}{The flow, 1--2: upload a scan, watch it process}
+  \vspace{0.05cm}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.49\textwidth}
+      \numdot{1}\enspace\textbf{Upload}\par\vspace{1mm}
+      \shot{width=\linewidth}{flow-1-upload.png}\par\vspace{1.5mm}
+      {\footnotesize\color{muted}PDF, TIFF, JPG or PNG, up to 50 files. ``Handwritten'' skips the
+        detector.\par}
+    \end{column}
+    \begin{column}{0.49\textwidth}
+      \numdot{2}\enspace\textbf{Watch the batch}\par\vspace{1mm}
+      \shot{width=\linewidth}{flow-2-processing.png}\par\vspace{1.5mm}
+      {\footnotesize\color{muted}The page polls every 2 s. When ready, ``To review'' counts the
+        words the detector is unsure of: 39 of 214 here.\par}
+    \end{column}
+  \end{columns}
+  \source{Screenshots of the running app on \texttt{samples/Tennessee-BB-43-1946-01\_10.png}, 11/29.}
+\end{frame}
+
+% 5 Flow 3 ----------------------------------------------------------------
+\begin{frame}{The flow, 3: review only the words the detector is unsure of}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.62\textwidth}
+      \shot{width=\linewidth}{flow-3-review.png}
+    \end{column}
+    \begin{column}{0.35\textwidth}
+      \begin{itemize}\small\setlength{\itemsep}{0.45em}
+        \item \textbf{The real scan}, a box on each word, the current one dashed
+        \item \textbf{Zoom like a map:} wheel or pinch about the pointer, to 1000\%; drag to move;
+          the next word glides to the middle
+        \item \textbf{Decide:} \texttt{Y} struck, \texttt{N} not struck, \texttt{E} edit; saved at
+          once, with undo
+        \item \textbf{Handwritten pages:} one item, transcribed in a text box
+      \end{itemize}
+    \end{column}
+  \end{columns}
+  \source{At 515\%: ``SHEET'', partly struck, decided not struck by \texttt{vl}; all 39 flagged
+    words reviewed.}
+\end{frame}
+
+% 6 Flow 4 ----------------------------------------------------------------
+\begin{frame}{The flow, 4: export the text as reviewed, with who decided}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.6\textwidth}
+      \shot{width=\linewidth}{flow-4-export.png}
+    \end{column}
+    \begin{column}{0.37\textwidth}
+      \renewcommand{\arraystretch}{1.35}
+      {\small
+      \begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}X@{}}
+        \hd{Format} & \hd{What it holds} \\ \midrule
+        Clean text & The text, struck words left out \\
+        Markdown & Struck words as \texttt{\textasciitilde\textasciitilde word\textasciitilde\textasciitilde} \\
+        CSV & One row per word, its call, who decided \\
+        JSON & The same, as provenance \\
+        \bottomrule
+      \end{tabularx}}
+    \end{column}
+  \end{columns}
+  \source{A word's final call is the newest reviewer's decision, else the detector's.}
+\end{frame}
+
+% 7 Usability ------------------------------------------------------------
+\begin{frame}{Usability: every screen says what is happening}
+  \vspace{0.1cm}
+  \renewcommand{\arraystretch}{1.35}
+  {\small
+  \begin{tabularx}{\textwidth}{@{}>{\bfseries}l>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+    \hd{Screen} & \hd{Loading} & \hd{Error} & \hd{Empty} \\ \midrule
+    Batches & ``Uploading…'', ``processing…'' & The server's reason, with retry & ``No batches yet.
+      Upload a scan above to start.'' \\
+    Review & ``Loading page 1…'', ``Saving…'' & The reason; the word keeps its state & ``Nothing
+      flagged''; buttons off without a reviewer \\
+    Export & ``Preparing…'' on a download & The reason, with retry & ``No words were flagged'' \\
+    \bottomrule
+  \end{tabularx}}
+  \vspace{0.3cm}
+  \begin{card}
+    \small Tried by hand with the server stopped, with no batches, with an unsupported file and
+    with a 162-megapixel scan, which fails with the detector's reason.
+  \end{card}
+  \source{Desktop browser layout; every state is listed in \texttt{docs/design.md} §1.}
+\end{frame}
+
+% 8 Solution architecture -------------------------------------------------
+\begin{frame}{One container serves the app; a worker does the reading}
+  \vspace{0.25cm}
+  \begin{tikzpicture}[x=1cm,y=1cm,
+      comp/.style={box,minimum width=2.15cm,minimum height=1.15cm},
+      lbl/.style={font=\scriptsize,text=muted,fill=tint,inner sep=1.5pt}]
+    \fill[lane] (2.45,0) rectangle (14.4,4.15);
+    \node[font=\scriptsize\bfseries,text=muted,anchor=north west] at (2.6,4.05)
+      {ONE CONTAINER\quad\mdseries\texttt{docker compose up -{}-build app}};
+    % top row: the request path, left to right
+    \node[comp,fill=white,draw=rule] (u) at (1.0,2.6) {\textbf{Reviewer}\\[-0.6mm]{\scriptsize browser}};
+    \node[comp] (ui) at (4.15,2.6) {\textbf{React app}\\[-0.6mm]{\scriptsize served at \texttt{/}}};
+    \node[comp] (api) at (7.1,2.6) {\textbf{FastAPI}\\[-0.6mm]{\scriptsize \texttt{/api/*}}};
+    \node[comp,fill=bluetint] (w) at (10.05,2.6) {\textbf{Worker}\\[-0.6mm]{\scriptsize one file at a time}};
+    \node[comp,fill=redtint] (det) at (13.05,2.6) {\textbf{Detector}\\[-0.6mm]{\scriptsize own process}};
+    \draw[flow] (u) -- (ui);
+    \draw[flow] (ui) -- (api);
+    \draw[flow] (api) -- (w);
+    \draw[flow] (w) -- (det);
+    % bottom row: the one place state lives
+    \node[box,minimum width=6.4cm,minimum height=0.85cm,anchor=west] (st) at (5.95,0.75)
+      {\textbf{Storage}\enspace{\scriptsize named volume locally · GCS on Cloud Run}};
+    \draw[flow,{Triangle[length=1.6mm,width=1.6mm]}-{Triangle[length=1.6mm,width=1.6mm]}]
+      (api.south) -- node[lbl,right=0.5mm]{read, decide} (api.south |- st.north);
+    \draw[flow] (w.south) -- node[lbl,right=0.5mm]{save results} (w.south |- st.north);
+  \end{tikzpicture}
+  \vspace{0.2cm}
+  \begin{itemize}\small\setlength{\itemsep}{0.15em}
+    \item FastAPI serves the built React app too: one port, one origin, no CORS setup
+    \item Upload returns at once; the worker reads each file, and the page polls for progress
+  \end{itemize}
+  \source{\texttt{docs/design.md} §2. The detector is pdf-strikethrough-detect 0.14.2. Training
+    (Vertex AI, W\&B) is MS3's and unchanged.}
+\end{frame}
+
+% 9 Sequence --------------------------------------------------------------
+\begin{frame}{Sequence: one upload, reviewed and exported}
+  \vspace{-0.05cm}
+  \begin{tikzpicture}[x=1cm,y=1cm,
+      req/.style={-{Triangle[length=1.6mm,width=1.6mm]},ink,line width=0.7pt},
+      ans/.style={-{Triangle[length=1.6mm,width=1.6mm]},fix,line width=0.7pt,dashed},
+      m/.style={font=\footnotesize,above=0.2mm,inner sep=1pt},
+      phase/.style={font=\footnotesize\bfseries,text=muted,anchor=north west,text width=2.1cm}]
+    \def\R{3.1}\def\F{6.5}\def\A{9.9}\def\W{13.15}
+    % phase bands
+    \fill[tint,rounded corners=1mm] (0,4.35) rectangle (14.4,3.0);
+    \fill[bluetint!60,rounded corners=1mm] (0,2.9) rectangle (14.4,1.85);
+    \fill[tint,rounded corners=1mm] (0,1.75) rectangle (14.4,-0.05);
+    \node[phase] at (0.1,4.3) {1\enspace Upload};
+    \node[phase] at (0.1,2.85) {2\enspace Process};
+    \node[phase] at (0.1,1.7) {3\enspace Review\\\phantom{3}\enspace and export};
+    % lifelines
+    \foreach \x/\n in {\R/Reviewer,\F/Frontend,\A/API,\W/Worker} {
+      \node[box,draw=rule,minimum width=2.2cm,minimum height=0.55cm,font=\small\bfseries] at (\x,4.85) {\n};
+      \draw[rule,line width=0.9pt] (\x,4.55) -- (\x,-0.05);
+    }
+    % 1 upload
+    \draw[req] (\R,3.95) -- node[m]{drops a scan} (\F,3.95);
+    \draw[req] (\F,3.55) -- node[m]{\texttt{POST /api/upload}} (\A,3.55);
+    \draw[ans] (\A,3.2) -- node[m]{\texttt{processing}} (\F,3.2);
+    \draw[req] (\A,3.55) -- node[m]{hand off} (\W,3.55);
+    % 2 process
+    \node[box,draw=fix,fill=white,font=\scriptsize,minimum width=2.3cm,align=center] at (\W,2.38)
+      {detect, save\\[-0.5mm] pages and items};
+    \draw[req] (\F,2.6) -- node[m]{poll every 2 s} (\A,2.6);
+    \draw[ans] (\A,2.12) -- node[m]{\texttt{ready}: 39 to review} (\F,2.12);
+    % 3 review and export
+    \draw[req] (\F,1.4) -- node[m]{\texttt{GET} items, page image} (\A,1.4);
+    \draw[req] (\R,1.0) -- node[m]{\texttt{Y} / \texttt{N} / \texttt{E}} (\F,1.0);
+    \draw[req] (\F,1.0) -- node[m]{\texttt{PUT} decision} (\A,1.0);
+    \draw[req] (\F,0.6) -- node[m]{\texttt{GET} export} (\A,0.6);
+    \draw[ans] (\F,0.22) -- node[m]{the text as reviewed} (\R,0.22);
+    \draw[ans] (\A,0.22) -- (\F,0.22);
+  \end{tikzpicture}
+  \source{Solid: a request. Dashed: the answer. Every request and result is kept in storage,
+    left out here; \texttt{docs/design.md} §5 has the full diagram.}
+\end{frame}
+
+% 10 API contract ---------------------------------------------------------
+\begin{frame}{API contract: the review routes}
+  \vspace{0.1cm}
+  \renewcommand{\arraystretch}{1.3}
+  {\small
+  \begin{tabularx}{\textwidth}{@{}>{\ttfamily}l>{\ttfamily}p{6.6cm}>{\raggedright\arraybackslash}X@{}}
+    \hd{Method} & \hd{Path} & \hd{Answer} \\ \midrule
+    POST & /api/upload & \texttt{Batch}, \texttt{processing} \\
+    GET & /api/batches & \texttt{Batch[]}, newest first \\
+    GET & /api/batches/\{id\}/items & \texttt{ReviewItem[]} \\
+    GET & /api/batches/\{id\}/pages/\{n\} & the page, \texttt{image/png} \\
+    PUT & /api/batches/\{id\}/decisions/\{item\} & \texttt{Decision} \\
+    DELETE & /api/batches/\{id\}/decisions/\{item\} & \texttt{204}: undo, by \texttt{?reviewer=} \\
+    GET & /api/batches/\{id\}/export & \texttt{?format=} json, csv, markdown, text \\
+    \bottomrule
+  \end{tabularx}}
+  \vspace{0.25cm}
+  \begin{itemize}\small\setlength{\itemsep}{0.2em}
+    \item Plus MS3's \texttt{/health}, \texttt{/api/detect} and \texttt{/api/metrics}. With
+      \texttt{API\_KEYS} set, every route needs the key except \texttt{/health} and \texttt{/api/metrics}
+  \end{itemize}
+  \source{\texttt{API.md} (``Review''), \texttt{openapi.yaml}, interactive docs at
+    \texttt{/docs}; \texttt{docs/design.md} §6.}
+\end{frame}
+
+% 11 Technical architecture ------------------------------------------------
+\begin{frame}{Technical architecture: the stack and its patterns}
+  \vspace{0.05cm}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.42\textwidth}
+      \renewcommand{\arraystretch}{1.3}
+      {\small
+      \begin{tabularx}{\linewidth}{@{}>{\bfseries}l>{\raggedright\arraybackslash}X@{}}
+        \hd{Layer} & \hd{Technology} \\ \midrule
+        Frontend & React, TypeScript, Vite \\
+        API & FastAPI, Python 3.14 \\
+        Detection & pdf-strikethrough-detect 0.14.2 \\
+        Schemas & Pydantic $\leftrightarrow$ \texttt{types.ts} \\
+        Storage & Local volume or GCS \\
+        Containers & Docker, Compose \\
+        CI & GitHub Actions \\
+        \bottomrule
+      \end{tabularx}}
+    \end{column}
+    \begin{column}{0.54\textwidth}
+      \renewcommand{\arraystretch}{1.3}
+      {\small
+      \begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{2.9cm}>{\raggedright\arraybackslash}X@{}}
+        \hd{Pattern} & \hd{Why} \\ \midrule
+        Background worker & A page takes seconds; upload returns at once \\
+        Child process per file & A stuck file cannot hang the server \\
+        Storage behind one interface & Runs with no cloud credentials \\
+        Object store as the only state & A restart loses nothing \\
+        Shared schemas & A test fails if back and front drift \\
+        \bottomrule
+      \end{tabularx}}
+    \end{column}
+  \end{columns}
+  \source{\texttt{docs/design.md} §3: every technology with its version, and each pattern with
+    where it lives.}
+\end{frame}
+
+% 12 Code organization ----------------------------------------------------
+\begin{frame}{Code organization: frontend, backend and data science apart}
+  \vspace{0.15cm}
+  \renewcommand{\arraystretch}{1.35}
+  {\small
+  \begin{tabularx}{\textwidth}{@{}>{\bfseries}p{2.6cm}>{\raggedright\arraybackslash}p{5.4cm}>{\raggedright\arraybackslash}X@{}}
+    \hd{Part} & \hd{Folders} & \hd{What is there} \\ \midrule
+    Frontend & \texttt{src/frontend/} & The React app: screens, API client, page viewer, tests \\
+    Backend & \texttt{src/backend/}, \texttt{model/} & FastAPI, the batch worker, detection, storage;
+      the shared Pydantic schemas \\
+    Data science & \texttt{src/pipeline/}, \texttt{benchmarks/}, \texttt{experiments/} & One container
+      per pipeline stage; the frontier benchmark; one log per experiment \\
+    Infra & \texttt{Dockerfile}, \texttt{docker-compose.yml}, \texttt{cloudrun/}, \texttt{.github/} &
+      The image, the one command, Cloud Run's spec, CI \\
+    Tests and docs & \texttt{tests/}, \texttt{docs/} & pytest suites; design, testing, slides \\
+    \bottomrule
+  \end{tabularx}}
+  \source{Each pipeline stage has its own \texttt{pyproject.toml}, \texttt{uv.lock} and container.
+    \texttt{docs/design.md} §7.}
+\end{frame}
+
+% 13 One command ----------------------------------------------------------
+\begin{frame}[fragile]{Deployment-ready: one command, no setup}
+  \vspace{0.15cm}
+\begin{codebox}[fontupper=\ttfamily\small\color{codefg}]
+\begin{verbatim}
+$ docker compose up --build app
+\end{verbatim}
+\end{codebox}
+  \vspace{0.2cm}
+  \renewcommand{\arraystretch}{1.35}
+  \begin{tabularx}{\textwidth}{@{}>{\bfseries\raggedright\arraybackslash}p{3.4cm}>{\raggedright\arraybackslash}X@{}}
+    \hd{What} & \hd{Where} \\ \midrule
+    Frontend & \texttt{http://localhost:8000} \\
+    API and its docs & \texttt{http://localhost:8000/api}, \texttt{/docs}, \texttt{/health} \\
+    Uploads & A named volume; no cloud credentials, no keys needed locally \\
+    Same image & Deployed to Cloud Run by CI on every merge to \texttt{main} \\
+    \bottomrule
+  \end{tabularx}
+  \source{Behind a Compose profile, so a bare \texttt{docker compose up} still runs MS2's pipeline.}
+\end{frame}
+
+% 14 CI -------------------------------------------------------------------
+\begin{frame}{CI on every pull request: lint, test, build, start}
+  \vspace{0.3cm}
+  \begin{columns}[c,onlytextwidth]
+    \flowcard{1}{tint}{muted}{Backend: ruff, mypy, pytest + coverage}
+    \flowarrow
+    \flowcard{2}{tint}{muted}{Frontend: Biome, Vitest, build}
+    \flowarrow
+    \flowcard{3}{bluetint}{fix}{Compose up; \texttt{/health} and \texttt{/} answer}
+  \end{columns}
+  \vspace{0.45cm}
+  \begin{itemize}\small\setlength{\itemsep}{0.3em}
+    \item Coverage fails the job under 50\%; its table is in each run's summary, \texttt{coverage.xml}
+      an artifact
+    \item On merge to \texttt{main}, the same workflow builds the image and deploys it to Cloud Run
+  \end{itemize}
+  \source{\texttt{.github/workflows/ci.yaml}; what each job runs: \texttt{docs/testing.md}, ``What
+    CI runs''.}
+\end{frame}
+
+% 15 Tests ----------------------------------------------------------------
+\begin{frame}{Tests: unit to system, 91\% backend coverage}
+  \vspace{0.15cm}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.55\textwidth}
+      \renewcommand{\arraystretch}{1.3}
+      {\small
+      \begin{tabularx}{\linewidth}{@{}>{\bfseries}l>{\raggedright\arraybackslash}X@{}}
+        \hd{Level} & \hd{What it covers} \\ \midrule
+        Unit & One module, no detector or network \\
+        Integration & The API with the real detector and storage \\
+        System & Upload, review and export, end to end \\
+        Frontend & Components and API client, Vitest \\
+        Smoke & The composed image answers \\
+        \bottomrule
+      \end{tabularx}}
+    \end{column}
+    \begin{column}{0.41\textwidth}
+      \renewcommand{\arraystretch}{1.3}
+      {\small
+      \begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}Xr@{}}
+        \hd{CI on \texttt{main}} & \hd{Passed} \\ \midrule
+        Backend and pipeline & 234 \\
+        \texttt{train} stage & 132 \\
+        Vertex pipeline & 5 \\
+        Frontend & 24 \\
+        \bottomrule
+      \end{tabularx}}
+      \vspace{3mm}
+      \begin{card}[colback=bluetint,colframe=bluetint]
+        \small\fixed{91\%} of \texttt{src/backend} and \texttt{model}, against a 50\% bar
+      \end{card}
+    \end{column}
+  \end{columns}
+  \source{CI on \texttt{main} at \texttt{0c90461}. Strategy, tools and how to run each suite:
+    \texttt{docs/testing.md}.}
+\end{frame}
+
+% 16 MS5 ------------------------------------------------------------------
+\begin{frame}{MS5 takes the app to the cloud for real use}
+  \vspace{0.3cm}
+  \begin{columns}[c,onlytextwidth]
+    \flowcard{A}{tint}{muted}{Review flow on Cloud Run, with GCS}
+    \flowarrow
+    \flowcard{B}{bluetint}{fix}{Scaling and a deploy gate}
+    \flowarrow
+    \flowcard{C}{tint}{muted}{User testing on real pages}
+  \end{columns}
+  \vspace{0.5cm}
+  \begin{itemize}\small\setlength{\itemsep}{0.3em}
+    \item MS4's image already deploys on every merge; MS5 checks the whole review flow there
+    \item A model change ships only through a package release that beats the shipped model
+  \end{itemize}
+\end{frame}
+
+\end{document}

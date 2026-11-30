@@ -45,9 +45,9 @@ running app, with the numbers the tab still shows.
 What each figure is, and where it was used, is recorded in
 [`slides/ms2/figures/README.md`](slides/ms2/figures/README.md) and
 [`slides/ms3/figures/README.md`](slides/ms3/figures/README.md) (written for MS3, when review and
-export still ran on mock rows). The repo holds no committed
-screenshot of the review and export screens as built for MS4; the walk-through below describes
-them from the code.
+export still ran on mock rows). The walk-through below shows each step of the app as built for
+MS4, in screenshots of the running app on `samples/Tennessee-BB-43-1946-01_10.png`, listed in
+[`slides/ms4/figures/README.md`](slides/ms4/figures/README.md).
 
 What changed between the wireframe and the app as built:
 
@@ -73,12 +73,16 @@ JPG or PNG, up to 50 files and 100 MB in one upload. Ticking "Handwritten" first
 to manual transcription instead of detection. The drop zone reads "Uploading…" and its file picker
 is disabled until the server answers. The new batch then appears at the top of the table.
 
+![Step 1: the batch dashboard before an upload, with the drop zone, the Handwritten option and the empty state](slides/ms4/figures/flow-1-upload.png)
+
 **Step 2: watch the batch (A. Batches).** Each row shows the batch name, its page count, a
 progress bar and a "To review" cell. While any batch is processing, the page asks the server for
 the batch list every 2 seconds, so the bar fills as each file finishes. When a batch is ready, its
 name becomes a link and "To review" shows either the number of unsure words, linking to the
 review queue, or "Nothing flagged · export", linking to export. A line under the table totals the
 auto-accepted and unsure words.
+
+![Step 2: the uploaded scan processing, its row reading "processing…"](slides/ms4/figures/flow-2-processing.png)
 
 | State | What the user sees |
 |---|---|
@@ -115,6 +119,8 @@ A batch picker in the title switches between ready batches.
 - For a handwritten batch, each page is one item covering the whole page; the panel offers
   **Transcribe** and a text area in place of the three buttons.
 
+![Step 3: the review queue at 515%, the current word boxed, decided "Not struck by vl", all 39 flagged words reviewed](slides/ms4/figures/flow-3-review.png)
+
 | State | What the user sees |
 |---|---|
 | No batch ready | "No batches are ready for review yet." |
@@ -131,6 +137,8 @@ A batch picker in the title switches between ready batches.
 the table to what a human changed or confirmed. Four buttons download the batch as **Clean text**
 (struck words left out), **Markdown** (struck words as `~~word~~`), **CSV** and **Provenance
 JSON**; the button reads "Preparing…" while the file is fetched.
+
+![Step 4: export, each word's final call and who decided it (detector or vl), with the four downloads](slides/ms4/figures/flow-4-export.png)
 
 | State | What the user sees |
 |---|---|
