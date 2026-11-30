@@ -10,6 +10,26 @@ package by Niles Liu, installed from PyPI. The project fine-tunes its strike mod
 and would ship the result through a package release once it beats the shipped model, which MS3's
 fine-tune did not ([its results](experiments/2026-11-04-fine-tune.md)).
 
+## Changes since MS3
+
+- **Review flow:** the app now takes a user from upload to export. The Batches tab uploads scans
+  and shows each batch's progress, the Review tab shows each flagged word on its page for a
+  reviewer to confirm, overrule or correct, and the Export tab downloads the result as clean text,
+  Markdown, CSV or JSON with who decided each word. See [Using the app](#using-the-app).
+- **Review API:** an upload is detected once by a background worker and saved; batches, items,
+  page images, decisions, undo and export are routes under `/api/batches`. A handwritten upload
+  skips detection and goes to a reviewer to transcribe. See [API.md](API.md).
+- **One command:** `docker compose up --build app` starts the API and the frontend on
+  `http://localhost:8000` with no configuration. See
+  [Run with Docker Compose](#run-with-docker-compose).
+- **Tests:** a system test of upload → review → export with the real detector
+  (`tests/test_system.py`), and frontend tests of the review and export screens.
+- **Coverage in CI:** CI measures backend coverage (91%), fails under 50%, and posts the report
+  to the run's summary; its `build` job starts the app with Docker Compose and checks that it
+  answers.
+- **Documents:** the application design in [`docs/design.md`](docs/design.md) and the testing
+  strategy and commands in [`docs/testing.md`](docs/testing.md).
+
 ## Changes since MS2
 
 - **Direction:** strikethrough-aware document reading, handwritten notes and drafts first, then
@@ -49,16 +69,75 @@ uv run pytest                   # tests
 `uv sync --all-groups` installs every group, `frontier` and `tracking` included. Add a dependency
 with `uv add <pkg>`, or `uv add --group dev <pkg>` for a dev-only one.
 
+## Run with Docker Compose
+
+One command builds the image and starts the application. It needs Docker and nothing else: no
+`.env`, no API key, no cloud credentials.
+
+```bash
+docker compose up --build app
+```
+
+Then open **http://localhost:8000**. The one container serves both halves:
+
+| URL | What |
+|---|---|
+| `http://localhost:8000/` | The web app (the built React frontend) |
+| `http://localhost:8000/api/...` | The REST API ([API.md](API.md)) |
+| `http://localhost:8000/docs` | Interactive API docs |
+| `http://localhost:8000/health` | Health check, `{"status":"ok"}` |
+
+The first build takes a few minutes. Uploads and their results are kept in a Docker volume
+(`uploads` in the compose file), so they are still there after a restart. Stop with Ctrl-C, then:
+
+```bash
+docker compose down app       # remove the container, keep the uploads
+docker compose down -v app    # remove the container and delete the uploads
+```
+
+The service has to be named, in `up` and in `down`: a bare `docker compose up --build` runs the
+data [pipeline](#pipeline) and not the app.
+
+## Using the app
+
+The app opens on the Benchmark tab; the three lettered tabs are the review flow, in order.
+
+1. **A. Batches: upload.** Drop files on the box, or click it to choose them: PDF, TIFF, JPG or
+   PNG, up to 50 files and 100 MB per upload. Each upload becomes a batch in the table below, with
+   a progress bar while its pages are detected (a scanned page takes a few seconds) and then the
+   number of words to review. A file that could not be read is listed under the batch with the
+   reason. Tick **Handwritten** before uploading to skip detection and transcribe each page by
+   hand. To try it, upload `samples/Tennessee-BB-43-1946-01_10.png`.
+2. **B. Review: decide.** Click a batch's name or its count. Enter your initials under
+   **Reviewer** first; decisions are recorded under them. The page is on the left with a box on
+   each word the detector made a call on, and the current word on the right with the detector's call. Choose
+   **Confirm struck** (`Y`), **Not struck** (`N`) or **Edit value** (`E`) to correct the word's
+   text; `←` and `→` move between words, and **undo** takes your decision back. Zoom the page
+   with the wheel, a pinch, or `+`, `-` and `0`, and drag to move it. On a handwritten batch the
+   one action is **Transcribe**. The line under the title counts the unsure words reviewed.
+3. **C. Export: download.** The table lists every one of those words, its final call (struck or kept)
+   and who made it, the detector or a reviewer; **Reviewer decisions only** hides the detector's.
+   The buttons download the batch as **Clean text** (`.txt`, struck words removed), **Markdown**
+   (struck words as `~~word~~`), **CSV** or **Provenance JSON** (one row per word).
+
+The picker beside the title of Review and Export switches between batches that are ready.
+
+**Benchmark** shows the frontier benchmark's results: the package the app runs against four
+frontier models, on printed bills and handwriting. **Set** and **Metric** (Misses, Leakage, F1)
+choose what the bars show, with each system's cost and time per page beside them, and **Table
+view** lists every metric.
+
 ## Run the app locally
 
-The backend, from the repo root after the setup above:
+For development, the backend and the frontend run separately, each reloading on a change. The
+backend, from the repo root after the setup above:
 
 ```bash
 uv run uvicorn src.backend.app:app --reload    # http://localhost:8000, interactive docs at /docs
 ```
 
-The frontend, in a second terminal. It needs Node.js; run `corepack enable` once to get the pnpm
-version `package.json` pins.
+The frontend, in a second terminal. It needs Node.js 22, the version CI uses (the frontend tests
+fail on Node 18); run `corepack enable` once to get the pnpm version `package.json` pins.
 
 ```bash
 cd src/frontend
@@ -67,9 +146,22 @@ pnpm dev                                       # http://localhost:5173, passes /
 ```
 
 It needs no cloud credentials. Without `GCS_BUCKET`, uploads are saved under `_uploads/`
-(git-ignored), and without `API_KEYS`, detect and upload need no key. A scanned page takes a few
+(git-ignored), and without `API_KEYS`, no route needs a key. A scanned page takes a few
 seconds to detect on a laptop, the first after a start longer while the models load; a
 born-digital PDF page takes well under one.
+
+## Testing
+
+The strategy, the tools, every suite's command and what CI runs are in
+[`docs/testing.md`](docs/testing.md). The two commands used most, from the repo root:
+
+```bash
+uv run pytest --cov=src/backend --cov=model --cov-report=term-missing --cov-fail-under=50
+(cd src/frontend && pnpm install && pnpm test)
+```
+
+The first runs the backend suite, the system test included, and prints coverage of the backend
+(91%; CI fails under 50%). The second runs the frontend's Vitest suite.
 
 ## Secrets
 
@@ -80,23 +172,28 @@ other settings as environment variables in `cloudrun/service.yaml`.
 
 ## Project Structure
 
+How the components fit together, with the architecture, data flow and sequence diagrams, is in
+the application design document, [`docs/design.md`](docs/design.md).
+
 ```
 AC215_CrossedOutNotLost/
   benchmarks/frontier/    # Frontier-model benchmark plan
   cloudrun/               # Cloud Run service spec, what deploy.sh and CI apply
-  docker-compose.yml      # Pipeline orchestration (ingest → preprocess → baseline → evaluate)
+  docker-compose.yml      # The app (`up --build app`) and the data pipeline's four stages
+  docs/design.md          # Application design document
+  docs/testing.md         # Testing strategy, tools and how to run each suite
   docs/evidence/          # MS3's screenshots: the W&B run, a curl against Cloud Run
   docs/slides/            # Milestone presentation decks (Beamer), one folder per milestone
   experiments/            # Experiment logs: Z0, and the fine-tune's results and decisions
   k8s/                    # MS2's GKE manifests, retired 11/9 (Cloud Run serves the API)
   milestone-guidelines/   # AC215 course milestone requirements
-  model/                  # Shared Pydantic schemas (metrics, review contract)
+  model/                  # Shared Pydantic schemas (metrics, detection, review contract)
   samples/                # One-page pipeline run artifacts
   src/backend/            # FastAPI backend (detection, uploads, review, metrics, health)
   src/frontend/           # React + Vite frontend (batch, review, export, benchmark tabs)
   src/labeling/           # Label Studio tasks and labels for hand labelling
   src/pipeline/           # Data pipeline stages, one container per stage; vertex/ chains the training ones
-  tests/                  # Test suite
+  tests/                  # Test suite (pytest); the frontend's is in its src/__tests__/
   openapi.yaml            # The API's OpenAPI document, pinned to the app by a test
   ROADMAP.md              # Open work for the current milestone, by owner
 ```
@@ -105,8 +202,10 @@ AC215_CrossedOutNotLost/
 
 The backend exposes a REST API for strikethrough detection and review, served from Cloud Run at
 `https://climate-data-rescue-407207039939.us-central1.run.app` (interactive docs at `/docs`) and
-locally on port 8000. `POST /api/detect` and `POST /api/upload` need an `X-API-Key` header; the key
-is in Secret Manager (`gcloud secrets versions access latest --secret climate-data-rescue-api-keys`).
+locally on port 8000. On Cloud Run, `POST /api/detect`, `POST /api/upload` and every route under
+`/api/batches` need an `X-API-Key` header, which the web app asks for once a session; locally none
+is needed. The key is in Secret Manager
+(`gcloud secrets versions access latest --secret climate-data-rescue-api-keys`).
 See [API.md](API.md) for endpoints, schemas and curl examples, and [`openapi.yaml`](openapi.yaml)
 for the OpenAPI document. [`docs/evidence/cloud-run-curl.txt`](docs/evidence/cloud-run-curl.txt)
 and its screenshot [`cloud-run-curl.png`](docs/evidence/cloud-run-curl.png) show the deployed
@@ -216,7 +315,8 @@ It runs on **Cloud Run** as the service `climate-data-rescue` in `us-central1`, 
 [`cloudrun/service.yaml`](cloudrun/service.yaml): 2 vCPU and 2 GiB, four concurrent requests per
 instance, a 600 s request timeout, zero to two instances, the gen2 execution environment, the
 service account `climate-data-rescue-run@` (which writes the uploads bucket) and `API_KEYS` from
-Secret Manager. The service is public; detect and upload need the key ([API.md](API.md)).
+Secret Manager. The service is public; detect, upload and the review routes need the key
+([API.md](API.md)).
 
 One-command deploy, which also creates what is missing (the Artifact Registry repo, the bucket,
 the secret with a fresh key, the service account):

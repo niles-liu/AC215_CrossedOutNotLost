@@ -10,6 +10,6 @@ numbers.
 | `benchmark-tab.png` | source for 14 | The app's Benchmark tab on 11/14, run locally on `main` with the backend serving `src/backend/benchmark.json`: results 2 on US Senate bills, by misses. |
 | `benchmark-tab-crop.png` | 14 | The same, cropped to the controls and the results table. |
 
-The Benchmark tab and uploads use the live API. The batch list, review and export still run on
+As of MS3: the Benchmark tab and uploads use the live API. The batch list, review and export still run on
 mock rows (`src/frontend/src/mockBatches.ts`) until MS4's review API, so the deck shows no
 screenshot of them as if they were working.

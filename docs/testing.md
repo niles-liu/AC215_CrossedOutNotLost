@@ -1,0 +1,267 @@
+# Testing
+
+How the project is tested, with what, and how to run each suite by hand. The application's design
+is in [design.md](design.md); setup and usage are in the [README](../README.md).
+
+## Strategy
+
+The tests go from one function to the whole application, in the levels below. Each is run by CI
+on every pull request and every push to `main` ([What CI runs](#what-ci-runs)).
+
+| Level | Where | What it covers |
+|---|---|---|
+| Unit | `tests/`, `tests/pipeline/`, `tests/labeling/` | One module at a time, with no detector and no network |
+| Integration | `tests/test_detect.py`, `tests/test_batches.py` and the other API tests | The HTTP API through FastAPI's test client, with the real detector, and with storage |
+| System | `tests/test_system.py` | One user's upload, review and export, end to end through the API |
+| Frontend | `src/frontend/src/__tests__/` | The React components and the API client, in a simulated browser |
+| Smoke | CI's `build` job | The built image started with Docker Compose answers on `/health` and `/` |
+
+### Unit tests
+
+- **Storage** (`tests/test_storage.py`): the local store's put, get, delete and list, keys that
+  try to escape its root, writes that fail part-way, and the store chosen when `GCS_BUCKET` is
+  unset. The GCS store is tested with a faked client; no bucket is touched.
+- **Import** (`tests/test_smoke.py`): the core dependencies (numpy, Pillow, scipy) import.
+- **Logging** (`tests/test_logging.py`): the JSON log formatter that Cloud Logging reads.
+- **Schema contract** (`tests/test_contract.py`): the Pydantic models in `model/` and the
+  TypeScript types in `src/frontend/src/types.ts` describe one wire format, key for key, so a
+  renamed field fails here and not as `undefined` in the UI.
+- **OpenAPI document** (`tests/test_openapi.py`): the committed `openapi.yaml` is the document the
+  app generates.
+- **Experiment tracking** (`tests/test_tracking.py`): the W&B entity, project and offline mode that
+  `src/pipeline/tracking.py` chooses from the environment.
+- **Pipeline stages** (`tests/pipeline/`): each stage's logic on small made-up inputs: cell
+  finding (`test_cells.py`), manifests and checksums (`test_common.py`), ingest, the Z0 metrics,
+  the `hwg`, `printed` and `train` data stages, the training loop (`test_train.py`) and the Vertex
+  pipeline's compiled spec (`test_vertex.py`). No test downloads a dataset or calls Google Cloud.
+- **Labelling** (`tests/labeling/test_labeling.py`): sampling cells, building Label Studio tasks and
+  parsing its exported labels, with no Label Studio running.
+
+### Integration tests
+
+These call the API through `fastapi.testclient.TestClient`, so the routing, validation, middleware
+and error handling are the app's own.
+
+- **`tests/test_detect.py`: the API with real detection.** `POST /api/detect` on PDFs and images
+  built in the test: a born-digital strike read in the detector's child process, a scanned strike
+  found by the model (a PNG and a scanned PDF), and the refusals: unsupported and
+  unreadable files, password-protected PDFs, too many or too large pages, an oversized request, a
+  detection past its deadline, a detector process that dies, and a full queue.
+- **`tests/test_batches.py`: the API with detection and storage.** `POST /api/upload` and the
+  background worker against a local store in a temporary directory: each file is detected once and
+  its result saved, a file that fails is a warning and not a failed batch, a storage error fails
+  only its file, a batch interrupted by a restart is run again, and a real PDF is saved with its
+  page words and page image.
+- **The rest of the API**: `test_app.py` (health, metrics), `test_auth.py` (the `X-API-Key`
+  check), `test_upload.py` (upload validation and limits), `test_review_api.py` (batches, items,
+  page images, decisions, undo and the four export formats) and `test_handwritten.py` (handwritten
+  uploads skip detection). Where a test is about the API and not the detector, detection is
+  answered from a canned result (the `fake` fixture in `tests/conftest.py`), which keeps it fast.
+
+### System test
+
+`tests/test_system.py` is one test, `test_a_user_uploads_reviews_and_exports`. It uploads a
+two-page PDF and a scanned PNG, waits for the batch to be ready, reads the flagged words and the
+page images, exports in all four formats, records two reviewer decisions, checks that the JSON,
+CSV, Markdown and text exports change to match, and undoes one decision. Nothing is faked: the
+detector runs in its child process as in production, and uploads go to local storage, the same
+store the Docker Compose app uses.
+
+### Frontend tests
+
+Vitest runs the files in `src/frontend/src/__tests__/` in happy-dom, a simulated browser, with
+Testing Library rendering the components and `fetch` replaced by a mock. They cover the API client
+(`api.test.ts`: requests, error messages, the API-key prompt), routing between the tabs
+(`Root.test.tsx`), the benchmark table (`App.test.tsx`), a failed upload on the dashboard
+(`upload.test.tsx`), the review queue's keys, reviewer check, undo, transcription and zoom
+(`ReviewQueue.test.tsx`) and the export preview and download (`ExportView.test.tsx`).
+
+### Smoke check of the container
+
+CI's `build` job starts the application the way a user does, `docker compose up --build --wait
+app`, waits for the image's health check, and requests `/health` and `/`. It shows that the image
+builds, that the frontend is in it, and that the app starts with no configuration.
+
+### Tests that skip
+
+A test whose dependency is absent skips and says why; `uv run pytest -rs` lists the reasons.
+
+- `tests/pipeline/test_train.py` needs torch and `tests/pipeline/test_vertex.py` needs `kfp`.
+  Neither is in the project's environment, so both skip in the main run and are run in their own
+  environments ([below](#the-train-and-vertex-suites)).
+- `tests/labeling/test_studio_integration.py` carries the `integration` marker (declared in
+  `pyproject.toml`): it needs a running Label Studio at `localhost:8080` and an API token, and
+  skips without them.
+- One test in `tests/test_tracking.py` needs `wandb`, which is in the `tracking` group.
+
+## Tools
+
+| Tool | Used for |
+|---|---|
+| [pytest](https://docs.pytest.org/) | The Python test runner |
+| [pytest-cov](https://pytest-cov.readthedocs.io/) | Coverage of the backend, and the 50% threshold |
+| FastAPI's `TestClient`, on [httpx](https://www.python-httpx.org/) | Calling the API in-process in the integration and system tests |
+| [Vitest](https://vitest.dev/) | The frontend test runner |
+| [Testing Library](https://testing-library.com/) (`@testing-library/react`, `jest-dom`) | Rendering components and asserting on what a user sees |
+| [happy-dom](https://github.com/capricorn86/happy-dom) | The simulated browser the frontend tests run in |
+| [ruff](https://docs.astral.sh/ruff/) | Python lint and format check |
+| [mypy](https://mypy-lang.org/) | Python type check |
+| [Biome](https://biomejs.dev/) | TypeScript lint and format check |
+| GitHub Actions | Runs all of the above, and the container smoke check, on every pull request and push to `main` |
+
+The Python tools are in the `dev` dependency group of `pyproject.toml`; the frontend tools are
+`devDependencies` in `src/frontend/package.json`.
+
+## Running the tests
+
+Every command runs from the repo root unless it says otherwise.
+
+### Setup
+
+```bash
+uv sync --group deploy
+```
+
+This installs the core, `dev` and `deploy` groups: the test tools, and the FastAPI app and detector
+that the API tests import. It needs [uv](https://docs.astral.sh/uv/) only; uv downloads Python
+3.14 if it is missing.
+
+### The backend suite
+
+```bash
+uv run pytest
+```
+
+About 25 seconds on a laptop. As of 11/29 it ends `234 passed, 18 skipped`; the skips are the ones
+listed under [Tests that skip](#tests-that-skip).
+
+### With coverage
+
+This is the command CI runs:
+
+```bash
+uv run pytest --cov=src/backend --cov=model --cov-report=term-missing --cov-report=xml --cov-fail-under=50
+```
+
+After the test results it prints one row per file: statements, statements missed, the percentage
+covered, and under `Missing` the line numbers no test ran. The `TOTAL` row is the number the
+threshold applies to. The last line is either `Required test coverage of 50% reached. Total
+coverage: 91.11%` or a failure naming the shortfall, in which case the command exits non-zero. It
+also writes `coverage.xml` (git-ignored) for tools that read it. To print the table again without
+rerunning the tests:
+
+```bash
+uv run coverage report --format=markdown
+```
+
+### One file or one test
+
+```bash
+uv run pytest tests/test_system.py                  # one file
+uv run pytest tests/test_app.py::test_health        # one test
+uv run pytest tests/test_review_api.py -k export    # the tests whose name contains "export"
+uv run pytest -rs                                   # the whole suite, listing each skip's reason
+```
+
+### The train and Vertex suites
+
+`train` and the Vertex pipeline each have their own `pyproject.toml` and lock file, since torch and
+`kfp` are not in the project's environment. `uv run --project` builds that environment on first use
+(torch is a large download) and runs the tests in it:
+
+```bash
+uv run --locked --project src/pipeline/train pytest tests/pipeline/test_train.py
+uv run --locked --project src/pipeline/vertex pytest tests/pipeline/test_vertex.py
+```
+
+As of 11/29: 132 passed in about 30 seconds, and 5 passed in under a second.
+
+### The Label Studio integration tests
+
+These need Docker and a Label Studio account token; see
+[`src/labeling/README.md`](../src/labeling/README.md) for the first start.
+
+```bash
+docker compose --profile labeling up label-studio
+LABEL_STUDIO_USER_TOKEN=... uv run pytest tests/labeling/test_studio_integration.py -m integration
+```
+
+CI does not run them: they skip there, having no Label Studio.
+
+### The frontend suite
+
+Needs Node.js 22, the version CI uses: Vitest 5 does not support older ones, and under Node 18 the
+`ExportView` tests time out. Run `corepack enable` once to get the pnpm version `package.json`
+pins.
+
+```bash
+cd src/frontend
+pnpm install
+pnpm test
+```
+
+It ends `Tests  24 passed (24)` in about a second. `pnpm exec vitest run src/__tests__/api.test.ts`
+runs one file, and `pnpm exec vitest` reruns on each save.
+
+### Lint, format and type checks
+
+```bash
+uv run ruff check .             # Python lint
+uv run ruff format --check .    # Python format; `uv run ruff format .` fixes it
+uv run mypy .                   # Python types
+cd src/frontend
+pnpm lint                       # Biome lint and format; `pnpm lint:fix` fixes what it can
+pnpm build                      # the TypeScript type check (tsc), then the production build
+```
+
+### The container smoke check
+
+Needs Docker. This is what CI's `build` job does:
+
+```bash
+docker compose up --build --wait app
+curl -fsS http://localhost:8000/health    # {"status":"ok"}
+curl -fsS -o /dev/null http://localhost:8000/
+docker compose down app
+```
+
+## What CI runs
+
+[`.github/workflows/ci.yaml`](../.github/workflows/ci.yaml) runs on every pull request to `main`
+and every push to `main`. Each job's result shows as a check on the pull request or commit.
+
+| Job | Steps |
+|---|---|
+| `lint-and-test` | `uv sync --group deploy`; ruff lint; ruff format check; mypy; **Test with coverage** (the coverage command above, failing under 50%); the coverage summary and upload; the train suite and the Vertex suite, each in its own environment |
+| `lint-and-build-frontend` | `pnpm install --frozen-lockfile`; Biome (`pnpm lint`); Vitest (`pnpm test`); `pnpm build`, on Node 22 |
+| `build` | After both jobs above pass: `docker compose up --build --wait app`, then `curl` on `/health` and `/`; the container's logs are printed if it fails |
+| `deploy` | On a push to `main` only, after `build`: builds and pushes the image and applies `cloudrun/service.yaml` to Cloud Run |
+
+**Where the coverage report is.** Open the workflow run from the pull request's checks or the
+repository's Actions tab:
+
+- the run's **Summary** page shows the per-file table under "Coverage (src/backend, model)";
+- the same page lists the artifact `coverage-xml`, which holds `coverage.xml`;
+- the log of the **Test with coverage** step has the `term-missing` table with the uncovered line
+  numbers.
+
+The summary and the artifact are produced even when the test step fails, so a run that falls under
+the threshold still shows its report.
+
+## Coverage
+
+- **Threshold:** 50%, the course's bar for Milestone 4. `--cov-fail-under=50` fails the test step,
+  and so the pull request's check, below it.
+- **What is measured:** line coverage of `src/backend` (the API, the upload worker, detection,
+  storage, logging) and `model` (the shared schemas), over the whole backend suite.
+- **Current number:** 91.11% (686 statements, 61 missed), measured on 11/29. By file: `app.py` 92%,
+  `storage.py` 92%, `openapi.py` 88%, `detection.py` 79%, the rest 100%.
+- **What is not measured:**
+  - Lines that run only inside the detector's child process. Coverage is recorded in the test
+    process alone, so the child's entry point in `src/backend/detection.py` counts as missed
+    although `test_detect.py` and `test_system.py` run it. The detection logic itself is counted,
+    because most of `test_detect.py` calls it in-process.
+  - The pipeline (`src/pipeline/`) and the labelling tools (`src/labeling/`). They have their own
+    suites in `tests/pipeline/` and `tests/labeling/`, which run in the same command but are left
+    out of the number, so that it describes the application the user runs.
+  - The frontend. Its tests run in CI, with no coverage measurement.

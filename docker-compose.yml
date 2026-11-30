@@ -45,6 +45,20 @@ services:
       baseline:
         condition: service_completed_successfully
 
+  # The application: the API and the built frontend on http://localhost:8000, with no env needed.
+  # Start it with `docker compose up --build app`. Behind a profile because it never exits, so
+  # a bare `docker compose up` would start it too and the pipeline run would never return.
+  app:
+    build:
+      context: .
+    profiles: [app]
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      # A named volume, not a bind mount: it takes the image's ownership of /app/_uploads, so the
+      # non-root user can write uploads.
+      - uploads:/app/_uploads
+
   # Hand labelling (src/labeling/README.md). Behind a profile, so `docker compose up` still runs
   # only the pipeline: start it with `docker compose --profile labeling up label-studio`.
   label-studio:
@@ -69,5 +83,6 @@ services:
       - LABEL_STUDIO_USER_TOKEN=${LABEL_STUDIO_USER_TOKEN:-}
 
 volumes:
+  uploads:
   label-studio:
     name: ac215-label-studio
