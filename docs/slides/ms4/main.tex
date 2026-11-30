@@ -113,7 +113,7 @@
         \item \textbf{Frontend on the API:} batches, review and export run on real data; the page
           zooms and pans like a map
         \item \textbf{Handwritten mode:} skips the detector; a reviewer transcribes the page
-        \item \textbf{One command:} \texttt{docker compose up --build app}
+        \item \textbf{One command:} \texttt{docker compose up -{}-build app}
         \item \textbf{Design and test docs:} \texttt{docs/design.md}, \texttt{docs/testing.md}
       \end{itemize}
     \end{column}
@@ -206,11 +206,9 @@
         JSON & The same, as provenance \\
         \bottomrule
       \end{tabularx}}
-      \vspace{3mm}
-      {\footnotesize\color{muted}A word's final call: the newest reviewer's decision, else the
-        detector's.\par}
     \end{column}
   \end{columns}
+  \source{A word's final call is the newest reviewer's decision, else the detector's.}
 \end{frame}
 
 % 7 Usability ------------------------------------------------------------
@@ -237,65 +235,80 @@
 
 % 8 Solution architecture -------------------------------------------------
 \begin{frame}{One container serves the app; a worker does the reading}
-  \vspace{0.1cm}
-  \begin{tikzpicture}[x=1cm,y=1cm]
-    \fill[lane] (2.7,0) rectangle (14.4,4.6);
-    \node[font=\scriptsize\bfseries,text=muted,anchor=north west] at (2.85,4.55)
-      {One container · \texttt{docker compose up --build app} · \texttt{localhost:8000}};
-    \node[box,minimum width=2.2cm,minimum height=1.1cm] (u) at (1.1,2.6)
-      {\textbf{Reviewer}\\[-0.5mm]{\scriptsize browser}};
-    \node[box,minimum width=2.8cm,minimum height=1.1cm] (ui) at (4.6,3.3)
-      {\textbf{React app}\\[-0.5mm]{\scriptsize served at \texttt{/}}};
-    \node[box,minimum width=2.8cm,minimum height=1.1cm] (api) at (4.6,1.3)
-      {\textbf{FastAPI}\\[-0.5mm]{\scriptsize \texttt{/api}}};
-    \node[box,fill=bluetint,minimum width=2.9cm,minimum height=1.1cm] (w) at (8.5,1.3)
-      {\textbf{Batch worker}\\[-0.5mm]{\scriptsize one file at a time}};
-    \node[box,fill=redtint,minimum width=3.5cm,minimum height=1.1cm] (det) at (12.35,1.3)
-      {\textbf{pdf-strikethrough-detect}\\[-0.5mm]{\scriptsize child process, 300 s limit}};
-    \node[box,minimum width=6.4cm,minimum height=1.0cm] (st) at (10.4,3.3)
-      {\textbf{Storage}\enspace{\scriptsize a named volume, or GCS on Cloud Run}\\[-0.5mm]
-       {\scriptsize batch.json · pages · items.json · decisions}};
+  \vspace{0.25cm}
+  \begin{tikzpicture}[x=1cm,y=1cm,
+      comp/.style={box,minimum width=2.15cm,minimum height=1.15cm},
+      lbl/.style={font=\scriptsize,text=muted,fill=tint,inner sep=1.5pt}]
+    \fill[lane] (2.45,0) rectangle (14.4,4.15);
+    \node[font=\scriptsize\bfseries,text=muted,anchor=north west] at (2.6,4.05)
+      {ONE CONTAINER\quad\mdseries\texttt{docker compose up -{}-build app}};
+    % top row: the request path, left to right
+    \node[comp,fill=white,draw=rule] (u) at (1.0,2.6) {\textbf{Reviewer}\\[-0.6mm]{\scriptsize browser}};
+    \node[comp] (ui) at (4.15,2.6) {\textbf{React app}\\[-0.6mm]{\scriptsize served at \texttt{/}}};
+    \node[comp] (api) at (7.1,2.6) {\textbf{FastAPI}\\[-0.6mm]{\scriptsize \texttt{/api/*}}};
+    \node[comp,fill=bluetint] (w) at (10.05,2.6) {\textbf{Worker}\\[-0.6mm]{\scriptsize one file at a time}};
+    \node[comp,fill=redtint] (det) at (13.05,2.6) {\textbf{Detector}\\[-0.6mm]{\scriptsize own process}};
     \draw[flow] (u) -- (ui);
-    \draw[flow] (ui) -- node[msg,right]{fetch} (api);
-    \draw[flow] (api) -- node[msg,above]{upload} (w);
+    \draw[flow] (ui) -- (api);
+    \draw[flow] (api) -- (w);
     \draw[flow] (w) -- (det);
-    \draw[flow] (w.north) -- (w.north |- st.south);
-    \draw[flow] (api.north east) ++(0,0) -- ($(st.south west)+(0.4,0)$);
+    % bottom row: the one place state lives
+    \node[box,minimum width=6.4cm,minimum height=0.85cm,anchor=west] (st) at (5.95,0.75)
+      {\textbf{Storage}\enspace{\scriptsize named volume locally · GCS on Cloud Run}};
+    \draw[flow,{Triangle[length=1.6mm,width=1.6mm]}-{Triangle[length=1.6mm,width=1.6mm]}]
+      (api.south) -- node[lbl,right=0.5mm]{read, decide} (api.south |- st.north);
+    \draw[flow] (w.south) -- node[lbl,right=0.5mm]{save results} (w.south |- st.north);
   \end{tikzpicture}
-  \vspace{0.15cm}
-  \begin{itemize}\small\setlength{\itemsep}{0.2em}
-    \item The image builds the React app and FastAPI serves it: one port, one origin, no CORS setup
-    \item Upload returns at once; the worker detects each file and the frontend polls for progress
+  \vspace{0.2cm}
+  \begin{itemize}\small\setlength{\itemsep}{0.15em}
+    \item FastAPI serves the built React app too: one port, one origin, no CORS setup
+    \item Upload returns at once; the worker reads each file, and the page polls for progress
   \end{itemize}
-  \source{\texttt{docs/design.md} §2, solution architecture. Training (Vertex AI, W\&B) is MS3's and
-    unchanged.}
+  \source{\texttt{docs/design.md} §2. The detector is pdf-strikethrough-detect 0.14.2. Training
+    (Vertex AI, W\&B) is MS3's and unchanged.}
 \end{frame}
 
 % 9 Sequence --------------------------------------------------------------
 \begin{frame}{Sequence: one upload, reviewed and exported}
-  \vspace{-0.1cm}
-  \begin{tikzpicture}[x=1cm,y=1cm]
-    \foreach \x/\n in {0.9/Reviewer,4.0/Frontend,7.6/API,10.8/Worker,13.6/Storage} {
-      \node[box,fill=tint,minimum width=2.1cm,minimum height=0.55cm,font=\small\bfseries] at (\x,5.6) {\n};
-      \draw[rule,line width=0.8pt] (\x,5.3) -- (\x,-0.1);
+  \vspace{-0.05cm}
+  \begin{tikzpicture}[x=1cm,y=1cm,
+      req/.style={-{Triangle[length=1.6mm,width=1.6mm]},ink,line width=0.7pt},
+      ans/.style={-{Triangle[length=1.6mm,width=1.6mm]},fix,line width=0.7pt,dashed},
+      m/.style={font=\footnotesize,above=0.2mm,inner sep=1pt},
+      phase/.style={font=\footnotesize\bfseries,text=muted,anchor=north west,text width=2.1cm}]
+    \def\R{3.1}\def\F{6.5}\def\A{9.9}\def\W{13.15}
+    % phase bands
+    \fill[tint,rounded corners=1mm] (0,4.35) rectangle (14.4,3.0);
+    \fill[bluetint!60,rounded corners=1mm] (0,2.9) rectangle (14.4,1.85);
+    \fill[tint,rounded corners=1mm] (0,1.75) rectangle (14.4,-0.05);
+    \node[phase] at (0.1,4.3) {1\enspace Upload};
+    \node[phase] at (0.1,2.85) {2\enspace Process};
+    \node[phase] at (0.1,1.7) {3\enspace Review\\\phantom{3}\enspace and export};
+    % lifelines
+    \foreach \x/\n in {\R/Reviewer,\F/Frontend,\A/API,\W/Worker} {
+      \node[box,draw=rule,minimum width=2.2cm,minimum height=0.55cm,font=\small\bfseries] at (\x,4.85) {\n};
+      \draw[rule,line width=0.9pt] (\x,4.55) -- (\x,-0.05);
     }
-    \draw[flow] (0.9,4.9) -- node[msg,above]{drops a scan} (4.0,4.9);
-    \draw[flow] (4.0,4.55) -- node[msg,above]{\texttt{POST} upload} (7.6,4.55);
-    \draw[flow] (7.6,4.2) -- node[msg,above,pos=0.72]{files, \texttt{batch.json}} (13.6,4.2);
-    \draw[back] (7.6,3.85) -- node[msg,above]{\texttt{processing}} (4.0,3.85);
-    \draw[flow] (7.6,3.5) -- node[msg,above]{hand off} (10.8,3.5);
-    \draw[flow] (10.8,3.15) -- node[msg,above]{pages, \texttt{items.json}} (13.6,3.15);
-    \draw[flow] (4.0,2.8) -- node[msg,above]{poll \texttt{/api/batches}} (7.6,2.8);
-    \draw[back] (7.6,2.45) -- node[msg,above]{\texttt{ready}, 39} (4.0,2.45);
-    \draw[flow] (4.0,2.1) -- node[msg,above]{\texttt{GET} items, page} (7.6,2.1);
-    \draw[flow] (0.9,1.75) -- node[msg,above]{presses \texttt{Y}} (4.0,1.75);
-    \draw[flow] (4.0,1.4) -- node[msg,above]{\texttt{PUT} decision} (7.6,1.4);
-    \draw[flow] (7.6,1.05) -- node[msg,above,pos=0.72]{\texttt{decisions/p1-w3/vl.json}} (13.6,1.05);
-    \draw[flow] (4.0,0.7) -- node[msg,above]{\texttt{GET} export} (7.6,0.7);
-    \draw[back] (7.6,0.35) -- node[msg,above]{reviewed text} (4.0,0.35);
-    \draw[back] (4.0,0.0) -- node[msg,above]{a download} (0.9,0.0);
+    % 1 upload
+    \draw[req] (\R,3.95) -- node[m]{drops a scan} (\F,3.95);
+    \draw[req] (\F,3.55) -- node[m]{\texttt{POST /api/upload}} (\A,3.55);
+    \draw[ans] (\A,3.2) -- node[m]{\texttt{processing}} (\F,3.2);
+    \draw[req] (\A,3.55) -- node[m]{hand off} (\W,3.55);
+    % 2 process
+    \node[box,draw=fix,fill=white,font=\scriptsize,minimum width=2.3cm,align=center] at (\W,2.38)
+      {detect, save\\[-0.5mm] pages and items};
+    \draw[req] (\F,2.6) -- node[m]{poll every 2 s} (\A,2.6);
+    \draw[ans] (\A,2.12) -- node[m]{\texttt{ready}: 39 to review} (\F,2.12);
+    % 3 review and export
+    \draw[req] (\F,1.4) -- node[m]{\texttt{GET} items, page image} (\A,1.4);
+    \draw[req] (\R,1.0) -- node[m]{\texttt{Y} / \texttt{N} / \texttt{E}} (\F,1.0);
+    \draw[req] (\F,1.0) -- node[m]{\texttt{PUT} decision} (\A,1.0);
+    \draw[req] (\F,0.6) -- node[m]{\texttt{GET} export} (\A,0.6);
+    \draw[ans] (\F,0.22) -- node[m]{the text as reviewed} (\R,0.22);
+    \draw[ans] (\A,0.22) -- (\F,0.22);
   \end{tikzpicture}
-  \source{Solid: requests. Dashed: answers. \texttt{docs/design.md} §5 has the full diagram.}
+  \source{Solid: a request. Dashed: the answer. Every request and result is kept in storage,
+    left out here; \texttt{docs/design.md} §5 has the full diagram.}
 \end{frame}
 
 % 10 API contract ---------------------------------------------------------
