@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import functools
+import hashlib
 import json
 import logging
 import os
 import shutil
+import threading
 import uuid
 from collections.abc import Callable, Iterable
 from pathlib import Path
@@ -23,11 +25,17 @@ class Storage(Protocol):
     def list_prefix(self, prefix: str) -> list[str]: ...
     def put_json(self, key: str, obj: Any) -> None: ...
     def get_json(self, key: str) -> Any: ...
+    # A version names one write of an object; 0 means there is none. put_if writes only while the
+    # object is still at `version` and returns its new one, or None if another write came first.
+    def get_versioned(self, key: str) -> tuple[bytes, int]: ...
+    def put_if(self, key: str, data: bytes, content_type: str, version: int) -> int | None: ...
 
 
 class LocalStorage:
     def __init__(self, root: Path) -> None:
         self._root = root.resolve()
+        # Check and write are one step within this process, the only one a local store serves.
+        self._versions = threading.Lock()
 
     # Keys carry ids from request URLs, so ".." or an absolute path must not leave the root.
     def _path(self, key: str) -> Path:
@@ -91,6 +99,26 @@ class LocalStorage:
     def get_json(self, key: str) -> Any:
         return json.loads(self.get(key))
 
+    @staticmethod
+    def _version(data: bytes) -> int:
+        return int.from_bytes(hashlib.sha256(data).digest()[:8]) or 1
+
+    def get_versioned(self, key: str) -> tuple[bytes, int]:
+        with self._versions:
+            data = self.get(key)
+        return data, self._version(data)
+
+    def put_if(self, key: str, data: bytes, content_type: str, version: int) -> int | None:
+        with self._versions:
+            try:
+                current = self._version(self.get(key))
+            except KeyError:
+                current = 0
+            if current != version:
+                return None
+            self.put(key, data, content_type)
+        return self._version(data)
+
 
 class GcsStorage:
     def __init__(self, bucket_name: str) -> None:
@@ -135,6 +163,24 @@ class GcsStorage:
 
     def get_json(self, key: str) -> Any:
         return json.loads(self.get(key))
+
+    # The version is the object's generation, and put_if GCS's own precondition on it, so two
+    # instances writing one object at once cannot both succeed.
+    def get_versioned(self, key: str) -> tuple[bytes, int]:
+        blob = self._bucket.get_blob(key)
+        if blob is None:
+            raise KeyError(key)
+        return blob.download_as_bytes(if_generation_match=blob.generation), blob.generation
+
+    def put_if(self, key: str, data: bytes, content_type: str, version: int) -> int | None:
+        from google.api_core.exceptions import PreconditionFailed
+
+        blob = self._bucket.blob(key)
+        try:
+            blob.upload_from_string(data, content_type=content_type, if_generation_match=version)
+        except PreconditionFailed:
+            return None
+        return blob.generation
 
 
 def make_storage() -> Storage:

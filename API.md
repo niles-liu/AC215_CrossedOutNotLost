@@ -247,8 +247,9 @@ The files are stored in the GCS bucket named by `GCS_BUCKET`, or under `UPLOAD_D
 A background worker then runs each file through detection once, in upload order, sharing
 `/api/detect`'s single detector and its page, size and 300 s limits. As each file finishes,
 `pages` and `processed` rise. When all are done the batch is `ready`, or `failed` if no file could
-be read; a file that fails alone is named in `warnings`. A batch a restart interrupted is run
-again when the app starts.
+be read; a file that fails alone is named in `warnings`. Each batch is run by one instance at a
+time, the one holding its lease (`uploads/<id>/lease.json`); if that instance stops, another one
+(or the same one, restarted) runs the batch again from the start, within about 80 s.
 
 With `handwritten=true`, the files skip the detector, which misses most strikes on handwriting:
 each page comes back as one `unsure` item covering the page (`text` empty, `bbox_frac`
