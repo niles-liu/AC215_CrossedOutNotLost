@@ -6,9 +6,10 @@ Upload a scan or phone photo of a document: handwritten notes and drafts first, 
 and PDFs. The app highlights crossed-out words, returns the clean text with the deletions listed,
 and sends the words it is unsure of to human review. Detection builds on
 [`pdf-strikethrough-detect`](https://pypi.org/project/pdf-strikethrough-detect/), an open-source
-package by Niles Liu, installed from PyPI. The project fine-tunes its strike model on handwriting
-and would ship the result through a package release once it beats the shipped model, which MS3's
-fine-tune did not ([its results](experiments/2026-11-04-fine-tune.md)).
+package by Niles Liu, installed from PyPI. The project fine-tunes its strike model on handwriting.
+A gate after training lets a model through only if it beats the shipped one, and a model it
+passes reaches the app as a package release ([Model validation gate](#model-validation-gate)).
+MS3's fine-tune did not pass ([its results](experiments/2026-11-04-fine-tune.md)).
 
 ## Changes since MS3
 
@@ -156,12 +157,12 @@ The strategy, the tools, every suite's command and what CI runs are in
 [`docs/testing.md`](docs/testing.md). The two commands used most, from the repo root:
 
 ```bash
-uv run pytest --cov=src/backend --cov=model --cov-report=term-missing --cov-fail-under=50
+uv run pytest --cov=src/backend --cov=model --cov-report=term-missing --cov-fail-under=70
 (cd src/frontend && pnpm install && pnpm test)
 ```
 
 The first runs the backend suite, the system test included, and prints coverage of the backend
-(91%; CI fails under 50%). The second runs the frontend's Vitest suite.
+(92%; CI fails under 70%). The second runs the frontend's Vitest suite.
 
 ## Secrets
 
@@ -249,7 +250,8 @@ run commands. Pipeline data is versioned with DVC (GCS remote `gs://ac215-group8
 
 StrikeNet's fine-tune adds four stages in three containers, since `printtrain` runs from
 `printed`'s: `hwg` (HWG's handwriting, split by writer), `printed` (a printed check) and
-`printtrain` (print to learn from) → `train`. Each runs on a laptop's CPU in minutes, and on Vertex
+`printtrain` (print to learn from) → `train`, then `gate`, which passes the model on only if it
+beats the shipped one. Each runs on a laptop's CPU in minutes, and on Vertex
 AI Pipelines as one run ([Training on Vertex AI](#training-on-vertex-ai)). Their commands are in the same README, and what
 each run found is in [`experiments/2026-11-04-fine-tune.md`](experiments/2026-11-04-fine-tune.md).
 
@@ -273,7 +275,8 @@ The fine-tune's two verdict runs are on W&B, linked from
 
 The fine-tune is reproduced as one run of the ML pipeline on Vertex AI Pipelines: `hwg`,
 `printed` and `printtrain` build the data in parallel, then `train` fine-tunes StrikeNet as a
-Vertex custom job (`e2-standard-4`, CPU only, the `pipeline-train` image) and logs to W&B online.
+Vertex custom job (`e2-standard-4`, CPU only, the `pipeline-train` image) and logs to W&B online,
+and `gate` checks its model ([Model validation gate](#model-validation-gate)).
 The stages run unchanged, as the containers in `src/pipeline/`; `src/pipeline/vertex/` adds the
 KFP pipeline, a submit script and the step wrapper that moves each stage's folder through GCS
 (`gs://ac215-group8-pipeline-data/training/<run>/`). Details, and what the run showed, are in
@@ -299,6 +302,55 @@ numbers, which also sit beside the Mac run's in the
 `--steps 0` first), under `gs://ac215-group8-pipeline-data/training/2026-11-10-3ab73f9/`; its W&B
 page is [`docs/evidence/wandb-train-run.png`](docs/evidence/wandb-train-run.png), and its numbers
 are in the [experiment log](experiments/2026-11-04-fine-tune.md).
+
+## Model validation gate
+
+Every pipeline run ends with `gate` (`src/pipeline/train/gate.py`), which decides whether the new
+model may go on. It reads `train`'s `metrics.json`, where both models are scored on the same crops,
+and passes the model only when all four clauses of the comparison rule hold. The rule is recipe 2's,
+fixed before its run ([decision record](experiments/2026-11-04-fine-tune-decisions.md)).
+
+**Thresholds.** Each model is judged at its own `p_hi`, the score at and above which it calls a
+word struck. The shipped model is judged at 0.85, as it ships. The new model is judged at the
+`p_hi` that catches as many of the held-out calibration writers' real strikes as the shipped model
+does at 0.85, the lowest over their two sources, so that neither source catches fewer. Scores are
+rounded to 3 decimals, as the package rounds them.
+
+**Metrics.** They are counted on HWG's validation writers, by source (`written`, `gobo`,
+`synthetic`), and on `printed`, a printed check drawn from G0's generator.
+
+| Clause | Metric | The new model passes if |
+|---|---|---|
+| Handwriting false strikes | Clean words called struck, in `written` and in `synthetic` | No more than the shipped model in either source, and fewer in one |
+| Handwriting recall | Struck words caught, in `written` and in `gobo` | At least the shipped model's count less max(2, ⌈3% of n⌉), in each source |
+| Print recall | Printed struck words caught, pooled | Falls by at most 1 point |
+| Print false strikes | Live printed words called struck, pooled, and the live decoys (N2, N3) | Rises by at most 1 point pooled, and by at most 2 on the decoys |
+
+**What the gate does.** It writes `gate.json` with the verdict, the reason and every clause's
+counts, beside the run's other outputs in `gs://ac215-group8-pipeline-data/training/<run>/`. Only
+`beats: true` passes. A clause that cannot be decided, such as after `train --steps 0`, which
+trains nothing, counts as a rejection, and so does a run with `--limit`, which is judged on a
+sample of the crops. A rejected model goes no further, and the run still succeeds, since the
+rejection is its result. For a model that passes, the gate first checks that the model and its
+meta, which holds its thresholds, are the files `train` scored. It then publishes them to
+`gs://ac215-group8-pipeline-data/models/strikenet/<run>/`, with `gate.json` written last, so a
+folder holding `gate.json` is complete. Nothing there is ever replaced: a run name that has
+published a model before is refused. To run the gate locally on a `train` output:
+
+```bash
+uv run --project src/pipeline/train python -m src.pipeline.train.gate --in data/train --out data/gate
+```
+
+**From a passed model to the app.** A passed model ships as a release of
+`pdf-strikethrough-detect`. Bumping the pin in `pyproject.toml` and merging to `main` deploys it,
+since CI deploys every merge. The release is the one manual step, on purpose: HWG's validation
+writers and `printed` have already judged earlier models (see "Held-out data" in `CLAUDE.md`).
+So a rerun that passes is not yet evidence of a better model, and a person checks it first on
+writers no model has been judged on.
+
+**Last verdict.** Recipe 2's model (11/4) failed one clause. It caught 345 of `written`'s 384 real
+strikes, and the rule needed 350, the shipped model's 362 less 12. Every other clause held, so the
+app runs the shipped model.
 
 ## Deployment
 
@@ -338,3 +390,25 @@ gcloud run revisions list --service climate-data-rescue --region us-central1   #
 
 MS2's GKE deployment (`k8s/`, `http://35.232.173.5`) was retired on 11/9; the manifests stay as
 history.
+
+## Known issues and limitations
+
+- **Handwriting.** The package misses most strikes on handwriting, so a batch marked handwritten
+  skips detection, and a reviewer transcribes each of its pages. No fine-tune has beaten the
+  shipped model ([Model validation gate](#model-validation-gate)), and a new one needs writers no
+  model has been judged on.
+- **One detection at a time per instance.** `/api/detect` holds two requests at a time and
+  answers `503` with `Retry-After` beyond that. Each batch runs on one replica, one file at a
+  time: more replicas finish more batches at once, not one batch sooner.
+- **Batches start over.** If the instance running a batch stops, another runs it again from its
+  first file. That happens within 20 s after a clean shutdown, or within about 80 s if the
+  instance dies, once its lease has run out.
+- **No database.** Each batch is a folder of objects. Listing batches reads every batch's record,
+  so the dashboard slows as batches pile up, and nothing deletes an old batch.
+- **One shared API key.** There are no user accounts. Reviewers are told apart only by the
+  initials they enter, and anyone with the key sees every batch.
+- **Limits.** An upload takes at most 50 files and 100 MB, and `/api/detect` at most 32 MB.
+  Detection of one file stops after 300 s. Pages and total pixels are capped as in
+  [API.md](API.md).
+- **Windows.** Up to three pipeline tests fail on Windows, on line endings, a symlink and a temporary
+  folder's permissions. CI runs on Linux.

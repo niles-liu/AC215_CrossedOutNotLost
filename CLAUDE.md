@@ -11,7 +11,7 @@ Application repo (not a publishable Python package). Python 3.14+, managed with 
 - Install: `uv sync --group deploy` (core, dev and the API's FastAPI, as CI; the tests need it) or `uv sync --all-groups` (everything)
 - Run dev server: `uv run uvicorn src.backend.app:app --reload`
 - Test: `uv run pytest`
-- Test with coverage, as CI: `uv run pytest --cov=src/backend --cov=model --cov-report=term-missing --cov-report=xml --cov-fail-under=50`
+- Test with coverage, as CI: `uv run pytest --cov=src/backend --cov=model --cov-report=term-missing --cov-report=xml --cov-fail-under=70`
 - Lint: `uv run ruff check .`
 - Format: `uv run ruff format .`
 - Format check: `uv run ruff format --check .`
@@ -43,10 +43,10 @@ Add deps with `uv add <pkg>` (core) or `uv add --group <group> <pkg>`.
 
 ## Project structure
 
-- `src/backend/` — Python FastAPI backend (`app.py`; `detection.py`, which `/api/detect` runs in a child process per file; `benchmark.json`, the benchmark tab's numbers)
+- `src/backend/` — Python FastAPI backend (`app.py`; `detection.py`, which `/api/detect` runs in a child process per file; `leases.py`, which replica runs each upload batch; `benchmark.json`, the benchmark tab's numbers)
 - `src/frontend/` — TypeScript React frontend (Vite); built output goes to `src/frontend/dist/`
 - `model/` — shared Pydantic data schemas (`metrics.py`; `review.py` and `detect.py`, which mirror `src/frontend/src/types.ts` key for key, pinned by `tests/test_contract.py`)
-- `src/pipeline/` — the data pipeline, one container per stage (ingest, preprocess, baseline Z0, evaluate), each with its own `pyproject.toml`, `uv.lock` and `Dockerfile`; orchestrated by `docker-compose.yml` at the root (which also holds the `app` service, behind a profile); stage contract and run commands in its `README.md`. The training stages (`hwg`, `printed`, `printtrain`, `train`) chain on Vertex AI Pipelines through `src/pipeline/vertex/` (KFP pipeline, submit script, the in-container step wrapper and its Cloud Build config)
+- `src/pipeline/` — the data pipeline, one container per stage (ingest, preprocess, baseline Z0, evaluate), each with its own `pyproject.toml`, `uv.lock` and `Dockerfile`; orchestrated by `docker-compose.yml` at the root (which also holds the `app` service, behind a profile); stage contract and run commands in its `README.md`. The training stages (`hwg`, `printed`, `printtrain`, `train`) and the gate after them (`train.gate`, which publishes a model only if it beats the shipped one) chain on Vertex AI Pipelines through `src/pipeline/vertex/` (KFP pipeline, submit script, the in-container step wrapper and its Cloud Build config)
 - `src/labeling/` — Label Studio tooling for hand labels; Z0's audit, its one project, was cut, so nothing is owed
 - `experiments/` — one committed log per experiment (`YYYY-MM-DD-<name>.md`): Z0's with its histogram, and the fine-tune's, every run's results, with its decision record (`-decisions.md`) beside it
 - `samples/` — one-page pipeline run artifacts (UoS CC-BY 4.0)
@@ -120,7 +120,7 @@ runs log offline) and log to team `wilpappi-harvard-university` (in the
   (`app:<sha>` and the pipeline's `pipeline-<stage>:<sha>`)
 - Deploy: `bash deploy.sh` (Cloud Build builds and pushes `app:<sha>`, creates the bucket, secret
   and service account if missing, applies the spec with the image pinned to HEAD)
-- CI/CD: GitHub Actions (`.github/workflows/ci.yaml`) — lint, test with coverage (fails under 50%), build and start the app with compose on PRs; on push to main,
+- CI/CD: GitHub Actions (`.github/workflows/ci.yaml`) — lint, test with coverage (fails under 70%), build and start the app with compose on PRs; on push to main,
   builds, pushes and applies `cloudrun/service.yaml` with the image pinned to the commit
 - CI deploy requires `GCP_SA_KEY` GitHub secret (the service account JSON contents)
 - Secrets go in Secret Manager (`climate-data-rescue-api-keys`, `wandb-api-key`), non-sensitive

@@ -36,9 +36,9 @@ jobs:
 
       - name: Test with coverage
         id: test
-        run: uv run pytest --cov=src/backend --cov=model --cov-report=term-missing --cov-report=xml --cov-fail-under=50
+        run: uv run pytest --cov=src/backend --cov=model --cov-report=term-missing --cov-report=xml --cov-fail-under=70
 
-      # Both run after a failed test step too: a run under 50% is the one whose report is wanted.
+      # Both run after a failed test step too: a run under 70% is the one whose report is wanted.
       # Not when an earlier step failed and the tests never ran, since there is nothing to report.
       - name: Coverage summary
         if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
