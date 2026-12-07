@@ -124,10 +124,13 @@ def publish(bucket: Any, prefix: str, folder: Path) -> None:
         try:
             bucket.blob(key).upload_from_filename(file, if_generation_match=0)
         except PreconditionFailed:
-            raise SystemExit(
+            print(
                 f"gs://{bucket.name}/{key} exists: this run name has published a model before; "
-                "submit again with a new --run"
-            ) from None
+                "submit again with a new --run",
+                file=sys.stderr,
+                flush=True,
+            )
+            raise SystemExit(2) from None
 
 
 def main(argv: list[str] | None = None) -> int:

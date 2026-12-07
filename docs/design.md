@@ -224,7 +224,8 @@ flowchart LR
   (`src/backend/leases.py`): an instance runs a batch only while it holds the batch's lease,
   which it renews every 15 s, and any instance takes over a `processing` batch whose lease has
   run out (60 s without a renewal) or was given up by an instance shutting down. A holder whose
-  renewals fail stops 15 s before its lease runs out, so two instances never work on one batch.
+  renewals fail saves nothing more once its lease is within 15 s of running out, so the instance
+  that takes the batch over never has its results overwritten.
 - **Detection child process** (`src/backend/detection.py`). Each file is detected in a fresh child
   process, which the parent kills after 300 s. A malformed PDF or image can then cost one request,
   not the server.

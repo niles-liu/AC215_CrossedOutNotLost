@@ -105,7 +105,7 @@ def gate_output(tmp_path, passed: bool):
     return out
 
 
-def test_a_model_the_gate_passed_is_published_under_its_run_once(tmp_path):
+def test_a_model_the_gate_passed_is_published_under_its_run_once(tmp_path, capsys):
     bucket = FakeBucket()
     run = "training/2026-12-07-abc1234"
     step.store_output(bucket, run, "gate", gate_output(tmp_path, True), tmp_path)
@@ -122,8 +122,10 @@ def test_a_model_the_gate_passed_is_published_under_its_run_once(tmp_path):
 
     again = tmp_path / "again"
     again.mkdir()
-    with pytest.raises(SystemExit, match="new --run"):
+    with pytest.raises(SystemExit) as refused:
         step.store_output(bucket, run, "gate", gate_output(again, True), again)
+    assert refused.value.code == 2  # a refusal, as the wrapper's exit codes go
+    assert "new --run" in capsys.readouterr().err
 
 
 def test_a_rejected_model_publishes_only_the_verdict(tmp_path):
