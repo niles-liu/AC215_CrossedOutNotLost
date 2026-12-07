@@ -4,11 +4,16 @@ A stage builds its `--out` in a temporary folder and renames it into place, whic
 `/gcs/` FUSE mount may refuse, so each step runs the stage unchanged on local disk and moves its
 folder to and from GCS as one tar: `<run>/<stage>.tar`. `train` first fetches the three input
 tars, manifests included, since it checks every crop against the hash its stage recorded. Its
-nine output files also go up unpacked, under `<run>/train/`, for browsing. The stage's exit code
-is this script's (0 done, 2 a refusal, anything else a bug).
+nine output files also go up unpacked, under `<run>/train/`, for browsing. `gate` runs on train's
+tar; its verdict goes up as `<run>/gate.json`, and a model it passes is published under
+`models/strikenet/<run name>/` in the same bucket: the ONNX, its meta, then the verdict, which marks
+the folder complete. Each is created, never replaced, so a run name that has published a model
+before is refused rather than mixed with it. The stage's exit code is
+this script's (0 done, 2 a refusal, anything else a bug).
 
     /usr/local/bin/python3 /app/vertex_step.py hwg --run gs://bucket/training/2026-11-09-abc1234
     /usr/local/bin/python3 /app/vertex_step.py train --run gs://... [--] [--steps 0]
+    /usr/local/bin/python3 /app/vertex_step.py gate --run gs://...
 
 Runs with the stage image's system python, named in full since the stage venv's `python3` is
 first on PATH; only google-cloud-storage is added to it. The stage itself runs in its venv, the
@@ -25,7 +30,14 @@ from pathlib import Path
 from typing import Any
 
 DATA = Path("/tmp/data")
-INPUTS = {"hwg": [], "printed": [], "printtrain": [], "train": ["hwg", "printed", "printtrain"]}
+INPUTS = {
+    "hwg": [],
+    "printed": [],
+    "printtrain": [],
+    "train": ["hwg", "printed", "printtrain"],
+    "gate": ["train"],
+}
+MODELS = "models/strikenet"
 
 
 def stage_command(stage: str, data: Path, extra: list[str]) -> list[str]:
@@ -43,6 +55,17 @@ def stage_command(stage: str, data: Path, extra: list[str]) -> list[str]:
             str(data / "printtrain"),
             "--out",
             str(data / "train"),
+            *extra,
+        ]
+    if stage == "gate":
+        return [
+            "python",
+            "-m",
+            "pipeline.train.gate",
+            "--in",
+            str(data / "train"),
+            "--out",
+            str(data / "gate"),
             *extra,
         ]
     return ["python", "-m", f"pipeline.{stage}", "--out", str(data / stage), *extra]
@@ -85,6 +108,26 @@ def store_output(bucket: Any, prefix: str, stage: str, folder: Path, tmp: Path) 
             if rel.parts[0] == "wandb":
                 continue
             bucket.blob(f"{prefix}/train/{rel.as_posix()}").upload_from_filename(file)
+    if stage == "gate":
+        bucket.blob(f"{prefix}/gate.json").upload_from_filename(folder / "gate.json")
+        if (folder / "model").is_dir():
+            publish(bucket, prefix, folder)
+
+
+def publish(bucket: Any, prefix: str, folder: Path) -> None:
+    from google.api_core.exceptions import PreconditionFailed
+
+    target = f"{MODELS}/{prefix.rsplit('/', 1)[-1]}"
+    for file in [*sorted((folder / "model").iterdir()), folder / "gate.json"]:
+        key = f"{target}/{file.name}"
+        print(f"publishing gs://{bucket.name}/{key}", flush=True)
+        try:
+            bucket.blob(key).upload_from_filename(file, if_generation_match=0)
+        except PreconditionFailed:
+            raise SystemExit(
+                f"gs://{bucket.name}/{key} exists: this run name has published a model before; "
+                "submit again with a new --run"
+            ) from None
 
 
 def main(argv: list[str] | None = None) -> int:

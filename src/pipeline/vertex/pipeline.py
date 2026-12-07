@@ -1,5 +1,6 @@
 """The training stages as one Vertex AI pipeline: hwg, printed and printtrain in parallel, then
-train as a Vertex custom job once all three are in.
+train as a Vertex custom job once all three are in, then the gate, which publishes the new model
+only if it beats the shipped one (`src/pipeline/train/gate.py`).
 
 Each step is a stage image with `vertex_step.py` layered on (`Dockerfile` here), which runs the
 stage unchanged on local disk and moves its folder to and from `<run>/<stage>.tar` in GCS. The
@@ -59,9 +60,18 @@ def make_pipeline(tag: str) -> Any:
             args=["printtrain", "--run", run],
         )
 
+    @dsl.container_component
+    def gate(run: str, git_commit: str) -> dsl.ContainerSpec:
+        return dsl.ContainerSpec(
+            image=train_image,
+            command=["env", f"GIT_COMMIT={git_commit}", PYTHON, STEP],
+            args=["gate", "--run", run],
+        )
+
     @dsl.pipeline(
         name="climate-data-rescue-training",
-        description="hwg, printed and printtrain, then StrikeNet's fine-tune (train) as a custom job",
+        description="hwg, printed and printtrain, then StrikeNet's fine-tune (train) as a custom "
+        "job, then the gate that lets it through only if it beats the shipped model",
     )
     def training(
         run: str,
@@ -105,5 +115,8 @@ def make_pipeline(tag: str) -> Any:
         train.set_caching_options(False)
         for step in data_steps:
             train.after(step)
+        check = gate(run=run, git_commit=git_commit)
+        check.set_caching_options(False)
+        check.after(train)
 
     return training

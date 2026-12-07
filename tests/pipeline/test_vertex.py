@@ -1,5 +1,6 @@
 """The Vertex pipeline and its step wrapper, without Google Cloud: the pipeline compiles to a
-spec that wires the four steps as intended, and the wrapper moves a stage's folder as one tar."""
+spec that wires the five steps as intended, and the wrapper moves a stage's folder as one tar and
+publishes only a model the gate passed."""
 
 import importlib.util
 import sys
@@ -23,7 +24,11 @@ class FakeBlob:
     def __init__(self, store: dict[str, bytes], name: str):
         self.store, self.name = store, name
 
-    def upload_from_filename(self, path: str) -> None:
+    def upload_from_filename(self, path: str, if_generation_match: int | None = None) -> None:
+        if if_generation_match == 0 and self.name in self.store:
+            from google.api_core.exceptions import PreconditionFailed
+
+            raise PreconditionFailed("exists")
         self.store[self.name] = Path(path).read_bytes()
 
     def download_to_filename(self, path: str) -> None:
@@ -50,6 +55,10 @@ def test_stage_commands_match_the_dockerfiles():
         "--in", "/tmp/data/hwg", "--printed", "/tmp/data/printed",
         "--print-train", "/tmp/data/printtrain", "--out", "/tmp/data/train", "--steps", "0",
     ]  # fmt: skip
+    assert step.stage_command("gate", data, []) == [
+        "python", "-m", "pipeline.train.gate", "--in", "/tmp/data/train", "--out", "/tmp/data/gate",
+    ]  # fmt: skip
+    assert step.INPUTS["gate"] == ["train"]
 
 
 def test_split_gs():
@@ -84,7 +93,46 @@ def test_train_output_also_goes_up_unpacked_without_wandb(tmp_path):
     assert sorted(bucket.store) == ["training/r/train.tar", "training/r/train/metrics.json"]
 
 
-def test_pipeline_compiles_with_four_steps(tmp_path):
+def gate_output(tmp_path, passed: bool):
+    out = tmp_path / "gate"
+    out.mkdir()
+    (out / "gate.json").write_text(f'{{"passed": {str(passed).lower()}}}')
+    (out / "manifest.json").write_text('{"stage": "gate"}')
+    if passed:
+        (out / "model").mkdir()
+        (out / "model" / "strike_verdict_cnn.onnx").write_bytes(b"onnx")
+        (out / "model" / "strike_verdict_cnn.meta.json").write_text("{}")
+    return out
+
+
+def test_a_model_the_gate_passed_is_published_under_its_run_once(tmp_path):
+    bucket = FakeBucket()
+    run = "training/2026-12-07-abc1234"
+    step.store_output(bucket, run, "gate", gate_output(tmp_path, True), tmp_path)
+    published = [k for k in bucket.store if k.startswith("models/")]
+    folder = "models/strikenet/2026-12-07-abc1234"
+    # The verdict last: a folder with gate.json in it is complete.
+    assert published == [
+        f"{folder}/strike_verdict_cnn.meta.json",
+        f"{folder}/strike_verdict_cnn.onnx",
+        f"{folder}/gate.json",
+    ]
+    assert sorted(set(bucket.store) - set(published)) == [f"{run}/gate.json", f"{run}/gate.tar"]
+    assert bucket.store[f"{folder}/strike_verdict_cnn.onnx"] == b"onnx"
+
+    again = tmp_path / "again"
+    again.mkdir()
+    with pytest.raises(SystemExit, match="new --run"):
+        step.store_output(bucket, run, "gate", gate_output(again, True), again)
+
+
+def test_a_rejected_model_publishes_only_the_verdict(tmp_path):
+    bucket = FakeBucket()
+    step.store_output(bucket, "training/r", "gate", gate_output(tmp_path, False), tmp_path)
+    assert sorted(bucket.store) == ["training/r/gate.json", "training/r/gate.tar"]
+
+
+def test_pipeline_compiles_with_five_steps(tmp_path):
     from kfp import compiler
 
     from src.pipeline.vertex.pipeline import make_pipeline
@@ -93,8 +141,9 @@ def test_pipeline_compiles_with_four_steps(tmp_path):
     compiler.Compiler().compile(make_pipeline("abc1234"), str(path))
     spec = yaml.safe_load(path.read_text())
     tasks = spec["root"]["dag"]["tasks"]
-    assert set(tasks) == {"hwg", "printed", "printtrain", "custom-training-job"}
+    assert set(tasks) == {"hwg", "printed", "printtrain", "custom-training-job", "gate"}
     assert set(tasks["custom-training-job"]["dependentTasks"]) == {"hwg", "printed", "printtrain"}
+    assert tasks["gate"]["dependentTasks"] == ["custom-training-job"]
     images = {
         c["image"] for c in spec["deploymentSpec"]["executors"].values() for c in [c["container"]]
     }
@@ -108,10 +157,12 @@ def test_pipeline_compiles_with_four_steps(tmp_path):
     # job's container, which the launcher executor carries in its worker_pool_specs argument.
     steps = [c["container"] for c in spec["deploymentSpec"]["executors"].values()]
     data_steps = [c for c in steps if "/pipeline-" in c["image"]]
-    assert len(data_steps) == 3
+    assert len(data_steps) == 4
     assert all(
         c["command"][-2:] == ["/usr/local/bin/python3", "/app/vertex_step.py"] for c in data_steps
     )
-    assert text.count("/usr/local/bin/python3") >= 4
+    gate_step = next(c for c in data_steps if c["args"][0] == "gate")
+    assert gate_step["image"] == f"{repo}/pipeline-train:abc1234"
+    assert text.count("/usr/local/bin/python3") >= 5
     for task in tasks.values():
         assert task["cachingOptions"] == {}
