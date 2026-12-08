@@ -220,8 +220,12 @@ flowchart LR
   review and export routes from what is in storage.
 - **Batch worker.** A single background thread in the service process. It takes uploaded batches
   in order and runs each file through detection, saving results, page images and progress to
-  storage. There is no separate queue service; a batch left `processing` by a restart is requeued
-  when the app next starts.
+  storage. There is no separate queue service. Replicas share the work through a lease per batch
+  (`src/backend/leases.py`): an instance runs a batch only while it holds the batch's lease,
+  which it renews every 15 s, and any instance takes over a `processing` batch whose lease has
+  run out (60 s without a renewal) or was given up by an instance shutting down. A holder whose
+  renewals fail saves nothing more once its lease is within 15 s of running out, so the instance
+  that takes the batch over never has its results overwritten.
 - **Detection child process** (`src/backend/detection.py`). Each file is detected in a fresh child
   process, which the parent kills after 300 s. A malformed PDF or image can then cost one request,
   not the server.
@@ -246,9 +250,9 @@ MS3's fine-tune did not beat it ([results](../experiments/2026-11-04-fine-tune.m
 runs the package's shipped model.
 
 **Known limits of this design.** The batch worker lives in the serving process, so batch
-processing shares the instance's CPU with requests and stops when the instance does. The resume
-at startup requeues every batch whose status is `processing` without checking whether another
-instance is already working on it, and Cloud Run may run up to two instances.
+processing shares the instance's CPU with requests. A batch whose instance stops starts over on
+another one, from its first file. If an instance shuts down cleanly, another takes its batch up
+within 20 s; if it dies, within about 80 s, once the lease has run out.
 
 ## 3. Technical architecture
 
@@ -285,9 +289,10 @@ Versions are the pinned ones where a pin exists, otherwise the version locked in
 | Pattern | What it does here | Where |
 |---|---|---|
 | One image for frontend and API | The Docker build compiles the SPA and copies it to `src/backend/static`, which FastAPI mounts at `/`. One container, one port, one origin, so the browser needs no CORS setup and the app starts with one command. | `Dockerfile`, end of `src/backend/app.py` |
-| Storage abstraction | A `Storage` protocol (`put`, `put_file`, `get`, `delete`, `list_prefix`, `put_json`, `get_json`) with `LocalStorage` and `GcsStorage` behind it. `make_storage()` picks GCS when `GCS_BUCKET` is set and a local directory otherwise, so the app runs with no cloud credentials. | `src/backend/storage.py` |
-| Object store as the only state | A batch is a folder of objects: `batch.json`, the uploaded files, `pages/<n>.png`, `results/<file>.json`, `items.json` and `decisions/<item>/<reviewer>.json`. Any instance can answer any request, and a restart loses nothing but work in flight. | `src/backend/app.py` |
+| Storage abstraction | A `Storage` protocol (`put`, `put_file`, `get`, `delete`, `list_prefix`, `put_json`, `get_json`, and the conditional pair `get_versioned` / `put_if`) with `LocalStorage` and `GcsStorage` behind it. `make_storage()` picks GCS when `GCS_BUCKET` is set and a local directory otherwise, so the app runs with no cloud credentials. | `src/backend/storage.py` |
+| Object store as the only state | A batch is a folder of objects: `batch.json`, the uploaded files, `pages/<n>.png`, `results/<file>.json`, `items.json`, `lease.json` and `decisions/<item>/<reviewer>.json`. Any instance can answer any request, and a restart loses nothing but work in flight. | `src/backend/app.py` |
 | Background batch worker | `POST /api/upload` stores the files, writes `batch.json` with `status: "processing"`, hands the batch to a one-thread executor and returns at once. The client polls for progress. | `_batches`, `_process_batch` |
+| Lease per batch | A batch runs only on the instance holding `lease.json`, an owner and an expiry. A claim or renewal is a conditional write (GCS's `if_generation_match`), so of two instances claiming at once one wins. One background thread renews held leases every 15 s, and another queues `processing` batches whose lease is missing or has run out every 20 s. A holder checks its lease after each detection and stops without saving once it is taken, or within 15 s of running out. | `src/backend/leases.py`, `_run_batch`, `_keep_leases` |
 | Child process per file | Detection runs in a `multiprocessing` child that answers over a pipe. The parent kills it at 300 s; the child also sets its own alarm and makes itself the first target of the OOM killer. | `_answer_in_child`, `src/backend/detection.py` |
 | Single detector with a bounded queue | One detection runs at a time per server process. `/api/detect` holds at most two requests and answers `503` with `Retry-After` past that; batches share the same detector one file at a time, so a batch never blocks `/api/detect` for more than one file. | `_detector`, `MAX_DETECT_QUEUE` |
 | Shared schemas | Pydantic models in `model/` are the wire format. `src/frontend/src/types.ts` mirrors them key for key, and a test fails when the two drift. | `model/`, `tests/test_contract.py` |
@@ -324,6 +329,7 @@ flowchart TD
         printed["printed: print crops for the check"]
         printtrain["printtrain: print crops to learn from"]
         train["train: fine-tune StrikeNet, set thresholds, score"]
+        gate["gate: passes the model only if it beats the shipped one"]
     end
 
     dvc[("gs://ac215-group8-pipeline-data")]
@@ -349,7 +355,8 @@ flowchart TD
     train --> wandb
     train -.->|"stage folders as tars"| dvc
     candidate --> explog
-    candidate -.->|"only if it beats the shipped model"| release
+    candidate --> gate
+    gate -.->|"a passed model, as a release"| release
 
     release -->|"pinned 0.14.2"| appimg
     frontier --> benchjson --> appimg
@@ -362,7 +369,8 @@ flowchart TD
   hash.
 - **Model.** `baseline` scores every crop with the shipped CNN, and `evaluate` turns the scores
   into metrics and a histogram. `train` fine-tunes StrikeNet from the shipped weights, exports
-  ONNX, and scores both models on held-out writers and on print.
+  ONNX, and scores both models on held-out writers and on print. `gate` publishes the new model
+  only if those scores beat the shipped model's (README, "Model validation gate").
 - **To the app.** Not by file copy. The app gets its model inside the pinned package, and its
   benchmark numbers from the committed `benchmark.json`.
 

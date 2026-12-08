@@ -4,6 +4,7 @@ import json
 import logging
 import multiprocessing
 import os
+import threading
 import time
 import uuid
 from collections import defaultdict
@@ -34,6 +35,7 @@ from model.review import (
     ReviewItem,
 )
 from src.backend import batches, detection
+from src.backend.leases import Leases
 from src.backend.logging_config import setup_logging
 from src.backend.storage import make_storage
 
@@ -66,8 +68,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             "api_key_required": bool(_api_keys()),
         },
     )
+    _stopping.clear()
     _resume_batches()
+    threading.Thread(target=_keep_leases, name="leases", daemon=True).start()
+    threading.Thread(target=_sweep, name="sweep", daemon=True).start()
     yield
+    # A replica being removed gives its batches up now, not when their leases run out.
+    _stopping.set()
+    leases.release_all()
 
 
 app = FastAPI(
@@ -183,6 +191,7 @@ _metrics_raw = json.loads((Path(__file__).parent / "benchmark.json").read_text(e
 _metrics = BenchmarkResponse.model_validate(_metrics_raw)
 
 store = make_storage()
+leases = Leases(lambda: store)
 
 
 @app.get("/health")
@@ -354,7 +363,7 @@ def upload(files: list[UploadFile], handwritten: Annotated[bool, Form()] = False
         logger.exception("Saving batch %s failed", batch_id)
         _discard(stored)
         raise HTTPException(503, "Upload storage is unavailable")
-    _batches.submit(_process_batch, batch_id)
+    _enqueue(batch_id)
     logger.info("Upload complete", extra={"batch_id": batch_id})
     return batch
 
@@ -366,6 +375,47 @@ def _key(batch_id: str, *parts: str) -> str:
 # Batches are detected one at a time, in upload order, each file through _detector, so a batch
 # never holds up /api/detect for more than one file.
 _batches = ThreadPoolExecutor(max_workers=1, thread_name_prefix="batch")
+# Renewals come well inside TTL_S less MARGIN_S (leases.py), so a working instance keeps its lease.
+RENEW_S = 15.0
+# How often batches no instance holds are looked for.
+SWEEP_S = 20.0
+_stopping = threading.Event()
+_queued: set[str] = set()  # batches waiting in or running on _batches
+_queued_lock = threading.Lock()
+
+
+def _enqueue(batch_id: str) -> None:
+    with _queued_lock:
+        if batch_id in _queued:
+            return
+        _queued.add(batch_id)
+    _batches.submit(_run_batch, batch_id)
+
+
+def _run_batch(batch_id: str) -> None:
+    """Claimed when its turn comes, not when queued, so an idle replica can take it up first."""
+    try:
+        if not _stopping.is_set() and leases.claim(batch_id):
+            try:
+                _process_batch(batch_id)
+            finally:
+                leases.release(batch_id)
+    finally:
+        with _queued_lock:
+            _queued.discard(batch_id)
+
+
+class _LeaseLost(Exception):
+    """Another instance has the batch now; this run of it ends without saving."""
+
+
+def _still_held(batch_id: str) -> bool:
+    """False once another instance has taken the batch over, or this one is shutting down: its
+    run then stops without saving, leaving the batch to the holder."""
+    if leases.holds(batch_id) and not _stopping.is_set():
+        return True
+    logger.warning("Leaving batch %s to another instance", batch_id)
+    return False
 
 
 def _process_batch(batch_id: str) -> None:
@@ -375,6 +425,8 @@ def _process_batch(batch_id: str) -> None:
         logger.exception("Reading batch %s failed", batch_id)
         return
     batch = record["batch"]
+    if batch["status"] != "processing":
+        return  # another instance finished it while it waited here
     # A batch resumed after a restart starts over, so a second run gives what one run would.
     batch.update(pages=0, processed=0, warnings=[])
     for f in record["files"]:
@@ -385,10 +437,14 @@ def _process_batch(batch_id: str) -> None:
         for done, f in enumerate(record["files"], 1):
             try:
                 items += _process_file(batch_id, batch, f, record["handwritten"])
+            except _LeaseLost:
+                return
             except Exception:
                 logger.exception("Processing %s failed", f["key"])
                 f["error"] = "Processing failed"
                 batch["warnings"].append(f"{f['name']}: Processing failed")
+            if not _still_held(batch_id):
+                return
             batch["processed"] = done / len(record["files"])
             if done < len(record["files"]):
                 _save_progress(batch_id, record)
@@ -402,10 +458,12 @@ def _process_batch(batch_id: str) -> None:
     except Exception:
         logger.exception("Processing batch %s failed", batch_id)
         batch.update(status="failed", error="Processing failed")
+    if not _still_held(batch_id):
+        return
     try:
         store.put_json(_key(batch_id, "batch.json"), record)
     except Exception:
-        # Left processing, and resumed when the app next starts.
+        # Left processing, and taken up again once its lease runs out.
         logger.exception("Saving batch %s failed", batch_id)
         return
     logger.info(
@@ -428,6 +486,9 @@ def _process_file(batch_id: str, batch: dict, f: dict, handwritten: bool) -> lis
     data = store.get(f["key"])
     mode: detection.Mode = "pages" if handwritten else "review"
     status, res = _detector.submit(_answer_in_child, ext, data, mode).result()
+    # Detection can outlast a lease whose renewals failed: nothing is saved once it has.
+    if not _still_held(batch_id):
+        raise _LeaseLost
     if status != 200:
         f["error"] = res
         batch["warnings"].append(f"{f['name']}: {res}")
@@ -447,13 +508,33 @@ def _process_file(batch_id: str, batch: dict, f: dict, handwritten: bool) -> lis
 
 
 def _resume_batches() -> None:
-    """Requeues batches a restart left processing."""
+    """Queues each processing batch no instance holds: one a restart left, or a removed replica."""
     try:
-        for key in sorted(k for k in store.list_prefix("uploads/") if k.endswith("/batch.json")):
-            if store.get_json(key)["batch"]["status"] == "processing":
-                _batches.submit(_process_batch, key.split("/")[1])
+        keys = sorted(k for k in store.list_prefix("uploads/") if k.endswith("/batch.json"))
     except Exception:
-        logger.exception("Resuming batches failed")
+        logger.exception("Listing batches to resume failed")
+        return
+    for key in keys:
+        batch_id = key.split("/")[1]
+        try:
+            waiting = store.get_json(key)["batch"]["status"] == "processing"
+            if waiting and leases.holder(batch_id) is None:
+                _enqueue(batch_id)
+        except Exception:
+            logger.warning("Checking batch %s failed", batch_id, exc_info=True)
+
+
+def _keep_leases() -> None:
+    """Renews this instance's leases until shutdown, on a thread of its own, so a slow sweep never
+    holds a renewal up."""
+    while not _stopping.wait(RENEW_S):
+        leases.renew()
+
+
+def _sweep() -> None:
+    """Takes up batches no instance holds, until shutdown."""
+    while not _stopping.wait(SWEEP_S):
+        _resume_batches()
 
 
 def _discard(keys: list[str]) -> None:

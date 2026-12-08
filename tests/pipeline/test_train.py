@@ -504,6 +504,30 @@ def test_a_fitted_model_carries_its_calibrated_thresholds(stage, held, shipped_0
     assert rerun["outputs"] == manifest["outputs"]
 
 
+def test_the_gate_passes_nothing_from_a_steps_0_run(stage, tmp_path):
+    from src.pipeline.train import gate
+
+    assert stage("--steps", "0")[0] == 0
+    out = tmp_path / "gate"
+    assert gate.main(["--in", str(tmp_path / "train"), "--out", str(out)]) == 0
+    verdict = json.loads((out / "gate.json").read_text(encoding="utf-8"))
+    assert verdict["passed"] is False and not (out / "model").exists()
+
+
+def test_the_gate_judges_a_fitted_model_by_its_metrics(stage, held, shipped_07, tmp_path):
+    from src.pipeline.train import gate
+
+    code, train_out = stage(*TINY, "--seed", "3")
+    assert code == 0
+    out = tmp_path / "gate"
+    assert gate.main(["--in", str(train_out), "--out", str(out)]) == 0
+    result = json.loads((train_out / "metrics.json").read_text(encoding="utf-8"))
+    verdict = json.loads((out / "gate.json").read_text(encoding="utf-8"))
+    assert verdict["passed"] is (result["rule"]["beats"] is True)
+    assert verdict["rule"] == result["rule"]
+    assert (out / "model").exists() is verdict["passed"]
+
+
 def test_the_defaults_run_end_to_end(stage, held, shipped_07):
     """The verdict run's recipe, train's defaults, through the stage but for its steps and,
     since the fake fit holds no written clean word, written's share of the real draws."""

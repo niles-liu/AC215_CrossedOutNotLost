@@ -32,8 +32,8 @@ on every pull request and every push to `main` ([What CI runs](#what-ci-runs)).
   `src/pipeline/tracking.py` chooses from the environment.
 - **Pipeline stages** (`tests/pipeline/`): each stage's logic on small made-up inputs: cell
   finding (`test_cells.py`), manifests and checksums (`test_common.py`), ingest, the Z0 metrics,
-  the `hwg`, `printed` and `train` data stages, the training loop (`test_train.py`) and the Vertex
-  pipeline's compiled spec (`test_vertex.py`). No test downloads a dataset or calls Google Cloud.
+  the `hwg`, `printed` and `train` data stages, the training loop (`test_train.py`), the gate after
+  it (`test_gate.py`) and the Vertex pipeline's compiled spec (`test_vertex.py`). No test downloads a dataset or calls Google Cloud.
 - **Labelling** (`tests/labeling/test_labeling.py`): sampling cells, building Label Studio tasks and
   parsing its exported labels, with no Label Studio running.
 
@@ -52,6 +52,14 @@ and error handling are the app's own.
   its result saved, a file that fails is a warning and not a failed batch, a storage error fails
   only its file, a batch interrupted by a restart is run again, and a real PDF is saved with its
   page words and page image.
+- **`tests/test_leases.py`: replicas sharing the work.** The conditional write a claim is made
+  with, on both stores (GCS's against a faked bucket); the lease rules: a held batch can't be
+  claimed, of two claims at once one wins, a lease that ran out is taken over and its old holder
+  lets go, a holder stops before its lease runs out even when renewals fail, a write whose answer
+  was lost still counts, a released lease can be taken at once; and the worker under them: a batch
+  another instance holds runs only once its lease runs out, a batch queued twice runs once, an
+  instance that loses its lease mid-batch saves nothing more, and the app's startup resumes
+  batches while its shutdown gives the running one up.
 - **The rest of the API**: `test_app.py` (health, metrics), `test_auth.py` (the `X-API-Key`
   check), `test_upload.py` (upload validation and limits), `test_review_api.py` (batches, items,
   page images, decisions, undo and the four export formats) and `test_handwritten.py` (handwritten
@@ -99,7 +107,7 @@ A test whose dependency is absent skips and says why; `uv run pytest -rs` lists 
 | Tool | Used for |
 |---|---|
 | [pytest](https://docs.pytest.org/) | The Python test runner |
-| [pytest-cov](https://pytest-cov.readthedocs.io/) | Coverage of the backend, and the 50% threshold |
+| [pytest-cov](https://pytest-cov.readthedocs.io/) | Coverage of the backend, and the 70% threshold |
 | FastAPI's `TestClient`, on [httpx](https://www.python-httpx.org/) | Calling the API in-process in the integration and system tests |
 | [Vitest](https://vitest.dev/) | The frontend test runner |
 | [Testing Library](https://testing-library.com/) (`@testing-library/react`, `jest-dom`) | Rendering components and asserting on what a user sees |
@@ -132,21 +140,23 @@ that the API tests import. It needs [uv](https://docs.astral.sh/uv/) only; uv do
 uv run pytest
 ```
 
-About 25 seconds on a laptop. As of 11/29 it ends `234 passed, 18 skipped`; the skips are the ones
-listed under [Tests that skip](#tests-that-skip).
+About 30 seconds in CI. As of 12/7 it ends `260 passed, 18 skipped`; the skips are the ones listed
+under [Tests that skip](#tests-that-skip). On Windows up to three pipeline tests fail (line
+endings change a pinned hash, and a symlink and a temporary-folder permission behave
+differently); CI runs on Linux.
 
 ### With coverage
 
 This is the command CI runs:
 
 ```bash
-uv run pytest --cov=src/backend --cov=model --cov-report=term-missing --cov-report=xml --cov-fail-under=50
+uv run pytest --cov=src/backend --cov=model --cov-report=term-missing --cov-report=xml --cov-fail-under=70
 ```
 
 After the test results it prints one row per file: statements, statements missed, the percentage
 covered, and under `Missing` the line numbers no test ran. The `TOTAL` row is the number the
-threshold applies to. The last line is either `Required test coverage of 50% reached. Total
-coverage: 91.11%` or a failure naming the shortfall, in which case the command exits non-zero. It
+threshold applies to. The last line is either `Required test coverage of 70% reached. Total
+coverage: 92.09%` or a failure naming the shortfall, in which case the command exits non-zero. It
 also writes `coverage.xml` (git-ignored) for tools that read it. To print the table again without
 rerunning the tests:
 
@@ -174,7 +184,7 @@ uv run --locked --project src/pipeline/train pytest tests/pipeline/test_train.py
 uv run --locked --project src/pipeline/vertex pytest tests/pipeline/test_vertex.py
 ```
 
-As of 11/29: 132 passed in about 30 seconds, and 5 passed in under a second.
+As of 12/7: 134 passed in under a minute, and 7 passed in under a second.
 
 ### The Label Studio integration tests
 
@@ -232,7 +242,7 @@ and every push to `main`. Each job's result shows as a check on the pull request
 
 | Job | Steps |
 |---|---|
-| `lint-and-test` | `uv sync --group deploy`; ruff lint; ruff format check; mypy; **Test with coverage** (the coverage command above, failing under 50%); the coverage summary and upload; the train suite and the Vertex suite, each in its own environment |
+| `lint-and-test` | `uv sync --group deploy`; ruff lint; ruff format check; mypy; **Test with coverage** (the coverage command above, failing under 70%); the coverage summary and upload; the train suite and the Vertex suite, each in its own environment |
 | `lint-and-build-frontend` | `pnpm install --frozen-lockfile`; Biome (`pnpm lint`); Vitest (`pnpm test`); `pnpm build`, on Node 22 |
 | `build` | After both jobs above pass: `docker compose up --build --wait app`, then `curl` on `/health` and `/`; the container's logs are printed if it fails |
 | `deploy` | On a push to `main` only, after `build`: builds and pushes the image and applies `cloudrun/service.yaml` to Cloud Run |
@@ -250,18 +260,41 @@ the threshold still shows its report.
 
 ## Coverage
 
-- **Threshold:** 50%, the course's bar for Milestone 4. `--cov-fail-under=50` fails the test step,
+- **Threshold:** 70%, the course's bar for Milestone 5. `--cov-fail-under=70` fails the test step,
   and so the pull request's check, below it.
-- **What is measured:** line coverage of `src/backend` (the API, the upload worker, detection,
-  storage, logging) and `model` (the shared schemas), over the whole backend suite.
-- **Current number:** 91.11% (686 statements, 61 missed), measured on 11/29. By file: `app.py` 92%,
-  `storage.py` 92%, `openapi.py` 88%, `detection.py` 79%, the rest 100%.
-- **What is not measured:**
-  - Lines that run only inside the detector's child process. Coverage is recorded in the test
-    process alone, so the child's entry point in `src/backend/detection.py` counts as missed
-    although `test_detect.py` and `test_system.py` run it. The detection logic itself is counted,
-    because most of `test_detect.py` calls it in-process.
-  - The pipeline (`src/pipeline/`) and the labelling tools (`src/labeling/`). They have their own
-    suites in `tests/pipeline/` and `tests/labeling/`, which run in the same command but are left
-    out of the number, so that it describes the application the user runs.
-  - The frontend. Its tests run in CI, with no coverage measurement.
+- **What is measured:** line coverage of `src/backend` (the API, the upload worker and its
+  leases, detection, storage, logging) and `model` (the shared schemas), over the whole backend
+  suite.
+- **Current number:** 92.09% (860 statements, 68 missed), measured on 12/7. By file:
+  `leases.py` 94%, `storage.py` 94%, `app.py` 93%, `openapi.py` 88%, `detection.py` 79%, the rest
+  100%.
+
+### What the tests do not reach
+
+By module and function, from the `Missing` column. Most are a storage or cloud call failing,
+which the tests fake only where the failure changes what the user sees.
+
+| Module | Function | Not tested |
+|---|---|---|
+| `src/backend/detection.py` | `run`, `_first_to_go_on_oom` | The child process's entry point and its OOM setting. They run in every detection, but in the child, which coverage does not record (below). |
+| `src/backend/detection.py` | `_image_png`, `_detect_image` | An image upload's page PNGs (they too are made in the child) and the 413 for an image past the pixel limit inside Pillow's own bomb check. |
+| `src/backend/app.py` | `upload` | Storage failing while the batch record is written: the 503 and the clean-up of the stored files. A failure on the file itself is tested. |
+| `src/backend/app.py` | `_process_batch`, `_save_progress` | The batch record failing to read, to save its progress, or to save its end state; an unexpected error outside a file; and a lease lost after a file is saved but before the next file or the end state (a loss during detection is tested). |
+| `src/backend/app.py` | `_resume_batches`, `_discard` | Listing or reading the batches failing during a sweep, and a stored file that can't be removed after a failed upload. |
+| `src/backend/app.py` | `export` | The text and Markdown export of a batch one of whose files failed. |
+| `src/backend/app.py` | module level | The forkserver preload (Linux only, so it counts as missed on Windows) and the mount of the built frontend, which exists only in the Docker image (CI's `build` job checks it answers). |
+| `src/backend/leases.py` | `renew`, `release` | A storage error while renewing or releasing (a claim's is tested). |
+| `src/backend/storage.py` | `GcsStorage` | `put`, `put_file`, `list_prefix`, `put_json`, `get_json` against a real bucket. No test touches GCS; the faked bucket covers `get`, `delete` and the conditional write. Also `make_storage` choosing GCS, and `LocalStorage.list_prefix` under a missing parent. |
+| `src/backend/openapi.py` | `__main__` | The command that rewrites `openapi.yaml`; the test checks its output. |
+
+### What is not measured
+
+- Lines that run only inside the detector's child process. Coverage is recorded in the test
+  process alone, so the child's entry point in `src/backend/detection.py` counts as missed
+  although `test_detect.py` and `test_system.py` run it. The detection logic itself is counted,
+  because most of `test_detect.py` calls it in-process.
+- The pipeline (`src/pipeline/`) and the labelling tools (`src/labeling/`). They have their own
+  suites in `tests/pipeline/` and `tests/labeling/`, which run in the same command but are left
+  out of the number, so that it describes the application the user runs. The training stages'
+  suites run in CI in their own environments.
+- The frontend. Its tests run in CI, with no coverage measurement.

@@ -225,12 +225,16 @@ or 2 with the reason when it refuses.
 | `printed` | `src/pipeline/printed/Dockerfile`, 481 MB | the default, `python -m pipeline.printed --out /data/printed` | 10,333 files, 42 MB | about 10 s |
 | `printtrain` | `printed`'s | `python -m pipeline.printtrain --out /data/printtrain` | 16,634 files, 68 MB | about 8 s |
 | `train` | `src/pipeline/train/Dockerfile`, 1.43 GB | the default, `python -m pipeline.train --in /data/hwg --printed /data/printed --print-train /data/printtrain --out /data/train` | 9 files, 1.3 MB | 3.3 minutes at a 1.9 GB peak, on CPU |
+| `gate` | `train`'s | `python -m pipeline.train.gate --in /data/train --out /data/gate` | `gate.json` and `manifest.json`, and on a pass `model/` (the ONNX and its meta) | under a second |
 
 - **Images:** build each from the repo root for amd64, `docker build --platform linux/amd64 -f
   src/pipeline/<stage>/Dockerfile .`. Beside the app's image,
   `us-central1-docker.pkg.dev/ac215-group8/climate-data-rescue/pipeline-<stage>:<sha>` fits.
 - **Order:** `hwg`, `printed` and `printtrain` need no input and can run in parallel; `train` needs
-  all three.
+  all three, and `gate` needs `train`. On Vertex the step wrapper uploads `gate.json` beside the
+  run's tars and publishes a model the gate passed to
+  `gs://ac215-group8-pipeline-data/models/strikenet/<run>/`, `gate.json` last, creating each file
+  and never replacing one (README, "Model validation gate").
 - **Network:** `hwg` downloads its zip from zenodo.org over HTTPS, and a refused, broken or stalled
   download (no bytes for 60 s) exits 2, so a rerun is the fix. `printed` and `printtrain` need no
   network, and `train` only reaches W&B.
@@ -243,7 +247,7 @@ or 2 with the reason when it refuses.
   `train`, so it logs online: Vertex can't inject a secret as an environment variable, so the
   submit script reads the key from Secret Manager and passes it. Without the key, `train` logs
   offline into `/data/train/wandb/`. `WANDB_ENTITY` and `WANDB_PROJECT` override the team's.
-- **Exit codes:** 0 is done, and for `train` whatever its verdict. 2 is a refusal, and the last log
+- **Exit codes:** 0 is done, and for `train` and `gate` whatever the verdict. 2 is a refusal, and the last log
   line says why. Anything else is a bug.
 - **What it shows:** `train`'s defaults are recipe 2, so the run is recipe 2's verdict run again.
   Its numbers go beside the Mac run's in
@@ -263,7 +267,7 @@ python); it runs the stage's own command unchanged on local disk, then moves the
 one tar, `gs://ac215-group8-pipeline-data/training/<run>/<stage>.tar`, and `train` fetches its
 three inputs the same way, manifests included. `train` runs as a Vertex custom job
 (`CustomTrainingJobOp`) on an `e2-standard-4`; the data stages are pipeline steps with the same
-limits. Nothing is cached, so every submit runs all four.
+limits, and `gate` runs from `train`'s image. Nothing is cached, so every submit runs all five.
 
 ```bash
 # 1. The three images, built by Cloud Build for amd64 and tagged by commit (about 10 minutes)
