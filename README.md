@@ -301,8 +301,28 @@ KFP pipeline, a submit script and the step wrapper that moves each stage's folde
 (`gs://ac215-group8-pipeline-data/training/<run>/`). Details, and what the run showed, are in
 [the pipeline README](src/pipeline/README.md#the-training-stages-on-vertex-ai).
 
+**Automated retraining.** A run starts on its own
+([`.github/workflows/retrain.yaml`](.github/workflows/retrain.yaml)) on a push to `main` that
+touches the training stages, the Vertex pipeline or the files that define the training data; a
+change to documents alone, or to `data/ingest.dvc` (Z0's pages, a test set), starts nothing. The
+workflow builds the stage images for the commit with Cloud Build, submits the pipeline as run
+`<date>-<short sha>-<run number>` and waits for it, then reads the run's `gate.json` and writes
+the verdict and each clause to the workflow run's summary on GitHub. The verdict is also in the
+bucket, at `gs://ac215-group8-pipeline-data/training/<run>/gate.json`. A rejection leaves the job
+green, since it is the gate's result; the job fails only if the build or the pipeline fails. Runs
+do not overlap: a second waits for the first. One takes about 30 minutes, about 10 for the images
+and 20 for the pipeline. No run releases a model to the app
+([Model validation gate](#model-validation-gate)). To start one by hand:
+
 ```bash
-# Images for HEAD, built by Cloud Build (a few minutes)
+gh workflow run retrain.yaml                              # a full run of main
+gh workflow run retrain.yaml -f train_args="--steps 0"    # a smoke run: trains nothing
+```
+
+The commands below remain for a run from a laptop:
+
+```bash
+# Images for HEAD, built by Cloud Build (about 10 minutes)
 gcloud builds submit --config src/pipeline/vertex/cloudbuild.yaml \
     --substitutions _TAG=$(git rev-parse HEAD) --project ac215-group8 .
 # A smoke run (train --steps 0 scores the shipped model alone), then the run itself
@@ -360,11 +380,13 @@ published a model before is refused. To run the gate locally on a `train` output
 uv run --project src/pipeline/train python -m src.pipeline.train.gate --in data/train --out data/gate
 ```
 
-**From a passed model to the app.** A passed model ships as a release of
+**From a passed model to the app.** Runs start on their own when the pipeline code or the training
+data changes ([Training on Vertex AI](#training-on-vertex-ai)), and each ends at the gate, but no
+run releases a model. A passed model ships as a release of
 `pdf-strikethrough-detect`. Bumping the pin in `pyproject.toml` and merging to `main` deploys it,
 since CI deploys every merge. The release is the one manual step, on purpose: HWG's validation
 writers and `printed` have already judged earlier models (see "Held-out data" in `CLAUDE.md`).
-So a rerun that passes is not yet evidence of a better model, and a person checks it first on
+So a run that passes is not yet evidence of a better model, and a person checks it first on
 writers no model has been judged on.
 
 **Last verdict.** Recipe 2's model (11/4) failed one clause. It caught 345 of `written`'s 384 real

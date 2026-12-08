@@ -240,19 +240,21 @@ or 2 with the reason when it refuses.
   network, and `train` only reaches W&B.
 - **Folders:** a stage builds its `--out` in a temporary folder and renames it into place, which
   Vertex's `/gcs/` mount may refuse. Run each step on local disk and copy its folder to and from
-  `gs://ac215-group8-pipeline-data/training/<stage>/`. Copy `train`'s inputs whole, manifests
-  included: it checks every crop against the hash its stage recorded, and that `printtrain` left out
-  this check's crops.
+  GCS as one tar, `gs://ac215-group8-pipeline-data/training/<run>/<stage>.tar`, as the step
+  wrapper does. Copy `train`'s inputs whole, manifests included: it checks every crop against the
+  hash its stage recorded, and that `printtrain` left out this check's crops.
 - **Environment:** `GIT_COMMIT` on every step, since the manifests record it. `WANDB_API_KEY` on
   `train`, so it logs online: Vertex can't inject a secret as an environment variable, so the
   submit script reads the key from Secret Manager and passes it. Without the key, `train` logs
   offline into `/data/train/wandb/`. `WANDB_ENTITY` and `WANDB_PROJECT` override the team's.
 - **Exit codes:** 0 is done, and for `train` and `gate` whatever the verdict. 2 is a refusal, and the last log
   line says why. Anything else is a bug.
-- **What it shows:** `train`'s defaults are recipe 2, so the run is recipe 2's verdict run again.
-  Its numbers go beside the Mac run's in
-  [the experiment log](../../experiments/2026-11-04-fine-tune.md) and decide nothing, so it runs
-  once, and again only after a crash before `metrics.json` is written. Expect small differences:
+- **What it shows:** `train`'s defaults are recipe 2, so MS3's evidence run was recipe 2's verdict
+  run again. Its numbers go beside the Mac run's in
+  [the experiment log](../../experiments/2026-11-04-fine-tune.md) and decided nothing. Since MS5 a
+  run also starts on its own when the pipeline code or the training data changes
+  (`.github/workflows/retrain.yaml`). Every run ends at the gate, and no run decides a release on
+  its own (README, "Model validation gate"). Expect small differences between runs:
   torch's thread count, recorded under `torch` in the manifest, and the CPU's maths kernels reach
   the weights; some CPUs grey a few of `hwg`'s crops a level apart; and amd64 rasterizes 6 of
   `printtrain`'s differently. The pixel hashes in `crops.jsonl` record which crops a run used.
@@ -274,7 +276,7 @@ limits, and `gate` runs from `train`'s image. Nothing is cached, so every submit
 gcloud builds submit --config src/pipeline/vertex/cloudbuild.yaml \
     --substitutions _TAG=$(git rev-parse HEAD) --project ac215-group8 .
 
-# 2. A smoke run: train --steps 0 scores the shipped model alone (ROADMAP allows no other flag)
+# 2. A smoke run: train --steps 0 scores the shipped model alone
 uv run --project src/pipeline/vertex python -m src.pipeline.vertex.submit --train-args "--steps 0" --wait
 
 # 3. The run itself, recipe 2 at train's defaults
@@ -293,6 +295,15 @@ URL under `wandb`) can be read without the tar:
 ```bash
 gsutil cat gs://ac215-group8-pipeline-data/training/<run>/train/manifest.json
 ```
+
+The same build and submit run in CI as `.github/workflows/retrain.yaml`, on a push to `main` that
+touches the training stages or the files that define their data, or by hand with
+`gh workflow run retrain.yaml` (`-f train_args="--steps 0"` for a smoke run). There the run is
+named `<date>-<short sha>-<run number>`, so two runs of one commit never share a name: a published
+model is never replaced, so a second publish under one name is refused. The workflow waits for the
+run, then writes the verdict and each clause from `training/<run>/gate.json` to its summary on
+GitHub. `tests/test_retrain_trigger.py` holds the workflow's path list to what the stage
+Dockerfiles copy.
 
 The service account needs `roles/aiplatform.user` and `roles/artifactregistry.reader` on the
 project, `roles/storage.objectAdmin` on the pipeline bucket and `roles/iam.serviceAccountUser` on

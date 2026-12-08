@@ -93,6 +93,19 @@ def test_train_output_also_goes_up_unpacked_without_wandb(tmp_path):
     assert sorted(bucket.store) == ["training/r/train.tar", "training/r/train/metrics.json"]
 
 
+def test_a_link_out_of_the_folder_is_left_out_so_the_next_step_can_unpack(tmp_path):
+    out = tmp_path / "train"
+    (out / "wandb" / "run" / "logs").mkdir(parents=True)
+    (out / "wandb" / "run" / "logs" / "debug.log").write_text("log")
+    (out / "wandb" / "run" / "logs" / "debug-core.log").symlink_to("/root/.cache/wandb/core.log")
+    (out / "metrics.json").write_text("{}")
+    step.pack(out, tmp_path / "train.tar")
+    step.unpack(tmp_path / "train.tar", tmp_path / "data")
+    logs = tmp_path / "data" / "train" / "wandb" / "run" / "logs"
+    assert sorted(p.name for p in logs.iterdir()) == ["debug.log"]
+    assert (tmp_path / "data" / "train" / "metrics.json").read_text() == "{}"
+
+
 def gate_output(tmp_path, passed: bool):
     out = tmp_path / "gate"
     out.mkdir()

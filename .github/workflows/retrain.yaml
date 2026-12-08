@@ -1,0 +1,104 @@
+name: Retrain
+
+# Starts a training run on Vertex AI when the training data or the pipeline code changes on main.
+# The run ends at the gate (src/pipeline/train/gate.py), which publishes the model to
+# gs://ac215-group8-pipeline-data/models/strikenet/<run>/ only if it beats the shipped one.
+# Nothing here releases a model to the app: that stays a person's step (README, "Model validation
+# gate"), since the gate judges on validation data earlier models were already judged on.
+on:
+  push:
+    branches: [main]
+    paths:
+      # The stages the run is made of, with the files that define their data inside them: HWG's
+      # source, checksum and split (hwg/), the generator and its seeds (printed/), the held-out
+      # writers (train/). tests/test_retrain_trigger.py checks this list against the images.
+      - "src/pipeline/hwg/**"
+      - "src/pipeline/printed/**"
+      - "src/pipeline/printtrain/**"
+      - "src/pipeline/train/**"
+      - "src/pipeline/vertex/**"
+      - "src/pipeline/__init__.py"
+      - "src/pipeline/common.py"
+      - "src/pipeline/tracking.py"
+      # Training data tracked with DVC, when there is some. data/ingest.dvc is Z0's pages, a test
+      # set no training stage reads.
+      - "data/*.dvc"
+      - "!data/ingest.dvc"
+      - ".github/workflows/retrain.yaml"
+      - "!**/*.md"
+  workflow_dispatch:
+    inputs:
+      train_args:
+        description: 'Extra arguments for train, e.g. "--steps 0" for a smoke run'
+        default: ""
+
+concurrency:
+  group: retrain
+  cancel-in-progress: false
+
+jobs:
+  retrain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    env:
+      PROJECT: ac215-group8
+      BUCKET: ac215-group8-pipeline-data
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "latest"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          allow-prereleases: true
+
+      # Vertex refuses a run whose images don't exist, so they are built for this commit first.
+      - name: Build the stage images
+        run: |
+          gcloud builds submit --config src/pipeline/vertex/cloudbuild.yaml \
+            --substitutions "_TAG=$GITHUB_SHA" --project "$PROJECT" .
+
+      # The run number keeps two runs of one commit apart: a published model is never replaced,
+      # so a second run under the same name would be refused at the end.
+      - name: Run the pipeline
+        id: run
+        env:
+          TRAIN_ARGS: ${{ inputs.train_args }}
+        run: |
+          RUN="$(date -u +%Y-%m-%d)-${GITHUB_SHA::7}-${GITHUB_RUN_NUMBER}"
+          echo "run=$RUN" >> "$GITHUB_OUTPUT"
+          uv run --locked --project src/pipeline/vertex python -m src.pipeline.vertex.submit \
+            --tag "$GITHUB_SHA" --run "$RUN" --train-args "$TRAIN_ARGS" --wait
+
+      # A rejection is the gate doing its job, so it leaves the job green and says so here.
+      - name: Gate verdict
+        env:
+          RUN: ${{ steps.run.outputs.run }}
+        run: |
+          gsutil cat "gs://$BUCKET/training/$RUN/gate.json" > gate.json
+          {
+            echo "## Retraining run \`$RUN\`: $(jq -r 'if .passed then "passed the gate" else "rejected by the gate" end' gate.json)"
+            echo
+            jq -r '.reason' gate.json
+            echo
+            echo "| Clause | Holds |"
+            echo "|---|---|"
+            jq -r '.clauses | to_entries[] | "| \(.key) | \(.value) |"' gate.json
+            echo
+            if [ "$(jq -r '.passed' gate.json)" = true ]; then
+              echo "Published to \`gs://$BUCKET/models/strikenet/$RUN/\`. It reaches the app only through a release of the package, after a check on writers no model has been judged on."
+            else
+              echo "Nothing was published; the app keeps the shipped model."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
