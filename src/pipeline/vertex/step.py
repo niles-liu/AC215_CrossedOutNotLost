@@ -78,9 +78,17 @@ def split_gs(url: str) -> tuple[str, str]:
     return bucket, prefix.rstrip("/")
 
 
+def _portable(member: tarfile.TarInfo) -> tarfile.TarInfo | None:
+    """Leaves out a link to an absolute path, which the next step's unpack refuses and which
+    points at nothing there: W&B's run folder holds one, to a log in the container's cache."""
+    if (member.issym() or member.islnk()) and member.linkname.startswith("/"):
+        return None
+    return member
+
+
 def pack(folder: Path, tar_path: Path) -> None:
     with tarfile.open(tar_path, "w") as tar:
-        tar.add(folder, arcname=folder.name)
+        tar.add(folder, arcname=folder.name, filter=_portable)
 
 
 def unpack(tar_path: Path, into: Path) -> None:

@@ -30,6 +30,9 @@ on every pull request and every push to `main` ([What CI runs](#what-ci-runs)).
   app generates.
 - **Experiment tracking** (`tests/test_tracking.py`): the W&B entity, project and offline mode that
   `src/pipeline/tracking.py` chooses from the environment.
+- **Retraining trigger** (`tests/test_retrain_trigger.py`): three tests on the paths that start
+  `.github/workflows/retrain.yaml`: every source a stage image copies is watched, the Cloud Build
+  config the workflow runs is watched, and documents and Z0's pointer file start nothing.
 - **Pipeline stages** (`tests/pipeline/`): each stage's logic on small made-up inputs: cell
   finding (`test_cells.py`), manifests and checksums (`test_common.py`), ingest, the Z0 metrics,
   the `hwg`, `printed` and `train` data stages, the training loop (`test_train.py`), the gate after
@@ -140,7 +143,7 @@ that the API tests import. It needs [uv](https://docs.astral.sh/uv/) only; uv do
 uv run pytest
 ```
 
-About 30 seconds in CI. As of 12/7 it ends `260 passed, 18 skipped`; the skips are the ones listed
+About 30 seconds in CI. As of 12/7 it ends `263 passed, 18 skipped`; the skips are the ones listed
 under [Tests that skip](#tests-that-skip). On Windows up to three pipeline tests fail (line
 endings change a pinned hash, and a symlink and a temporary-folder permission behave
 differently); CI runs on Linux.
@@ -246,6 +249,12 @@ and every push to `main`. Each job's result shows as a check on the pull request
 | `lint-and-build-frontend` | `pnpm install --frozen-lockfile`; Biome (`pnpm lint`); Vitest (`pnpm test`); `pnpm build`, on Node 22 |
 | `build` | After both jobs above pass: `docker compose up --build --wait app`, then `curl` on `/health` and `/`; the container's logs are printed if it fails |
 | `deploy` | On a push to `main` only, after `build`: builds and pushes the image and applies `cloudrun/service.yaml` to Cloud Run |
+
+A second workflow, `Retrain`
+([`.github/workflows/retrain.yaml`](../.github/workflows/retrain.yaml)), is not a test job. On a push to `main` that touches the training stages or the files that define
+their data, or when started by hand, it builds the stage images, runs the training pipeline on
+Vertex AI and writes the gate's verdict to its run's summary. It fails only if the build or the
+pipeline fails; a model the gate rejects leaves it green.
 
 **Where the coverage report is.** Open the workflow run from the pull request's checks or the
 repository's Actions tab:

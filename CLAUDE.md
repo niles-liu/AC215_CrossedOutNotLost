@@ -30,6 +30,7 @@ Application repo (not a publishable Python package). Python 3.14+, managed with 
 - Images: `gcloud builds submit --config src/pipeline/vertex/cloudbuild.yaml --substitutions _TAG=$(git rev-parse HEAD) .`
 - Submit: `uv run --project src/pipeline/vertex python -m src.pipeline.vertex.submit [--train-args "--steps 0"] [--wait]`
 - Test: `uv run --project src/pipeline/vertex pytest tests/pipeline/test_vertex.py`
+- Automatic: `.github/workflows/retrain.yaml` builds and submits on a push to main that touches the training stages or their data files; by hand, `gh workflow run retrain.yaml [-f train_args="--steps 0"]`
 
 ## Dependency groups
 
@@ -85,6 +86,11 @@ were judged on them, and recipe 3's plan made it the last attempt, so no new mod
 them (`experiments/2026-11-04-fine-tune.md`). A new fine-tune needs writers no model has been
 judged on.
 
+The retraining workflow's runs (`.github/workflows/retrain.yaml`) are judged by the gate on those
+same spent sets, so a pass there chooses nothing. A model the gate publishes is released only
+after a person checks it on writers no model has been judged on. Nothing releases one
+automatically.
+
 Z0's 40 pages are a test set too: from 10/27 nothing is trained, tuned or selected on them.
 
 ## Environment variables
@@ -107,7 +113,7 @@ runs log offline) and log to team `wilpappi-harvard-university` (in the
   local run commands in `src/pipeline/README.md`
 - `DATA_DIR` env var overrides the data mount (default `./data`); set it when Docker can't access the project dir
 - DVC tracks `data/ingest/` with GCS remote `gs://ac215-group8-pipeline-data`; push with `uv run dvc push`
-- MS3's Vertex evidence run ran the training stages unchanged: what each step needs, and what was checked in their images, is in `src/pipeline/README.md`'s "The training stages on Vertex AI". It reran recipe 2 once and decided nothing
+- MS3's Vertex evidence run ran the training stages unchanged: what each step needs, and what was checked in their images, is in `src/pipeline/README.md`'s "The training stages on Vertex AI". It reran recipe 2 once and decided nothing; later runs start from the retraining workflow and decide no release either
 
 ## Deployment
 
@@ -122,7 +128,11 @@ runs log offline) and log to team `wilpappi-harvard-university` (in the
   and service account if missing, applies the spec with the image pinned to HEAD)
 - CI/CD: GitHub Actions (`.github/workflows/ci.yaml`) — lint, test with coverage (fails under 70%), build and start the app with compose on PRs; on push to main,
   builds, pushes and applies `cloudrun/service.yaml` with the image pinned to the commit
-- CI deploy requires `GCP_SA_KEY` GitHub secret (the service account JSON contents)
+- Retraining: `.github/workflows/retrain.yaml` — on a push to main that touches the training
+  stages or their data files (or by hand), builds the stage images, runs the Vertex pipeline and
+  reports the gate's verdict in the run's summary; a rejection leaves the job green, and no run
+  releases a model
+- CI deploy and the retraining workflow require `GCP_SA_KEY` GitHub secret (the service account JSON contents)
 - Secrets go in Secret Manager (`climate-data-rescue-api-keys`, `wandb-api-key`), non-sensitive
   config as env in `cloudrun/service.yaml`
 - Deploy deps are in the `deploy` group — never install `dev` in production images
