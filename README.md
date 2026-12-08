@@ -20,7 +20,9 @@ MS3's fine-tune did not pass ([its results](experiments/2026-11-04-fine-tune.md)
   commands and the log in [Scaling](#scaling).
 - **Replicas share batches:** a lease per batch decides which replica runs it, so any number of
   them can serve one bucket.
-- **Retraining gate:** a trained model is published only if it beats the shipped one. See
+- **Retraining:** a training run starts on its own when the pipeline code or the training data
+  changes, and its model is published only if it passes the gate against the shipped one. See
+  [Training on Vertex AI](#training-on-vertex-ai) and
   [Model validation gate](#model-validation-gate).
 
 ## Changes since MS3
