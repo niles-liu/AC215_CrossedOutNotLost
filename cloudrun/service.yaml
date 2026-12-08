@@ -18,6 +18,10 @@ spec:
         # gen2 is a full Linux kernel, which the detection child processes (forkserver) rely on.
         run.googleapis.com/execution-environment: gen2
         run.googleapis.com/startup-cpu-boost: "true"
+        # Batches run after the upload request has answered, and the instance may claim one a
+        # GKE pod queued (both read the same bucket). Throttled between requests, it would hold
+        # the batch's lease without running it.
+        run.googleapis.com/cpu-throttling: "false"
     spec:
       # Writes uploads to the bucket and reads the API key; deploy.sh grants both.
       serviceAccountName: climate-data-rescue-run@ac215-group8.iam.gserviceaccount.com
