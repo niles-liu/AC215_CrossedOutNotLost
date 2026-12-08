@@ -200,7 +200,7 @@ AC215_CrossedOutNotLost/
   docker-compose.yml      # The app (`up --build app`) and the data pipeline's four stages
   docs/design.md          # Application design document
   docs/testing.md         # Testing strategy, tools and how to run each suite
-  docs/evidence/          # The scaling demo's log, and MS3's W&B run and Cloud Run curl
+  docs/evidence/          # The scaling demo's log and screenshot, and MS3's W&B run and Cloud Run curl
   docs/slides/            # Milestone presentation decks (Beamer), one folder per milestone
   experiments/            # Experiment logs: Z0, and the fine-tune's results and decisions
   k8s/                    # The GKE manifests, what deploy.sh and CI apply to the cluster
@@ -480,6 +480,8 @@ kubectl get events --sort-by=.lastTimestamp | grep -E 'Scaled|Killing'
 these commands on 12/8. Two replicas became four in 11 s; eight one-page batches uploaded at once
 were all ready 100 s later, five run by the four pods and three by the Cloud Run instance; the
 deployment then went down to one replica, kept answering `/health`, and back to two.
+The screenshot [`gke-scaling.png`](docs/evidence/gke-scaling.png) shows a second, shorter pass:
+two replicas to four and back to two, with `/health` answering after.
 
 The next deploy puts the count back to the two in
 `k8s/deployment.yaml`.

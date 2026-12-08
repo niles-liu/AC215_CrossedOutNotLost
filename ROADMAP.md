@@ -16,14 +16,10 @@ the video shows the final app.
 
 ## Wilson: repo
 
-- **Kubernetes** (by Sun 12/6; Niles takes it over if the app is not serving from the cluster by
-  then): the app deployed to a GKE cluster, and CI deploying to it on every merge to `main`.
-  Whether Cloud Run stays as well is your call; the showcase needs one public URL for its QR code.
-- **Scaling demo** (by Tue 12/8, after the batch lease): replicas scaled up and back down by hand,
-  with the commands and screenshots or logs in the repo, linked from README.
-- **Automated retraining** (by Wed 12/9): a pipeline run starts on its own when the training data
-  or the pipeline code changes, and its model goes through the gate.
-- **README Deployment section** rewritten for the cluster: setup, deploy and scaling.
+- **QR code URL** (before Mon 12/14, with Niles): the cluster serves plain HTTP at
+  `http://35.255.117.249`, which phones mark "not secure"; Cloud Run's HTTPS URL is the other choice.
+- **After grading**: delete the Cloud Run service (kept beside the cluster until 12/15) and, once
+  the grade is in, the cluster.
 
 ## Vivian: video and blog
 

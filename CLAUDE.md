@@ -57,7 +57,7 @@ Add deps with `uv add <pkg>` (core) or `uv add --group <group> <pkg>`.
 - `cloudrun/` — the Cloud Run service spec (`service.yaml`), what `deploy.sh` and CI apply
 - `k8s/` — the GKE manifests (kustomize), what `deploy.sh` and CI apply to the cluster `climate-data-rescue`
 - `docs/design.md`, `docs/testing.md` — MS4's application design document and test documentation
-- `docs/evidence/` — the scaling demo's log (`gke-scaling.txt`) and MS3's screenshots (the W&B run, a curl against Cloud Run), linked from README
+- `docs/evidence/` — the scaling demo's log and screenshot (`gke-scaling.txt`, `.png`) and MS3's screenshots (the W&B run, a curl against Cloud Run), linked from README
 - `tests/` — pytest test suite (`test_system.py` is the system test: upload, review, export)
 - `milestone-guidelines/` — AC215 course requirements (read-only reference)
 - `ROADMAP.md` — open work for the current milestone, by owner; a finished item's decisions and results move to `experiments/`
