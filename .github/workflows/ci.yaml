@@ -137,6 +137,28 @@ jobs:
           docker build -t "$IMAGE" .
           docker push "$IMAGE"
 
+      # With a service-account key, gcloud crashes inside gke-gcloud-auth-plugin
+      # ('Credentials' object has no attribute 'private_key_id'); this action writes a
+      # kubeconfig with a token instead, so kubectl never calls gcloud.
+      - uses: google-github-actions/get-gke-credentials@v2
+        with:
+          cluster_name: climate-data-rescue
+          location: us-central1-a
+          project_id: ac215-group8
+
+      - name: Deploy to GKE
+        # Applies all of k8s/, so resources and config reach the cluster, with the image pinned
+        # to this commit (the manifest's :latest is never pushed by CI). That includes the
+        # replica count: a deploy puts back the manifest's two after a scale by hand.
+        run: |
+          kubectl kustomize k8s/ \
+            | sed "s#climate-data-rescue/app:latest#climate-data-rescue/app:${{ github.sha }}#" \
+            | kubectl apply -f -
+          kubectl rollout status deployment/climate-data-rescue --timeout=300s
+          IP="$(kubectl get svc climate-data-rescue -o jsonpath='{.status.loadBalancer.ingress[0].ip}')"
+          # The load balancer refuses connections for a few seconds after the pods change.
+          curl -fsS --retry 12 --retry-delay 10 --retry-all-errors "http://$IP/health"
+
       - name: Deploy to Cloud Run
         env:
           IMAGE: us-central1-docker.pkg.dev/ac215-group8/climate-data-rescue/app:${{ github.sha }}
