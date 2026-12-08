@@ -20,7 +20,21 @@
                     }
                   }
                 },
-                "plotType": "LINE"
+                "plotType": "LINE",
+                "legendTemplate": "Cloud Run errors"
+              },
+              {
+                "timeSeriesQuery": {
+                  "timeSeriesFilter": {
+                    "filter": "resource.type=\"k8s_container\" AND resource.labels.container_name=\"climate-data-rescue\" AND metric.type=\"logging.googleapis.com/user/api-error-rate\"",
+                    "aggregation": {
+                      "alignmentPeriod": "60s",
+                      "perSeriesAligner": "ALIGN_RATE"
+                    }
+                  }
+                },
+                "plotType": "LINE",
+                "legendTemplate": "GKE errors"
               }
             ],
             "yAxis": {
@@ -48,7 +62,7 @@
                   }
                 },
                 "plotType": "LINE",
-                "legendTemplate": "p50"
+                "legendTemplate": "Cloud Run p50"
               },
               {
                 "timeSeriesQuery": {
@@ -61,7 +75,33 @@
                   }
                 },
                 "plotType": "LINE",
-                "legendTemplate": "p95"
+                "legendTemplate": "Cloud Run p95"
+              },
+              {
+                "timeSeriesQuery": {
+                  "timeSeriesFilter": {
+                    "filter": "resource.type=\"k8s_container\" AND resource.labels.container_name=\"climate-data-rescue\" AND metric.type=\"logging.googleapis.com/user/api-latency\"",
+                    "aggregation": {
+                      "alignmentPeriod": "60s",
+                      "perSeriesAligner": "ALIGN_PERCENTILE_50"
+                    }
+                  }
+                },
+                "plotType": "LINE",
+                "legendTemplate": "GKE p50"
+              },
+              {
+                "timeSeriesQuery": {
+                  "timeSeriesFilter": {
+                    "filter": "resource.type=\"k8s_container\" AND resource.labels.container_name=\"climate-data-rescue\" AND metric.type=\"logging.googleapis.com/user/api-latency\"",
+                    "aggregation": {
+                      "alignmentPeriod": "60s",
+                      "perSeriesAligner": "ALIGN_PERCENTILE_95"
+                    }
+                  }
+                },
+                "plotType": "LINE",
+                "legendTemplate": "GKE p95"
               }
             ],
             "yAxis": {
@@ -75,7 +115,7 @@
         "width": 6,
         "height": 4,
         "widget": {
-          "title": "Container CPU Utilization (p95)",
+          "title": "Cloud Run: Container CPU Utilization (p95)",
           "xyChart": {
             "dataSets": [
               {
@@ -103,7 +143,7 @@
         "width": 6,
         "height": 4,
         "widget": {
-          "title": "Container Memory Utilization (p95)",
+          "title": "Cloud Run: Container Memory Utilization (p95)",
           "xyChart": {
             "dataSets": [
               {
@@ -121,6 +161,69 @@
             ],
             "yAxis": {
               "label": "fraction of the limit"
+            }
+          }
+        }
+      },
+      {
+        "yPos": 8,
+        "width": 6,
+        "height": 4,
+        "widget": {
+          "title": "GKE: Container CPU (fraction of the 1 vCPU limit, per pod)",
+          "xyChart": {
+            "dataSets": [
+              {
+                "timeSeriesQuery": {
+                  "timeSeriesFilter": {
+                    "filter": "resource.type=\"k8s_container\" AND resource.labels.container_name=\"climate-data-rescue\" AND metric.type=\"kubernetes.io/container/cpu/limit_utilization\"",
+                    "aggregation": {
+                      "alignmentPeriod": "60s",
+                      "perSeriesAligner": "ALIGN_MEAN",
+                      "crossSeriesReducer": "REDUCE_MAX",
+                      "groupByFields": [
+                        "resource.label.pod_name"
+                      ]
+                    }
+                  }
+                },
+                "plotType": "LINE"
+              }
+            ],
+            "yAxis": {
+              "label": "fraction of limit"
+            }
+          }
+        }
+      },
+      {
+        "xPos": 6,
+        "yPos": 8,
+        "width": 6,
+        "height": 4,
+        "widget": {
+          "title": "GKE: Container Memory (fraction of the 2 GiB limit, per pod)",
+          "xyChart": {
+            "dataSets": [
+              {
+                "timeSeriesQuery": {
+                  "timeSeriesFilter": {
+                    "filter": "resource.type=\"k8s_container\" AND resource.labels.container_name=\"climate-data-rescue\" AND metric.type=\"kubernetes.io/container/memory/limit_utilization\" AND metric.labels.memory_type=\"non-evictable\"",
+                    "aggregation": {
+                      "alignmentPeriod": "60s",
+                      "perSeriesAligner": "ALIGN_MEAN",
+                      "crossSeriesReducer": "REDUCE_MAX",
+                      "groupByFields": [
+                        "resource.label.pod_name"
+                      ]
+                    }
+                  }
+                },
+                "plotType": "LINE"
+              }
+            ],
+            "yAxis": {
+              "label": "fraction of limit"
             }
           }
         }

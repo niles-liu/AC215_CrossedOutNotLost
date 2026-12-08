@@ -156,7 +156,8 @@ jobs:
             | kubectl apply -f -
           kubectl rollout status deployment/climate-data-rescue --timeout=300s
           IP="$(kubectl get svc climate-data-rescue -o jsonpath='{.status.loadBalancer.ingress[0].ip}')"
-          curl -fsS "http://$IP/health"
+          # The load balancer refuses connections for a few seconds after the pods change.
+          curl -fsS --retry 12 --retry-delay 10 --retry-all-errors "http://$IP/health"
 
       - name: Deploy to Cloud Run
         env:

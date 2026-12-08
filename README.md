@@ -11,6 +11,20 @@ A gate after training lets a model through only if it beats the shipped one, and
 passes reaches the app as a package release ([Model validation gate](#model-validation-gate)).
 MS3's fine-tune did not pass ([its results](experiments/2026-11-04-fine-tune.md)).
 
+## Changes since MS4
+
+- **Kubernetes:** the app serves from a GKE cluster at `http://35.255.117.249`, two replicas on
+  two nodes, deployed by CI on every merge to `main`. Cloud Run stays beside it until 12/15, on
+  the same uploads bucket. See [Deployment](#deployment).
+- **Scaling:** replicas scaled from two to four under load and back down by hand, with the
+  commands and the log in [Scaling](#scaling).
+- **Replicas share batches:** a lease per batch decides which replica runs it, so any number of
+  them can serve one bucket.
+- **Retraining:** a training run starts on its own when the pipeline code or the training data
+  changes, and its model is published only if it passes the gate against the shipped one. See
+  [Training on Vertex AI](#training-on-vertex-ai) and
+  [Model validation gate](#model-validation-gate).
+
 ## Changes since MS3
 
 - **Review flow:** the app now takes a user from upload to export. The Batches tab uploads scans
@@ -169,7 +183,9 @@ The first runs the backend suite, the system test included, and prints coverage 
 Copy `.env.example` to `.env` and fill it in; `.env` is git-ignored. Credential files, such as a
 GCP service-account JSON, go in a `secrets/` folder beside the repo, never inside it. In
 production, secrets go in Secret Manager (`climate-data-rescue-api-keys`, `wandb-api-key`) and
-other settings as environment variables in `cloudrun/service.yaml`.
+other settings as environment variables in `k8s/configmap.yaml` and `cloudrun/service.yaml`.
+The cluster's copy of the API key is a Kubernetes secret that `deploy.sh` fills from Secret
+Manager.
 
 ## Project Structure
 
@@ -180,13 +196,14 @@ the application design document, [`docs/design.md`](docs/design.md).
 AC215_CrossedOutNotLost/
   benchmarks/frontier/    # Frontier-model benchmark plan
   cloudrun/               # Cloud Run service spec, what deploy.sh and CI apply
+  deploy.sh               # One-command deploy to the GKE cluster and Cloud Run
   docker-compose.yml      # The app (`up --build app`) and the data pipeline's four stages
   docs/design.md          # Application design document
   docs/testing.md         # Testing strategy, tools and how to run each suite
-  docs/evidence/          # MS3's screenshots: the W&B run, a curl against Cloud Run
+  docs/evidence/          # The scaling demo's log, and MS3's W&B run and Cloud Run curl
   docs/slides/            # Milestone presentation decks (Beamer), one folder per milestone
   experiments/            # Experiment logs: Z0, and the fine-tune's results and decisions
-  k8s/                    # MS2's GKE manifests, retired 11/9 (Cloud Run serves the API)
+  k8s/                    # The GKE manifests, what deploy.sh and CI apply to the cluster
   milestone-guidelines/   # AC215 course milestone requirements
   model/                  # Shared Pydantic schemas (metrics, detection, review contract)
   samples/                # One-page pipeline run artifacts
@@ -201,9 +218,10 @@ AC215_CrossedOutNotLost/
 
 ## API
 
-The backend exposes a REST API for strikethrough detection and review, served from Cloud Run at
-`https://climate-data-rescue-407207039939.us-central1.run.app` (interactive docs at `/docs`) and
-locally on port 8000. On Cloud Run, `POST /api/detect`, `POST /api/upload` and every route under
+The backend exposes a REST API for strikethrough detection and review, served from the GKE cluster
+at `http://35.255.117.249`, from Cloud Run at
+`https://climate-data-rescue-407207039939.us-central1.run.app` (interactive docs at `/docs` on
+both) and locally on port 8000. On both deployments, `POST /api/detect`, `POST /api/upload` and every route under
 `/api/batches` need an `X-API-Key` header, which the web app asks for once a session; locally none
 is needed. The key is in Secret Manager
 (`gcloud secrets versions access latest --secret climate-data-rescue-api-keys`).
@@ -214,7 +232,8 @@ service answering.
 
 ## Monitoring
 
-Structured JSON logs are shipped to Cloud Logging automatically on Cloud Run. Two log-based
+Structured JSON logs are shipped to Cloud Logging automatically, from the cluster's pods and from
+Cloud Run. Two log-based
 metrics (error rate, request latency) and a Cloud Monitoring dashboard are configured. See
 [MONITORING.md](MONITORING.md) for log access, sample queries, and dashboard setup.
 
@@ -362,34 +381,97 @@ docker build -t climate-data-rescue .
 docker run -p 8000:8000 climate-data-rescue
 ```
 
-It runs on **Cloud Run** as the service `climate-data-rescue` in `us-central1`, at
-`https://climate-data-rescue-407207039939.us-central1.run.app`. Its configuration is
-[`cloudrun/service.yaml`](cloudrun/service.yaml): 2 vCPU and 2 GiB, four concurrent requests per
-instance, a 600 s request timeout, zero to two instances, the gen2 execution environment, the
-service account `climate-data-rescue-run@` (which writes the uploads bucket) and `API_KEYS` from
-Secret Manager. The service is public; detect, upload and the review routes need the key
-([API.md](API.md)).
+The same image runs in two places, which share the uploads bucket and the API key. Detect, upload
+and the review routes need the key on both ([API.md](API.md)).
 
-One-command deploy, which also creates what is missing (the Artifact Registry repo, the bucket,
-the secret with a fresh key, the service account):
+| | GKE | Cloud Run |
+|---|---|---|
+| URL | `http://35.255.117.249` | `https://climate-data-rescue-407207039939.us-central1.run.app` |
+| Where | cluster `climate-data-rescue`, `us-central1-a`, two e2-standard-2 nodes | service `climate-data-rescue`, `us-central1` |
+| Spec | [`k8s/`](k8s/) | [`cloudrun/service.yaml`](cloudrun/service.yaml) |
+| Instances | two replicas, scaled by hand | zero to two, by load |
+| Each one | 0.25 to 1 vCPU, 1 to 2 GiB | 2 vCPU, 2 GiB, CPU between requests too |
+
+The cluster is the deployment. Cloud Run stays until 12/15 as an HTTPS address for the same app,
+and is deleted after that. Both run as the service account `climate-data-rescue-run@`, the pods
+through Workload Identity, and a batch uploaded to one may be run by the other: the
+[batch lease](docs/design.md) gives each batch to one instance.
+
+### Setup
+
+You need `gcloud` logged in as an owner of the project, `kubectl`, and `gke-gcloud-auth-plugin`
+(`gcloud components install gke-gcloud-auth-plugin`). No local Docker.
 
 ```bash
 bash deploy.sh
 ```
 
-It builds the image with Cloud Build as `app:<commit>`, applies the spec with that image and
-checks `/health`. CI does the same on every push to `main` (`.github/workflows/ci.yaml`, job
-`deploy`), so merging is a deploy. To redeploy by hand, or roll back to an earlier commit's image:
+creates whatever is missing and deploys to both:
+
+1. the Artifact Registry repo, the uploads bucket, the runtime service account and the API key
+   secret with a fresh key;
+2. the image, built by Cloud Build as `app:<commit>`;
+3. the reserved address `climate-data-rescue` and the cluster, with Workload Identity (about five
+   minutes the first time);
+4. the cluster's copy of the API key, then `k8s/` with the image pinned to the commit, a wait for
+   the rollout and a check of `/health`;
+5. the Cloud Run spec with the same image, and its `/health`.
+
+In another project, set `PROJECT_ID` at the top of `deploy.sh` and put that project's reserved
+address in `k8s/service.yaml`; the script stops and names the address if the two differ.
+
+### Deploy
+
+CI deploys every push to `main` (`.github/workflows/ci.yaml`, job `deploy`), so merging is a
+deploy: it builds and pushes `app:<commit>`, applies `k8s/` with that image, waits for the
+rollout, checks `/health`, then does the same for Cloud Run. A rollout adds one new pod and waits
+for it to be ready before stopping an old one, and a stopping pod hands its batches over.
+
+To deploy by hand, or roll back to an earlier commit's image:
 
 ```bash
+gcloud container clusters get-credentials climate-data-rescue --zone us-central1-a
 TAG=$(git rev-parse HEAD)    # or any commit CI has built
+kubectl kustomize k8s/ | sed "s#app:latest#app:$TAG#" | kubectl apply -f -
+kubectl rollout status deployment/climate-data-rescue
+kubectl rollout undo deployment/climate-data-rescue    # back to the previous rollout
+
 sed "s#app:latest#app:$TAG#" cloudrun/service.yaml \
   | gcloud run services replace - --region us-central1 --project ac215-group8
-gcloud run revisions list --service climate-data-rescue --region us-central1   # what is serving
 ```
 
-MS2's GKE deployment (`k8s/`, `http://35.232.173.5`) was retired on 11/9; the manifests stay as
-history.
+### Scaling
+
+Replicas are scaled by hand. Each replica runs one batch at a time, so more replicas finish more
+batches at once:
+
+```bash
+kubectl scale deployment/climate-data-rescue --replicas=4    # up
+kubectl rollout status deployment/climate-data-rescue
+kubectl get pods -l app=climate-data-rescue -o wide
+kubectl logs -l app=climate-data-rescue --prefix --tail=-1 | grep 'Batch processed'   # who ran what
+kubectl scale deployment/climate-data-rescue --replicas=1    # down
+kubectl get events --sort-by=.lastTimestamp | grep -E 'Scaled|Killing'
+```
+
+**Evidence:** [`docs/evidence/gke-scaling.txt`](docs/evidence/gke-scaling.txt) is the log of
+these commands on 12/8. Two replicas became four in 11 s; eight one-page batches uploaded at once
+were all ready 100 s later, five run by the four pods and three by the Cloud Run instance; the
+deployment then went down to one replica, kept answering `/health`, and back to two.
+
+The next deploy puts the count back to the two in
+`k8s/deployment.yaml`.
+
+### Teardown
+
+```bash
+gcloud container clusters delete climate-data-rescue --zone us-central1-a
+gcloud compute addresses delete climate-data-rescue --region us-central1
+gcloud run services delete climate-data-rescue --region us-central1
+```
+
+MS2's cluster (`http://35.232.173.5`) was deleted on 11/9; this one is new, from the same
+manifests.
 
 ## Known issues and limitations
 
@@ -397,6 +479,8 @@ history.
   skips detection, and a reviewer transcribes each of its pages. No fine-tune has beaten the
   shipped model ([Model validation gate](#model-validation-gate)), and a new one needs writers no
   model has been judged on.
+- **Plain HTTP on the cluster.** The cluster's address has no certificate, so browsers call it
+  not secure; Cloud Run's address is HTTPS.
 - **One detection at a time per instance.** `/api/detect` holds two requests at a time and
   answers `503` with `Retry-After` beyond that. Each batch runs on one replica, one file at a
   time: more replicas finish more batches at once, not one batch sooner.

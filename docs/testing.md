@@ -245,7 +245,7 @@ and every push to `main`. Each job's result shows as a check on the pull request
 | `lint-and-test` | `uv sync --group deploy`; ruff lint; ruff format check; mypy; **Test with coverage** (the coverage command above, failing under 70%); the coverage summary and upload; the train suite and the Vertex suite, each in its own environment |
 | `lint-and-build-frontend` | `pnpm install --frozen-lockfile`; Biome (`pnpm lint`); Vitest (`pnpm test`); `pnpm build`, on Node 22 |
 | `build` | After both jobs above pass: `docker compose up --build --wait app`, then `curl` on `/health` and `/`; the container's logs are printed if it fails |
-| `deploy` | On a push to `main` only, after `build`: builds and pushes the image and applies `cloudrun/service.yaml` to Cloud Run |
+| `deploy` | On a push to `main` only, after `build`: builds and pushes the image, applies `k8s/` to the GKE cluster and `cloudrun/service.yaml` to Cloud Run, and checks `/health` on each |
 
 **Where the coverage report is.** Open the workflow run from the pull request's checks or the
 repository's Actions tab:
