@@ -1,0 +1,114 @@
+
+# 2026-12-08T01:58:52Z  cluster climate-data-rescue (us-central1-a), app at http://35.255.117.249
+
+# Before: the manifest's two replicas
+
+$ kubectl get deployment climate-data-rescue
+NAME                  READY   UP-TO-DATE   AVAILABLE   AGE
+climate-data-rescue   2/2     2            2           19m
+
+$ kubectl get pods -l app=climate-data-rescue -o wide
+NAME                                   READY   STATUS    RESTARTS   AGE   IP           NODE                                                 NOMINATED NODE   READINESS GATES
+climate-data-rescue-6655fcf78f-6sd7x   1/1     Running   0          19m   10.68.0.4    gke-climate-data-rescue-default-pool-eac21467-hwqj   <none>           <none>
+climate-data-rescue-6655fcf78f-x4pfv   1/1     Running   0          31s   10.68.1.19   gke-climate-data-rescue-default-pool-eac21467-rhc5   <none>           <none>
+
+# Scale up to four
+
+$ kubectl scale deployment/climate-data-rescue --replicas=4
+deployment.apps/climate-data-rescue scaled
+
+$ kubectl rollout status deployment/climate-data-rescue --timeout=180s
+Waiting for deployment "climate-data-rescue" rollout to finish: 2 out of 4 new replicas have been updated...
+Waiting for deployment "climate-data-rescue" rollout to finish: 2 of 4 updated replicas are available...
+Waiting for deployment "climate-data-rescue" rollout to finish: 3 of 4 updated replicas are available...
+deployment "climate-data-rescue" successfully rolled out
+
+$ kubectl get pods -l app=climate-data-rescue -o wide
+NAME                                   READY   STATUS    RESTARTS   AGE   IP           NODE                                                 NOMINATED NODE   READINESS GATES
+climate-data-rescue-6655fcf78f-6sd7x   1/1     Running   0          19m   10.68.0.4    gke-climate-data-rescue-default-pool-eac21467-hwqj   <none>           <none>
+climate-data-rescue-6655fcf78f-96t8q   1/1     Running   0          11s   10.68.1.20   gke-climate-data-rescue-default-pool-eac21467-rhc5   <none>           <none>
+climate-data-rescue-6655fcf78f-c76k9   1/1     Running   0          11s   10.68.0.8    gke-climate-data-rescue-default-pool-eac21467-hwqj   <none>           <none>
+climate-data-rescue-6655fcf78f-x4pfv   1/1     Running   0          43s   10.68.1.19   gke-climate-data-rescue-default-pool-eac21467-rhc5   <none>           <none>
+
+# Load: eight one-page batches, uploaded at once through the load balancer
+
+$ for i in 1..8: curl -X POST $BASE/api/upload -H "X-API-Key: $KEY" -F files=@samples/Tennessee-BB-43-1946-01_10.png
+batch 01a253603b4f73a9afd0b5b7a83daf1b
+batch 01a253603f2772d7a13b795f11f74dd9
+batch 01a2536042d672379b79d47ef85d27a8
+batch 01a25360468075498bbadb58fae2c399
+batch 01a253604adc720083dce40a79f84089
+batch 01a2536055ca72919d6dc4c8f540290b
+batch 01a253605a3875a28878b58203588986
+batch 01a253605e0772b78a6fae2269fc639f
+
+# Wait until every batch is ready
+01:59:15  still processing: 8
+01:59:27  still processing: 8
+01:59:38  still processing: 8
+01:59:50  still processing: 8
+02:00:01  still processing: 5
+02:00:12  still processing: 4
+02:00:24  still processing: 3
+02:00:35  still processing: 2
+02:00:46  still processing: 0
+
+# Which pod ran each batch
+
+$ kubectl logs -l app=climate-data-rescue --prefix --since-time=2026-12-08T01:59:04Z --tail=-1 | grep 'Batch processed'
+01:59:51 batch 01a253603b4f73a9afd0b5b7a83daf1b processed by climate-data-rescue-6655fcf78f-6sd7x
+02:00:00 batch 01a2536042d672379b79d47ef85d27a8 processed by climate-data-rescue-6655fcf78f-c76k9
+02:00:25 batch 01a253605a3875a28878b58203588986 processed by climate-data-rescue-6655fcf78f-6sd7x
+02:00:35 batch 01a253603f2772d7a13b795f11f74dd9 processed by climate-data-rescue-6655fcf78f-96t8q
+02:00:38 batch 01a253604adc720083dce40a79f84089 processed by climate-data-rescue-6655fcf78f-x4pfv
+
+2 batch(es) on climate-data-rescue-6655fcf78f-6sd7x
+1 batch(es) on climate-data-rescue-6655fcf78f-96t8q
+1 batch(es) on climate-data-rescue-6655fcf78f-c76k9
+1 batch(es) on climate-data-rescue-6655fcf78f-x4pfv
+5 of 8 on the cluster; the Cloud Run instance, which reads the same bucket, ran the rest
+
+# Scale back down to one
+
+$ kubectl scale deployment/climate-data-rescue --replicas=1
+deployment.apps/climate-data-rescue scaled
+
+$ kubectl get pods -l app=climate-data-rescue -o wide
+NAME                                   READY   STATUS    RESTARTS   AGE   IP          NODE                                                 NOMINATED NODE   READINESS GATES
+climate-data-rescue-6655fcf78f-6sd7x   1/1     Running   0          22m   10.68.0.4   gke-climate-data-rescue-default-pool-eac21467-hwqj   <none>           <none>
+
+$ kubectl get deployment climate-data-rescue
+NAME                  READY   UP-TO-DATE   AVAILABLE   AGE
+climate-data-rescue   1/1     1            1           22m
+
+$ kubectl get events --sort-by=.lastTimestamp | grep -E 'Scaled|Killing' | tail -12
+10m         Normal    Killing                                  pod/climate-data-rescue-6655fcf78f-mddhs                  Stopping container climate-data-rescue
+10m         Normal    Killing                                  pod/climate-data-rescue-6655fcf78f-rtt8z                  Stopping container climate-data-rescue
+10m         Normal    Killing                                  pod/climate-data-rescue-6655fcf78f-xl555                  Stopping container climate-data-rescue
+4m28s       Normal    Killing                                  pod/climate-data-rescue-6655fcf78f-cd4nr                  Stopping container climate-data-rescue
+4m28s       Normal    Killing                                  pod/climate-data-rescue-6655fcf78f-g84wn                  Stopping container climate-data-rescue
+4m28s       Normal    Killing                                  pod/climate-data-rescue-6655fcf78f-qv6kx                  Stopping container climate-data-rescue
+3m27s       Normal    ScalingReplicaSet                        deployment/climate-data-rescue                            Scaled up replica set climate-data-rescue-6655fcf78f from 1 to 2
+2m55s       Normal    ScalingReplicaSet                        deployment/climate-data-rescue                            Scaled up replica set climate-data-rescue-6655fcf78f from 2 to 4
+60s         Normal    ScalingReplicaSet                        deployment/climate-data-rescue                            Scaled down replica set climate-data-rescue-6655fcf78f from 4 to 1
+60s         Normal    Killing                                  pod/climate-data-rescue-6655fcf78f-96t8q                  Stopping container climate-data-rescue
+60s         Normal    Killing                                  pod/climate-data-rescue-6655fcf78f-c76k9                  Stopping container climate-data-rescue
+60s         Normal    Killing                                  pod/climate-data-rescue-6655fcf78f-x4pfv                  Stopping container climate-data-rescue
+
+$ curl -sS http://35.255.117.249/health
+{"status":"ok"}
+
+# Back to the manifest's two
+
+$ kubectl scale deployment/climate-data-rescue --replicas=2
+deployment.apps/climate-data-rescue scaled
+
+$ kubectl rollout status deployment/climate-data-rescue --timeout=180s
+Waiting for deployment "climate-data-rescue" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "climate-data-rescue" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "climate-data-rescue" rollout to finish: 1 of 2 updated replicas are available...
+deployment "climate-data-rescue" successfully rolled out
+
+$ kubectl get deployment climate-data-rescue
+NAME                  READY   UP-TO-DATE   AVAILABLE   AGE
+climate-data-rescue   2/2     2            2           22m

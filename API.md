@@ -5,11 +5,13 @@
 | Environment | URL |
 |-------------|-----|
 | Local dev | `http://localhost:8000` |
-| Production (Cloud Run) | `https://climate-data-rescue-407207039939.us-central1.run.app` |
+| Production (GKE) | `http://35.255.117.249` |
+| Production (Cloud Run, until 12/15) | `https://climate-data-rescue-407207039939.us-central1.run.app` |
 
-Production is a Cloud Run service in `us-central1` (`cloudrun/service.yaml`). Its URL is fixed
-to the project and service name, so it stays the same across deploys, and it is HTTPS with
-Google's certificate. The web app is served from the same URL. MS2's GKE deployment at
+Production is a GKE cluster (`k8s/`), at a reserved address over plain HTTP. Until 12/15 a Cloud
+Run service in `us-central1` (`cloudrun/service.yaml`) runs beside it on the same bucket and key;
+its URL is fixed to the project and service name and is HTTPS with Google's certificate. The web
+app is served from the same URL as the API on each. MS2's GKE deployment at
 `http://35.232.173.5` was retired on 11/9.
 
 The examples below call `$BASE`, and `$KEY` for the routes that need it (see Auth), so set
@@ -37,8 +39,9 @@ WWW-Authenticate: ApiKey
 ```
 
 The keys come from `API_KEYS`, a comma-separated list where any key works:
-- On Cloud Run, it comes from the Secret Manager secret `climate-data-rescue-api-keys`, which
-  `deploy.sh` creates and the service reads when an instance starts; it is never committed.
+- In production, it comes from the Secret Manager secret `climate-data-rescue-api-keys`, which
+  `deploy.sh` creates; Cloud Run reads it when an instance starts and the cluster has a copy as
+  a Kubernetes secret. It is never committed.
 - Unset (local dev, the tests), no key is needed.
 
 The web app asks for the key on its first `401` and keeps it for the browser tab. In `/docs`,
@@ -71,8 +74,8 @@ When the server is running, interactive API documentation is available at:
 - **ReDoc**: `/redoc`
 - **OpenAPI JSON**: `/openapi.json`
 
-The same OpenAPI 3.1 document is committed as [`openapi.yaml`](openapi.yaml), with the Cloud Run
-and local servers listed, so a client or a mock server can be generated from it without running
+The same OpenAPI 3.1 document is committed as [`openapi.yaml`](openapi.yaml), with the Cloud Run,
+GKE and local servers listed, so a client or a mock server can be generated from it without running
 the app. It is regenerated with `uv run python -m src.backend.openapi openapi.yaml`, and
 `tests/test_openapi.py` fails when it drifts from the app. The service's own configuration on
 Cloud Run (resources, scaling, environment and the secret) is

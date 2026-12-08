@@ -21,10 +21,12 @@ Application repo (not a publishable Python package). Python 3.14+, managed with 
 - `pnpm install`, `pnpm dev` (proxies the API to port 8000), `pnpm build`
 - Biome: `pnpm lint` / `pnpm lint:fix`, `pnpm format` / `pnpm format:fix`
 
-### Docker & Cloud Run
+### Docker, GKE & Cloud Run
 - Run the app: `docker compose up --build app` (http://localhost:8000; stop with `docker compose down app`, since the service is behind a profile)
 - Docker build: `docker build -t climate-data-rescue .`
-- Deploy: `bash deploy.sh` (Cloud Build → Artifact Registry → Cloud Run, from `cloudrun/service.yaml`)
+- Deploy: `bash deploy.sh` (Cloud Build → Artifact Registry → the GKE cluster from `k8s/`, then Cloud Run from `cloudrun/service.yaml`)
+- Cluster access: `gcloud container clusters get-credentials climate-data-rescue --zone us-central1-a` (needs `gke-gcloud-auth-plugin`, in `$(gcloud info --format='value(installation.sdk_root)')/bin`)
+- Scale by hand: `kubectl scale deployment/climate-data-rescue --replicas=N`
 
 ### Vertex AI (the training pipeline), from the repo root
 - Images: `gcloud builds submit --config src/pipeline/vertex/cloudbuild.yaml --substitutions _TAG=$(git rev-parse HEAD) .`
@@ -52,9 +54,9 @@ Add deps with `uv add <pkg>` (core) or `uv add --group <group> <pkg>`.
 - `samples/` — one-page pipeline run artifacts (UoS CC-BY 4.0)
 - `benchmarks/frontier/` — frontier model comparison experiments (PLAN.md, PREREG.md); has its own pinned venv (`benchmarks/frontier/.venv`) and `requirements.txt`, separate from the project root
 - `cloudrun/` — the Cloud Run service spec (`service.yaml`), what `deploy.sh` and CI apply
-- `k8s/` — MS2's GKE manifests, kept as history; the cluster was deleted on 2026-11-09 and nothing applies them
+- `k8s/` — the GKE manifests (kustomize), what `deploy.sh` and CI apply to the cluster `climate-data-rescue`
 - `docs/design.md`, `docs/testing.md` — MS4's application design document and test documentation
-- `docs/evidence/` — MS3's screenshots (the W&B run, a curl against Cloud Run), linked from README
+- `docs/evidence/` — the scaling demo's log (`gke-scaling.txt`) and MS3's screenshots (the W&B run, a curl against Cloud Run), linked from README
 - `tests/` — pytest test suite (`test_system.py` is the system test: upload, review, export)
 - `milestone-guidelines/` — AC215 course requirements (read-only reference)
 - `ROADMAP.md` — open work for the current milestone, by owner; a finished item's decisions and results move to `experiments/`
@@ -113,18 +115,25 @@ runs log offline) and log to team `wilpappi-harvard-university` (in the
 
 - Docker multi-stage build: builder installs deps with uv, final image runs as non-root `app` user
 - Serves on port 8000 via gunicorn with one uvicorn worker; health endpoint at `/health`
-- Cloud Run service `climate-data-rescue` in `us-central1`, public, from `cloudrun/service.yaml`:
+- GKE cluster `climate-data-rescue` in `us-central1-a` (two e2-standard-2 nodes, Workload Identity),
+  from `k8s/`: two replicas, 250m–1 CPU and 1–2 GiB each, behind a LoadBalancer on the reserved
+  address `climate-data-rescue`. URL: `http://35.255.117.249` (plain HTTP). Pods act as
+  `climate-data-rescue-run@`; the API key is a Kubernetes secret `deploy.sh` copies from Secret Manager
+- Cloud Run service `climate-data-rescue` in `us-central1`, public, from `cloudrun/service.yaml`,
+  kept beside the cluster until 2026-12-15 on the same bucket (CPU is not throttled, so it runs the
+  batches it claims):
   2 vCPU / 2 GiB, concurrency 4, 600 s timeout, 0–2 instances, gen2; the API key still guards
   detect, upload and the review routes (`/api/batches`). URL: `https://climate-data-rescue-407207039939.us-central1.run.app`
 - Image registry: Artifact Registry at `us-central1-docker.pkg.dev/ac215-group8/climate-data-rescue/`
   (`app:<sha>` and the pipeline's `pipeline-<stage>:<sha>`)
-- Deploy: `bash deploy.sh` (Cloud Build builds and pushes `app:<sha>`, creates the bucket, secret
-  and service account if missing, applies the spec with the image pinned to HEAD)
+- Deploy: `bash deploy.sh` (Cloud Build builds and pushes `app:<sha>`, creates the bucket, secret,
+  service account, address and cluster if missing, applies both specs with the image pinned to HEAD)
 - CI/CD: GitHub Actions (`.github/workflows/ci.yaml`) — lint, test with coverage (fails under 70%), build and start the app with compose on PRs; on push to main,
-  builds, pushes and applies `cloudrun/service.yaml` with the image pinned to the commit
+  builds, pushes and applies `k8s/` and `cloudrun/service.yaml` with the image pinned to the commit
+  (a deploy puts the replica count back to the manifest's two)
 - CI deploy requires `GCP_SA_KEY` GitHub secret (the service account JSON contents)
 - Secrets go in Secret Manager (`climate-data-rescue-api-keys`, `wandb-api-key`), non-sensitive
-  config as env in `cloudrun/service.yaml`
+  config as env in `k8s/configmap.yaml` and `cloudrun/service.yaml`
 - Deploy deps are in the `deploy` group — never install `dev` in production images
 
 ## Frontier benchmark

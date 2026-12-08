@@ -19,8 +19,8 @@ frontend is at `/`, the API under `/api`, interactive API docs at `/docs` and th
 `/health`. The `app` service sits behind a Compose profile, so it starts only when named; a bare
 `docker compose up --build` runs the baseline pipeline alone. Uploads go to a named volume.
 
-The same image is deployed on Cloud Run at
-`https://climate-data-rescue-407207039939.us-central1.run.app`. Setup is in the
+The same image is deployed on a GKE cluster at `http://35.255.117.249` and, until 12/15, on Cloud
+Run at `https://climate-data-rescue-407207039939.us-central1.run.app`. Setup is in the
 [README](../README.md), the tests in [testing.md](testing.md).
 
 ## 1. User interface and primary user flow
@@ -186,7 +186,7 @@ flowchart LR
     subgraph delivery["Build and deploy"]
         ci["GitHub Actions"]
         registry["Artifact Registry"]
-        run["Cloud Run"]
+        run["GKE cluster and Cloud Run"]
     end
 
     user -->|"HTTPS"| spa
@@ -241,8 +241,8 @@ flowchart LR
 - **Frontier benchmark** (`benchmarks/frontier/`). Compares the package with four frontier models.
   Its results reach the app as a committed file, `src/backend/benchmark.json`.
 - **Build and deploy.** GitHub Actions lints, tests and builds on every pull request, and on a
-  push to `main` builds the image, pushes it to Artifact Registry and applies
-  `cloudrun/service.yaml` to Cloud Run.
+  push to `main` builds the image, pushes it to Artifact Registry and applies `k8s/` to the GKE
+  cluster and `cloudrun/service.yaml` to Cloud Run.
 
 **How the halves connect.** The offline pipeline does not feed the running app directly. A model
 that beat the shipped one would be released in the package and reach the app as a version bump.
@@ -273,7 +273,8 @@ Versions are the pinned ones where a pin exists, otherwise the version locked in
 | Storage | Local filesystem, or Google Cloud Storage | `google-cloud-storage` 3.17.1 | `src/backend/storage.py` |
 | Packaging | Docker multi-stage build, Docker Compose | `node:22-slim`, `python:3.14-slim` | `Dockerfile`, `docker-compose.yml` |
 | Python tooling | uv, Ruff, mypy, pytest | Ruff 0.16.10 (pinned) | `pyproject.toml` |
-| Hosting | Cloud Run, gen2, 2 vCPU and 2 GiB, 0 to 2 instances | | `cloudrun/service.yaml` |
+| Hosting | GKE, two e2-standard-2 nodes, two replicas scaled by hand | | `k8s/` |
+| Hosting, until 12/15 | Cloud Run, gen2, 2 vCPU and 2 GiB, 0 to 2 instances | | `cloudrun/service.yaml` |
 | Secrets | Secret Manager | | `climate-data-rescue-api-keys`, `wandb-api-key` |
 | Observability | JSON logs to Cloud Logging, log-based metrics, a dashboard | | `src/backend/logging_config.py`, [MONITORING.md](../MONITORING.md) |
 | CI/CD | GitHub Actions | | `.github/workflows/ci.yaml` |
@@ -590,12 +591,12 @@ the tests and the deployment configuration into their own top-level locations.
 ├── samples/                One page's pipeline run artifacts
 ├── cloudrun/               Cloud Run service spec, applied by deploy.sh and CI
 ├── monitoring/             Cloud Monitoring dashboard definition
-├── k8s/                    MS2's GKE manifests, kept as history; nothing applies them
+├── k8s/                    GKE manifests, applied by deploy.sh and CI
 ├── docs/                   This document, testing.md, evidence screenshots, milestone slides
 ├── .github/workflows/      CI: lint, type check, tests, frontend build, image build, deploy
 ├── Dockerfile              The application image: frontend build, Python build, runtime
 ├── docker-compose.yml      The app service, the baseline pipeline, Label Studio
-├── deploy.sh               One-command deploy to Cloud Run
+├── deploy.sh               One-command deploy to the GKE cluster and Cloud Run
 ├── openapi.yaml            The API's OpenAPI document, pinned to the app by a test
 ├── API.md  MONITORING.md  README.md  ROADMAP.md
 └── pyproject.toml  uv.lock Root Python project, with dependency groups

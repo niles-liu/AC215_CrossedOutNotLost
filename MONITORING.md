@@ -2,7 +2,11 @@
 
 ## Overview
 
-The application emits structured JSON logs to stdout. On Cloud Run, the platform ships every
+The application emits structured JSON logs to stdout. The GKE cluster ships its pods' lines to
+**Cloud Logging** the same way, under `resource.type="k8s_container"` with
+`resource.labels.container_name="climate-data-rescue"` and the pod's name in
+`resource.labels.pod_name`; the queries below work there with that filter in place of the Cloud
+Run one. On Cloud Run, the platform ships every
 line to **Cloud Logging** by itself, with no agent or sidecar, and parses the JSON into
 `jsonPayload`, honouring its `severity`. Cloud Run also records a request log and its own metrics
 (request count and latency, instance count, CPU and memory utilization) in **Cloud Monitoring**
@@ -143,6 +147,11 @@ The Cloud Monitoring dashboard **Climate Data Rescue — API** contains four til
    fraction of the 2 vCPU limit.
 4. **Container Memory Utilization** — p95 of `run.googleapis.com/container/memory/utilizations`,
    as a fraction of the 2 GiB limit.
+5. **GKE: Container CPU** and **GKE: Container Memory** — each pod's
+   `kubernetes.io/container/cpu/limit_utilization` and `.../memory/limit_utilization`.
+
+The first two charts draw the cluster's pods and Cloud Run as separate lines; charts 3 and 4 are
+Cloud Run's.
 
 Access it at: **Monitoring → Dashboards → Climate Data Rescue — API**
 (`https://console.cloud.google.com/monitoring/dashboards?project=ac215-group8`). The service's
@@ -162,10 +171,10 @@ and the two log-based metrics, if they are missing:
 ```bash
 gcloud logging metrics create api-error-rate --project=ac215-group8 \
   --description="ERROR log lines from the API" \
-  --log-filter='resource.type="cloud_run_revision" resource.labels.service_name="climate-data-rescue" jsonPayload.severity="ERROR"'
+  --log-filter='((resource.type="cloud_run_revision" resource.labels.service_name="climate-data-rescue") OR (resource.type="k8s_container" resource.labels.container_name="climate-data-rescue")) jsonPayload.severity="ERROR"'
 gcloud logging metrics create api-latency --project=ac215-group8 \
   --description="Request duration from jsonPayload.duration_ms" \
-  --log-filter='resource.type="cloud_run_revision" resource.labels.service_name="climate-data-rescue" jsonPayload.duration_ms>0'
+  --log-filter='((resource.type="cloud_run_revision" resource.labels.service_name="climate-data-rescue") OR (resource.type="k8s_container" resource.labels.container_name="climate-data-rescue")) jsonPayload.duration_ms>0'
 ```
 
 ## Local development
