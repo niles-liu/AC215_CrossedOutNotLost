@@ -5,7 +5,12 @@ metadata:
   labels:
     app: climate-data-rescue
 spec:
-  replicas: 1
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
   selector:
     matchLabels:
       app: climate-data-rescue
@@ -15,6 +20,9 @@ spec:
         app: climate-data-rescue
     spec:
       serviceAccountName: climate-data-rescue
+      # Longer than gunicorn's 30 s graceful stop, so a stopping pod releases its batch leases and
+      # another pod takes its batches within 20 s rather than after the lease runs out.
+      terminationGracePeriodSeconds: 45
       containers:
         - name: climate-data-rescue
           image: us-central1-docker.pkg.dev/ac215-group8/climate-data-rescue/app:latest
@@ -22,30 +30,38 @@ spec:
             - containerPort: 8000
           resources:
             # A scanned page peaks near 640 MiB over an idle ~230 MiB, so the request reserves it.
-            # A rolling update's two pods fit the e2-standard-2 (1.93 CPU, ~5.9 GiB allocatable)
-            # beside GKE's system pods, which request ~0.75 CPU and ~1.4 GiB.
+            # Each e2-standard-2 (1.93 CPU, ~5.9 GiB allocatable) holds GKE's system pods, which
+            # request ~0.75 CPU and ~1.4 GiB, and up to four of these; the two nodes leave room
+            # for the scaling demo's replicas and a rolling update's extra pod.
             requests:
               cpu: 250m
               memory: 1Gi
             limits:
               cpu: "1"
               memory: 2Gi
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 24
           readinessProbe:
             httpGet:
               path: /health
               port: 8000
-            initialDelaySeconds: 10
             periodSeconds: 15
           livenessProbe:
             httpGet:
               path: /health
               port: 8000
-            initialDelaySeconds: 15
             periodSeconds: 30
           envFrom:
             - configMapRef:
                 name: climate-data-rescue-config
-            # API_KEYS, created by deploy.sh and never committed; without it the API is open.
+            # API_KEYS, which deploy.sh copies from Secret Manager and nothing commits; without it
+            # the API is open.
             - secretRef:
                 name: climate-data-rescue-api-keys
                 optional: true

@@ -6,9 +6,9 @@ metadata:
     app: climate-data-rescue
 spec:
   type: LoadBalancer
-  # GKE reserved this address for the Service and releases it if the Service is deleted.
-  # In a new project, drop this line, deploy, then pin whatever IP GKE assigns.
-  loadBalancerIP: 35.232.173.5
+  # The reserved address `climate-data-rescue` in us-central1 (deploy.sh creates it), so the URL
+  # outlives the Service and the cluster. In a new project, put that project's address here.
+  loadBalancerIP: 35.255.117.249
   selector:
     app: climate-data-rescue
   ports:

@@ -88,6 +88,7 @@ app = FastAPI(
             "url": "https://climate-data-rescue-407207039939.us-central1.run.app",
             "description": "Cloud Run",
         },
+        {"url": "http://35.255.117.249", "description": "GKE"},
         {"url": "http://localhost:8000", "description": "Local dev"},
     ],
 )

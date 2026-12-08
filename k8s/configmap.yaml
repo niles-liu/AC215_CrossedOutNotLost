@@ -7,8 +7,7 @@ metadata:
 data:
   APP_ENV: production
   LOG_LEVEL: info
-  WORKERS: "1"
-  # Written as the climate-data-rescue KSA through Workload Identity (deploy.sh grants it
-  # roles/storage.objectUser on the bucket); the node's own scopes stay read-only.
+  # Shared by every pod, and by Cloud Run: batches, pages, results and the batch leases live
+  # here. Unset, each pod would keep its own uploads on local disk and share nothing.
   GCS_BUCKET: ac215-group8-climate-uploads
   CORS_ORIGINS: "http://localhost:5173"
