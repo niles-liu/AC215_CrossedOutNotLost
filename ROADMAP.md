@@ -1,6 +1,6 @@
 # Roadmap
 
-What is left for MS5, due Tue 12/15 at 10:00 PM ET with no late submissions, as of 2026-12-07, by
+What is left for MS5, due Tue 12/15 at 10:00 PM ET with no late submissions, as of 2026-12-09, by
 owner. Rubric: the [course page](https://harvard-iacs.github.io/2026-AC215/milestone5/).
 `milestone-guidelines/milestone5.md` is an older copy: the dates are now 12/14 and 12/15, and the
 blog post no longer has to be on Medium.
@@ -16,8 +16,6 @@ the video shows the final app.
 
 ## Wilson: repo
 
-- **QR code URL** (before Mon 12/14, with Niles): the cluster serves plain HTTP at
-  `http://35.255.117.249`, which phones mark "not secure"; Cloud Run's HTTPS URL is the other choice.
 - **After grading**: delete the Cloud Run service (kept beside the cluster until 12/15) and, once
   the grade is in, the cluster.
 
@@ -33,6 +31,8 @@ the video shows the final app.
 ## Everyone: showcase and forms
 
 - **Showcase** on Mon 12/14, in our one-hour booth slot (not yet assigned): the app live at its
-  public URL, a printed QR code to it, sample pages with crossed-out words (printed and
-  handwritten) for visitors to photograph, and a laptop. Monitors are provided for most teams.
+  public URL, a printed QR code to it (`docs/showcase/qr-code.png`, Cloud Run's HTTPS URL), sample
+  pages with crossed-out words (printed and handwritten) for visitors to photograph, and a laptop.
+  Open the URL at the start of the slot: Cloud Run scales to zero when idle, and a cold start takes
+  about 8 s. Monitors are provided for most teams.
 - **Self and peer review forms**, each of us, by Tue 12/15.
