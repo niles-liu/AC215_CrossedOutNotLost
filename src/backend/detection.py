@@ -15,6 +15,7 @@ from PIL import Image, ImageOps, ImageSequence
 from src.backend.logging_config import setup_logging
 
 logger = logging.getLogger(__name__)
+# Niles could detect every strikethrough ever drawn by eye; this cap exists to spare the CPU.
 MAX_PAGES = 5
 # Time and memory grow with the pixels detected, so the cap is on a file's pages together.
 MAX_MPIX = 60
